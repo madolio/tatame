@@ -41,6 +41,10 @@ const classes = []; for (let wd = 0; wd < 7; wd++) classes.push((await api('POST
 const PREV_FRI = addD(MONDAY, -3), OLD = addD(today, -20), CANCEL_DAY = addD(MONDAY, 9);
 await api('POST', '/api/lessons', { date: PREV_FRI, start_time: '07:00', end_time: '08:00', class_id: classes[5], title: 'TEMA-INTERNO', student_ids: [ANA, TEO] });
 await api('POST', '/api/lessons', { date: OLD, start_time: '07:00', end_time: '08:00', student_ids: [ANA] });
+// P7: uma presença dois meses atrás (navegação entre meses) e uma graduação no histórico (antes de a faixa ser ajustada abaixo).
+const OLDER = addD(today, -65);
+await api('POST', '/api/lessons', { date: OLDER, start_time: '18:00', end_time: '19:00', class_id: classes[new Date(OLDER + 'T00:00:00Z').getUTCDay()], student_ids: [ANA] });
+await api('POST', `/api/students/${ANA}/promote`, { kind: 'grau', override: true, date: addD(today, -30), notes: 'NOTA-GRADUACAO-INTERNA' });
 raw.prepare("UPDATE students SET belt = 'azul', degrees = 2 WHERE id = ?").run(ANA);
 raw.prepare("UPDATE students SET belt = 'cinza', degrees = 1 WHERE id = ?").run(TEO);
 raw.prepare('INSERT INTO student_instructors (id, student_id, staff_id, since) VALUES (?, ?, ?, ?)').run(randomUUID(), ANA, RAFAEL, addD(today, -100));
@@ -150,7 +154,7 @@ await step('início: faixa, graus, presença, progresso, próximas aulas e profe
   assert.match(await page.textContent('.teacher'), /Professor Rafael/);
   const stats = await page.$$eval('.stat-n', e => e.map(x => x.textContent));
   assert.deepEqual(stats.slice(0, 3), [String(d.attendance.last_30d), String(d.attendance.weekly_avg).replace('.', ','), String(d.attendance.total)]);
-  assert.equal(d.attendance.total, 2);
+  assert.equal(d.attendance.total, 3);   // P6: 2 aulas; P7 acrescenta uma de dois meses atrás
   assert.match(await page.textContent('.prog-top'), new RegExp(d.progress.pct + '%'));
   assert.equal(await page.locator('.lesson').count(), d.next_lessons.length); assert.ok(d.next_lessons.length > 0);
   assert.match(await page.textContent('.lessons'), /Fundamentos/);
@@ -206,6 +210,121 @@ await step('erro da API: mensagem com "Tentar de novo" e recuperação', async (
   await page.waitForSelector('[data-act=retry]'); assert.match(await bodyText(), /Não foi possível carregar/); await shot(page, 'p6-erro');
   await page.click('[data-act=retry]'); await page.waitForSelector('.week .day');
   await page.unroute('**/api/portal/students/*/agenda*'); await page.click('[data-act=week][data-d="0"]'); await page.waitForSelector('.day.today');
+});
+
+// ================= P7: Presença, Progresso e Perfil =================
+const monthName = m => ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'][+m.slice(5, 7) - 1];
+const pidCookie = async (p = page) => (await p.context().cookies()).filter(c => c.name === 'tatame_pid').map(c => c.name + '=' + c.value).join('');
+const portalGet = async (p, ck) => W.fetch(new Request('https://tatame.test' + p, { headers: { cookie: ck } }), env);
+const attCalls = []; page.on('request', r => { const u = new URL(r.url()); if (/\/attendance$/.test(u.pathname)) attCalls.push(u.searchParams.get('from') + '|' + u.searchParams.get('to')); });
+await step('presença: mês atual até hoje, números e lista iguais aos da API, calendário com os dias de treino', async () => {
+  await page.click('.nav a[href="#/presenca"]'); await page.waitForSelector('.cal');
+  const [f, t] = attCalls.at(-1).split('|'); assert.equal(f, today.slice(0, 7) + '-01'); assert.equal(t, today);
+  const d = await (await portalGet(`/api/portal/students/${ANA}/attendance?from=${f}&to=${t}`, await pidCookie())).json();
+  assert.equal(await page.locator('.stat-n').first().textContent(), String(d.items.length));
+  assert.equal(await page.locator('.stat-n').nth(3).textContent(), '3');
+  assert.equal(await page.locator('.att-row').count(), d.items.length);
+  assert.equal(await page.locator('.cal-d.on').count(), new Set(d.items.map(i => i.date)).size);
+  assert.match(await page.textContent('.week-label'), new RegExp(monthName(today), 'i'));
+  assert.ok(await page.locator('[data-act=month][data-d="1"]').isDisabled(), 'não avança para meses futuros');
+  assert.ok(!/TEMA-INTERNO/.test(await page.textContent('#view-body')));
+  assert.ok(await noHScroll(page)); await shot(page, 'p7-presenca-390');
+});
+await step('presença: navegação entre meses, cada consulta é um mês inteiro; mês com registros e mês vazio', async () => {
+  const target = OLDER.slice(0, 7); let guard = 0;
+  while (!(await page.textContent('.week-label')).toLowerCase().includes(monthName(target)) && guard++ < 4) {
+    await page.click('[data-act=month][data-d="-1"]'); await page.waitForFunction(() => document.querySelector('.cal')); }
+  await page.waitForFunction(() => document.querySelectorAll('.att-row').length >= 1);
+  assert.match(await page.textContent('.att-row'), /18:00/); await shot(page, 'p7-presenca-historico');
+  const [f, t] = attCalls.at(-1).split('|'); assert.equal(f, target + '-01'); assert.equal(t.slice(0, 7), target); assert.ok(t >= addD(t, 0));
+  await page.click('[data-act=month][data-d="-1"]'); await page.waitForSelector('.empty');
+  assert.match(await page.textContent('.empty'), /Nenhuma presença registrada/); assert.equal(await page.locator('.cal-d.on').count(), 0);
+  await shot(page, 'p7-presenca-vazia');
+});
+await step('presença: limite de 24 meses para trás; "Voltar para este mês"', async () => {
+  for (let i = 0; i < 30; i++) { const b = page.locator('[data-act=month][data-d="-1"]'); if (await b.isDisabled()) break; await b.click(); await page.waitForSelector('.cal'); }
+  assert.match(await page.textContent('.week-label'), /Há 24 meses/);
+  assert.ok(attCalls.every(x => { const [f, t] = x.split('|'); return f.endsWith('-01') && f.slice(0, 7) === t.slice(0, 7); }), 'sempre dentro de um único mês');
+  await page.click('[data-act=month][data-d="0"]'); await page.waitForFunction(() => /Este mês/.test((document.querySelector('.week-label')?.textContent || '')));
+});
+await step('presença: período inválido ou acima de 366 dias é recusado pela API (400)', async () => {
+  const ck = await pidCookie();
+  for (const qs of [`from=${addD(today, -366)}&to=${today}`, 'from=2026-02-30&to=2026-03-01', `from=${today}&to=${addD(today, -1)}`, 'from=abc&to=def'])
+    assert.equal((await portalGet(`/api/portal/students/${ANA}/attendance?${qs}`, ck)).status, 400, qs);
+});
+await step('presença: erro da API e recuperação', async () => {
+  let fail = true;
+  await page.route('**/api/portal/students/*/attendance*', r => fail ? (fail = false, r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"Erro interno. Tente de novo."}' })) : r.fallback());
+  await page.click('[data-act=month][data-d="-1"]'); await page.waitForSelector('[data-act=retry]');
+  await page.click('[data-act=retry]'); await page.waitForSelector('.cal');
+  await page.unroute('**/api/portal/students/*/attendance*'); await page.click('[data-act=month][data-d="0"]'); await page.waitForSelector('.cal');
+});
+await step('progresso: critérios pendentes com situação de cada um, histórico de graduações sem dados internos', async () => {
+  await page.click('.nav a[href="#/progresso"]'); await page.waitForSelector('.crits');
+  const d = await (await portalGet(`/api/portal/students/${ANA}/progress`, await pidCookie())).json();
+  assert.equal(await page.locator('.crit').count(), d.criteria.length); assert.ok(d.criteria.length > 0);
+  assert.equal(await page.locator('.crit.met').count(), d.criteria.filter(c => c.met).length);
+  assert.ok(!d.ready && !(await page.isVisible('text=Critérios cumpridos')));
+  assert.match(await page.textContent('.prog-top'), new RegExp(d.pct + '%'));
+  assert.equal(await page.locator('.promo').count(), d.promotions.length); assert.match(await page.textContent('.promo'), /1º grau na faixa branca/);
+  const t = await page.textContent('#view-body'); assert.ok(!/NOTA-GRADUACAO|Admin|admin@/.test(t), 'sem observação nem autor da graduação');
+  assert.ok(await noHScroll(page)); await shot(page, 'p7-progresso-pendente');
+});
+await step('progresso: critérios cumpridos mostram que a decisão é do professor, sem graduar nem chamar escrita', async () => {
+  const before = raw.prepare('SELECT count(*) n FROM promotions').get().n, writes = [];
+  const onReq = r => { if (r.method() !== 'GET' && new URL(r.url()).pathname.startsWith('/api/')) writes.push(r.url()); }; page.on('request', onReq);
+  await page.route('**/api/portal/students/*/progress', async r => { const real = await (await portalGet(new URL(r.request().url()).pathname, await pidCookie())).json();
+    real.ready = true; real.pct = 100; real.criteria = real.criteria.map(c => ({ ...c, current: Math.max(c.current, c.target), met: true }));
+    r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(real) }); });
+  await page.click('.nav a[href="#/inicio"]'); await page.click('.nav a[href="#/progresso"]'); await page.waitForSelector('.alert.ok');
+  assert.match(await page.textContent('.alert.ok'), /não é automática.*professor/s);
+  assert.equal(await page.locator('.crit.met').count(), await page.locator('.crit').count());
+  assert.equal(raw.prepare('SELECT count(*) n FROM promotions').get().n, before); assert.deepEqual(writes, []);
+  await shot(page, 'p7-progresso-cumprido');
+  await page.unroute('**/api/portal/students/*/progress'); page.off('request', onReq);
+});
+await step('progresso: erro da API e recuperação', async () => {
+  let fail = true;
+  await page.route('**/api/portal/students/*/progress', r => fail ? (fail = false, r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"Erro interno. Tente de novo."}' })) : r.fallback());
+  await page.click('.nav a[href="#/inicio"]'); await page.click('.nav a[href="#/progresso"]'); await page.waitForSelector('[data-act=retry]');
+  await page.click('[data-act=retry]'); await page.waitForSelector('.crits'); await page.unroute('**/api/portal/students/*/progress');
+});
+const PW2 = 'guarda-fechada-77';
+const pwSubmit = async (current, password, confirm = password) => {
+  await page.evaluate(() => { const b = document.querySelector('#pw-msg'); if (b) b.innerHTML = ''; });
+  await page.fill('#f-pw [name=current]', current); await page.fill('#f-pw [name=password]', password); await page.fill('#f-pw [name=confirm]', confirm);
+  await page.click('#f-pw button[type=submit]'); await page.waitForSelector('#pw-msg .alert'); return page.textContent('#pw-msg .alert');
+};
+await step('perfil: conta e aluno autorizados, sair e sair de todos; troca de senha com validações', async () => {
+  await page.click('.nav a[href="#/perfil"]'); await page.waitForSelector('#f-pw');
+  assert.match(await page.textContent('.profile-head'), /Ana Adulta.*Conta do aluno/s);
+  assert.ok(await page.isVisible('[data-act=logout]') && await page.isVisible('[data-act=logout-all]'));
+  await shot(page, 'p7-perfil-390');
+  assert.match(await pwSubmit(PW, PW2, PW2 + 'x'), /não conferem/);
+  assert.match(await pwSubmit(PW, 'curta'), /pelo menos 10/);
+  assert.match(await pwSubmit('senha-atual-errada', PW2), /Senha atual incorreta/);
+  assert.equal(await page.inputValue('#f-pw [name=current]'), '', 'campos limpos depois do erro'); await shot(page, 'p7-senha-erro');
+  assert.match(await pwSubmit(PW, PW), /diferente da atual/);
+});
+await step('perfil: troca certa encerra as outras sessões, mantém esta e nada fica guardado no navegador', async () => {
+  const other = await context({ width: 390, height: 844 });
+  await other.page.goto('https://tatame.test/aluno/'); await other.page.waitForSelector('#f-login');
+  await other.page.fill('#f-login [name=email]', 'ana@x.test'); await other.page.fill('#f-login [name=password]', PW); await other.page.click('#f-login button[type=submit]');
+  await other.page.waitForSelector('main.view h1');
+  assert.match(await pwSubmit(PW, PW2), /Senha alterada/); await shot(page, 'p7-senha-ok');
+  const st = await page.evaluate(() => JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage }));
+  assert.ok(!st.includes(PW2) && !st.includes(PW));
+  await page.click('.nav a[href="#/inicio"]'); await page.waitForSelector('.hero');     // esta sessão continua (cookie novo)
+  await other.page.click('.nav a[href="#/agenda"]'); await other.page.waitForSelector('#f-login'); // a outra caiu
+  assert.match(await other.page.textContent('.alert.info'), /sessão terminou/); await other.ctx.close();
+  assert.equal((await portalGet('/api/portal/me', await pidCookie())).status, 200);
+  // volta para a senha original (os passos seguintes entram com ela)
+  await page.click('.nav a[href="#/perfil"]'); await page.waitForSelector('#f-pw'); assert.match(await pwSubmit(PW2, PW), /Senha alterada/);
+});
+await step('isolamento: telas novas pedem só o aluno da sessão; outro id = 404 na API', async () => {
+  const ck = await pidCookie();
+  for (const sub of ['attendance', 'progress']) assert.equal((await portalGet(`/api/portal/students/${BRUNO}/${sub}`, ck)).status, 404);
+  assert.ok(attCalls.length > 0 && requested.filter(p => p.startsWith('/api/') && !p.startsWith('/api/portal/') && p !== '/api/status').length === 0, 'nenhuma rota da equipe');
 });
 
 await step('convite já usado: não ativa de novo', async () => {
@@ -269,6 +388,25 @@ await step('responsável: trocar de aluno atualiza início e agenda com os dados
   await page.selectOption('#pick', TEO); await page.waitForFunction(() => document.querySelectorAll('.slot.mine').length === 1);
   await shot(page, 'p6-responsavel-agenda'); await page.click('[data-act=week][data-d="0"]'); await page.waitForSelector('.day.today');
 });
+await step('responsável: presença e progresso de cada filho; resposta atrasada do aluno anterior é descartada', async () => {
+  await page.click('.nav a[href="#/presenca"]'); await page.waitForSelector('.cal');
+  await page.selectOption('#pick', TEO); await page.waitForFunction(() => document.querySelector('.who .nm').textContent === 'Teo Menor');
+  await page.waitForFunction(() => /1/.test(document.querySelectorAll('.stat-n')[3]?.textContent || ''));
+  // Atraso só na resposta do Teo: troca para a Lu antes de ela chegar.
+  let release; const gate = new Promise(r => { release = r; });
+  await page.route(`**/api/portal/students/${TEO}/progress`, async r => { await gate; r.fallback(); });
+  await page.click('.nav a[href="#/progresso"]');
+  await page.selectOption('#pick', LU); await page.waitForFunction(() => document.querySelector('.hero-title')?.textContent === 'Faixa branca');
+  release(); await page.waitForTimeout(400);
+  assert.equal(await page.textContent('.hero-title'), 'Faixa branca', 'a resposta atrasada do Teo não sobrescreve a tela da Lu');
+  assert.equal(await page.locator('.promo').count(), 0); assert.match(await page.textContent('#view-body'), /Nenhuma graduação registrada/);
+  await page.unroute(`**/api/portal/students/${TEO}/progress`);
+  await page.click('.nav a[href="#/presenca"]'); await page.waitForSelector('.cal');
+  assert.equal(await page.locator('.stat-n').nth(3).textContent(), '0', 'Lu não tem presença (não mistura com o Teo)');
+  await page.click('.nav a[href="#/perfil"]'); await page.waitForSelector('.profile-head');
+  assert.match(await page.textContent('.profile-head'), /Conta de responsável/); assert.match(await page.textContent('.rows'), /Lu Menor.*Teo Menor|Teo Menor.*Lu Menor/s);
+  await shot(page, 'p7-perfil-responsavel');
+});
 await step('vínculo revogado: o filho some do seletor na troca de tela', async () => {
   const link = raw.prepare("SELECT id FROM portal_links WHERE student_id = ? AND relation = 'guardian' AND revoked_at IS NULL").get(LU).id;
   await api('POST', `/api/portal/links/${link}/revoke`);
@@ -283,6 +421,12 @@ await step('desktop: barra lateral à esquerda, conteúdo centralizado, sem rola
   assert.ok(nav.x === 0 && nav.width < 300 && nav.height >= 790 && main.x >= nav.width, 'navegação lateral');
   assert.ok(await D.page.isVisible('.side-brand'));
   assert.ok(await noHScroll(D.page)); await shot(D.page, 'inicio-desktop');
+});
+await step('desktop: presença, progresso e perfil sem rolagem lateral', async () => {
+  for (const [k, sel] of [['presenca', '.cal'], ['progresso', '.hero-title'], ['perfil', '#f-pw']]) {
+    await D.page.click(`.nav a[href="#/${k}"]`); await D.page.waitForSelector(sel);
+    assert.ok(await noHScroll(D.page), k); await shot(D.page, `p7-${k}-desktop`);
+  }
 });
 
 await step('nenhum erro de console ou de página', async () => { assert.deepEqual(errors, []); });
