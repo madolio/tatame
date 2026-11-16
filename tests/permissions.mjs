@@ -92,6 +92,11 @@ const T = [
   ['POST', '/api/portal/password', { current: 'x', password: 'senhanova123' }, [401, 401, 401]],
   ['POST', '/api/portal/logout-all', null, [401, 401, 401]],
   ['GET', '/api/portal/nao-existe', null, [401, 401, 401]],
+  // Portal do Aluno (P4): leituras só com sessão do portal; a sessão da equipe não abre dados de aluno por aqui.
+  ['GET', `/api/portal/students/${stu.id}`, null, [401, 401, 401]],
+  ['GET', `/api/portal/students/${stu.id}/agenda`, null, [401, 401, 401]],
+  ['GET', `/api/portal/students/${stu.id}/attendance`, null, [401, 401, 401]],
+  ['GET', `/api/portal/students/${stu.id}/progress`, null, [401, 401, 401]],
   // Portal do Aluno (P3): administração pela equipe (sessão da equipe; o cookie do portal não serve aqui).
   ['GET', `/api/students/${stu.id}/portal`, null, [401, 'ok', 'ok']],
   ['POST', `/api/students/${stu.id}/portal/invite`, { kind: 'outro' }, [401, 400, 400]],

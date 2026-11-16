@@ -530,6 +530,7 @@ const portalJson = (data, status, cookie) => json(data, status, cookie ? { 'set-
 const isPortalSelfPath = p => p.startsWith('/api/portal/') && !p.startsWith('/api/portal/accounts/') && !p.startsWith('/api/portal/links/');
 async function portalRoute(req, db, path, method, body, ctx) {
   const net = networkOf(req.headers.get('cf-connecting-ip'));
+  let m;
 
   // ----- ativar (primeiro acesso ou nova senha com convite reemitido) -----
   if (path === '/api/portal/activate' && method === 'POST') {
@@ -666,7 +667,86 @@ async function portalRoute(req, db, path, method, body, ctx) {
     return portalJson({ ok: true }, 200, portalCookie('', 0));
   }
 
+  // ----- leituras (P4): só alunos vinculados e liberados AGORA (currentPortal acabou de reconferir conta, vínculos e regra) -----
+  // O id da URL é conferido contra a lista da sessão, nunca contra o banco inteiro: aluno de outra conta e aluno inexistente
+  // recebem o mesmo 404. Toda resposta é uma projeção fechada (portalPick), montada campo a campo.
+  if ((m = path.match(/^\/api\/portal\/students\/([^/]+)(?:\/(agenda|attendance|progress))?$/)) && method === 'GET') {
+    const sid = me.students.some(s => s.id === m[1]) ? m[1] : null;
+    if (!sid) throw new HttpError(404, 'Aluno não encontrado.');
+    const q = new URL(req.url).searchParams;
+    if (!m[2]) return json(await portalHome(db, sid));
+    if (m[2] === 'progress') return json(await portalProgress(db, sid));
+    const today = todayStr(), maxDays = m[2] === 'agenda' ? AGENDA_MAX_DAYS : 366;
+    const from = q.get('from') || (m[2] === 'agenda' ? today : addDays(today, -90)), to = q.get('to') || (m[2] === 'agenda' ? addDays(today, 13) : today);
+    if (!isDate(from) || !isDate(to) || to < from) bad('Período inválido.');
+    if (dnum(to) - dnum(from) >= maxDays) bad(`Consulte no máximo ${maxDays} dias por vez.`);
+    return json(m[2] === 'agenda' ? await portalAgenda(db, sid, from, to) : await portalAttendance(db, sid, from, to));
+  }
+
   throw new HttpError(404, 'Rota não encontrada.');
+}
+
+// ---------- Portal do Aluno: projeções de leitura (P4) ----------
+// Lista FECHADA de campos por resposta. Nada de: observações, objetivos, contato, data de nascimento, peso, notas de técnica,
+// tema/observações de aula, motivo de cancelamento, ids da equipe, quem registrou, outros alunos ou contagens de presentes.
+const portalPick = (o, keys) => Object.fromEntries(keys.map(k => [k, o[k] ?? null]));
+const PORTAL_STUDENT_KEYS = ['id', 'name', 'belt', 'degrees', 'status'];
+async function portalInstructors(db, sid) {
+  return (await all(db, `SELECT s.name FROM student_instructors i JOIN staff s ON s.id = i.staff_id WHERE i.student_id = ? AND i.ended_at IS NULL AND s.active = 1 ORDER BY i.since`, sid)).map(r => r.name);
+}
+async function portalAttendedSet(db, sid, from, to) {
+  return new Set((await all(db, 'SELECT l.id FROM attendance a JOIN lessons l ON l.id = a.lesson_id WHERE a.student_id = ? AND l.date BETWEEN ? AND ?', sid, from, to)).map(r => r.id));
+}
+// Agenda da academia no período, do ponto de vista do aluno: horários, turma, modalidade, nível, professor, se foi cancelada
+// e se ELE esteve presente. Sem lista de alunos, "costumam vir", contagem de presentes, tema da aula ou motivo do cancelamento.
+async function portalAgenda(db, sid, from, to) {
+  const A = await agenda(db, from, to);
+  const [attended, classNames] = await Promise.all([portalAttendedSet(db, sid, from, to), all(db, 'SELECT id, name FROM classes').then(r => new Map(r.map(c => [c.id, c.name])))]);
+  const items = A.items.map(it => ({
+    date: it.date, start_time: it.start_time, end_time: it.end_time,
+    name: (it.class_id && classNames.get(it.class_id)) || 'Aula avulsa',      // nunca o tema (title) da aula avulsa: é texto livre da equipe
+    modality: it.modality ?? null, level: it.level ?? it.class_level ?? null, instructor: it.instructor_name ?? null,
+    status: it.status === 'cancelled' ? 'cancelada' : it.kind === 'lesson' ? 'registrada' : 'prevista', cancel_kind: it.status === 'cancelled' ? it.cancel_kind : null,
+    attended: !!(it.id && attended.has(it.id))
+  }));
+  return { from, to, today: A.today, items };
+}
+async function portalAttendance(db, sid, from, to) {
+  const rows = await all(db, `SELECT l.date, l.start_time, l.end_time, l.modality, c.name class_name FROM attendance a JOIN lessons l ON l.id = a.lesson_id
+    LEFT JOIN classes c ON c.id = l.class_id WHERE a.student_id = ? AND l.date BETWEEN ? AND ? ORDER BY l.date DESC, l.start_time DESC LIMIT 500`, sid, from, to);
+  const total = (await first(db, 'SELECT count(*) n FROM attendance WHERE student_id = ?', sid)).n;
+  return { from, to, total, items: rows.map(r => ({ date: r.date, start_time: r.start_time, end_time: r.end_time, modality: r.modality ?? null, name: r.class_name || 'Aula avulsa' })) };
+}
+async function portalMetrics(db, sid) {
+  const C = await computeAll(db);
+  const st = C.students.find(s => s.id === sid);
+  if (!st) throw new HttpError(404, 'Aluno não encontrado.');
+  return { st, m: st.metrics, today: C.today };
+}
+const portalNext = n => n ? { kind: n.kind, to_belt: n.to_belt ?? null, to_degrees: n.to_degrees ?? null } : null;
+async function portalHome(db, sid) {
+  const { st, m, today } = await portalMetrics(db, sid);
+  const ag = await portalAgenda(db, sid, today, addDays(today, 13));
+  const now = new Intl.DateTimeFormat('en-GB', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date());
+  return {
+    student: portalPick(st, PORTAL_STUDENT_KEYS), today,
+    next_lessons: ag.items.filter(i => i.status !== 'cancelada' && (i.date > today || i.end_time > now)).slice(0, 5),
+    attendance: { total: m.classes_total, last_30d: m.classes_last_30d, last: m.last_attendance, weekly_avg: m.weekly_avg },
+    progress: { next: portalNext(m.next), pct: m.progress, ready: m.ready },
+    instructors: await portalInstructors(db, sid)
+  };
+}
+async function portalProgress(db, sid) {
+  const { st, m } = await portalMetrics(db, sid);
+  const promotions = await all(db, 'SELECT date, kind, to_belt, to_degrees FROM promotions WHERE student_id = ? ORDER BY date DESC, created_at DESC LIMIT 100', sid);
+  return {
+    student: portalPick(st, [...PORTAL_STUDENT_KEYS, 'belt_since', 'degree_since']),
+    months_in_belt: m.months_in_belt, classes_since_degree: m.classes_since_degree, classes_since_belt: m.classes_since_belt, training_months: m.training_months,
+    next: portalNext(m.next), pct: m.progress, ready: m.ready,
+    criteria: m.criteria.map(c => portalPick(c, ['key', 'label', 'current', 'target', 'unit', 'met'])),
+    experience: portalPick(m.experience, ['level', 'label']), learning: portalPick(m.learning, ['pct', 'label', 'mastered', 'curriculum_size']),
+    promotions: promotions.map(p => portalPick(p, ['date', 'kind', 'to_belt', 'to_degrees']))
+  };
 }
 
 // =====================================================================
