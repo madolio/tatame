@@ -40,6 +40,7 @@
   // ---------- roteamento (hash: funciona sem configuração no servidor) ----------
   const PUBLIC = ['entrar', 'ativar'];
   const route = () => (location.hash.replace(/^#\/?/, '') || '').split('/')[0];
+  const routeArg = () => decodeURIComponent((location.hash.replace(/^#\/?/, '') || '').split('/')[1] || '');
   const go = r => { if (route() !== r) location.hash = '#/' + r; else render(); };
   window.addEventListener('hashchange', render);
 
@@ -49,6 +50,7 @@
     inicio: svg('<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/>'),
     agenda: svg('<rect x="3" y="4.5" width="18" height="16.5" rx="2"/><path d="M3 9.5h18M8 2.5v4M16 2.5v4"/>'),
     presenca: svg('<path d="M20 6 9 17l-5-5"/>'),
+    diario: svg('<path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z"/><path d="M5 17a3 3 0 0 1 3-3h11M9 8h6M9 11h4"/>'),
     progresso: svg('<path d="M3 17h18M6 17V11M11 17V7M16 17v-4M21 17V9"/>'),
     familia: svg('<circle cx="9" cy="8" r="3.2"/><circle cx="17" cy="9.5" r="2.5"/><path d="M3 20c0-3.3 2.7-5.5 6-5.5s6 2.2 6 5.5M14.5 15.2c.8-.5 1.6-.7 2.5-.7 2.5 0 4 1.7 4 4.5"/>'),
     perfil: svg('<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6.5 8-6.5s8 2.5 8 6.5"/>')
@@ -160,7 +162,61 @@
     familia: { label: 'Família', title: () => 'Minha família', wide: true,
       sub: c => `${c.me.students.length} alunos vinculados à sua conta. Tudo o que importa de cada um, em uma tela só.`, render: familyView }
   };
-  const NAV = ['inicio', 'agenda', 'presenca', 'progresso', 'perfil'];
+  VIEWS.diario = { label: 'Diário', title: () => routeArg() ? 'Diário da aula' : 'Diário de aulas',
+    sub: c => routeArg() ? 'O que o professor registrou desta aula.' : c.me.students.length > 1 ? `Aulas em que ${esc(c.student.name.split(' ')[0])} esteve, com o que foi trabalhado.` : 'O que foi trabalhado nas aulas em que você esteve.',
+    render: c => routeArg() ? journalDetail(c, routeArg()) : journalView(c) };
+  const NAV = ['inicio', 'agenda', 'diario', 'presenca', 'progresso', 'perfil'];
+
+  // ---------- Diário de aulas (Portal) ----------
+  // O servidor só devolve registros PUBLICADOS de aulas em que este aluno tem presença. Blocos de 180 dias, do mais recente.
+  const J_BLOCK = 180;
+  let jBlocks = 1, jFor = null;
+  const MONTHS_L = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+  const techGroups = list => { const g = new Map(); for (const t of list) { if (!g.has(t.category)) g.set(t.category, []); g.get(t.category).push(t.name); } return [...g.entries()]; };
+  async function journalView(c) {
+    if (jFor !== c.student.id) { jFor = c.student.id; jBlocks = 1; }
+    const today = todaySP(), calls = [];
+    for (let b = 0; b < jBlocks; b++) { const to = addDays(today, -J_BLOCK * b), from = addDays(to, -(J_BLOCK - 1)); calls.push(c.api('GET', `/api/portal/students/${encodeURIComponent(c.student.id)}/journal?from=${from}&to=${to}`)); }
+    const res = await Promise.all(calls);
+    if (stale(c)) return null;
+    const items = res.flatMap(r => r.items), oldest = res.at(-1).from;
+    if (!items.length && jBlocks === 1) return `<div class="card j-empty"><div class="ico">${ICON.diario}</div><h2>Nenhum registro ainda</h2>
+      <p>Quando o professor publicar o diário de uma aula em que ${c.me.students.length > 1 ? esc(c.student.name.split(' ')[0]) + ' esteve' : 'você esteve'}, ele aparece aqui: o conteúdo, as técnicas e as orientações.</p></div>
+      <div class="center"><button class="link-btn" data-act="j-more">Procurar em meses anteriores</button></div>`;
+    const tech = new Set(items.flatMap(i => i.techniques.map(t => t.name)));
+    const byMonth = new Map(); for (const i of items) { const k = i.date.slice(0, 7); if (!byMonth.has(k)) byMonth.set(k, []); byMonth.get(k).push(i); }
+    return `<section class="stats j-sum">
+        <div class="stat"><span class="stat-n">${items.length}</span><span class="stat-l">aula${items.length === 1 ? '' : 's'} com diário</span></div>
+        <div class="stat"><span class="stat-n">${tech.size}</span><span class="stat-l">técnica${tech.size === 1 ? '' : 's'} trabalhada${tech.size === 1 ? '' : 's'}</span></div>
+        <div class="stat"><span class="stat-n sm">${items[0] ? relDay(items[0].date, today).replace(/^(\w)/, x => x.toUpperCase()) : '—'}</span><span class="stat-l">último registro</span></div></section>
+      ${[...byMonth.entries()].map(([k, arr]) => `<h2 class="j-month">${cap(MONTHS_L[+k.slice(5) - 1])} <span>${k.slice(0, 4)}</span></h2>
+        <div class="j-list">${arr.map(i => `<a class="j-card" href="#/diario/${encodeURIComponent(i.lesson_id)}">
+          <div class="date-chip${i.date === today ? ' now' : ''}"><b>${dparts(i.date).day}</b><span>${WDS[dparts(i.date).wd]}</span></div>
+          <div class="grow"><div class="l-top"><b>${esc(i.name)}</b><span class="time">${esc(i.start_time)}</span></div>
+            ${i.objective ? `<div class="j-obj">${esc(i.objective)}</div>` : ''}
+            <p class="j-excerpt">${esc(i.content)}</p>
+            <div class="j-tags">${i.techniques.slice(0, 3).map(t => `<span class="pill">${esc(t.name)}</span>`).join('')}${i.techniques.length > 3 ? `<span class="pill">+${i.techniques.length - 3}</span>` : ''}${i.guidance ? '<span class="pill red">Orientação</span>' : ''}</div></div>
+          <span class="j-arrow" aria-hidden="true">›</span></a>`).join('')}</div>`).join('')}
+      <div class="center" style="margin-top:14px">${jBlocks < 4 ? `<button class="btn ghost sm" data-act="j-more">Ver registros anteriores a ${dshort(oldest)}</button>` : '<span class="hint">Mostrando os últimos 2 anos.</span>'}</div>`;
+  }
+  async function journalDetail(c, lessonId) {
+    const e = await c.api('GET', `/api/portal/students/${encodeURIComponent(c.student.id)}/journal/${encodeURIComponent(lessonId)}`).catch(err => { if (err.status === 404) return null; throw err; });
+    if (stale(c)) return null;
+    if (!e) return `<div class="card soon"><h2>Registro não encontrado</h2><p>Este diário não está disponível para ${c.me.students.length > 1 ? esc(c.student.name.split(' ')[0]) : 'você'}.</p><p style="margin-top:14px"><a class="btn ghost sm" href="#/diario">Voltar ao diário</a></p></div>`;
+    const p = dparts(e.date);
+    return `<a class="link-btn j-back" href="#/diario">‹ Diário de aulas</a>
+      <section class="card hero j-hero"><div class="j-hero-top"><div class="date-chip big"><b>${p.day}</b><span>${MONTHS_L[p.mon].slice(0, 3).toUpperCase()}</span></div>
+        <div class="grow"><h2 class="hero-title" style="margin:0 0 4px !important">${esc(e.name)}</h2>
+          <div class="l-meta">${WD[p.wd]}, ${dshort(e.date)} de ${e.date.slice(0, 4)} · ${esc(e.start_time)}–${esc(e.end_time)}${MOD[e.modality] ? ' · ' + MOD[e.modality] : ''}</div>
+          ${e.instructor ? `<div class="teacher" style="margin-top:12px;padding-top:12px"><span class="avatar sm">${esc(initials(e.instructor))}</span><div><div class="eyebrow">Professor</div><b>${esc(e.instructor)}</b></div></div>` : ''}</div></div>
+        <span class="pill good j-present">Você esteve nesta aula</span></section>
+      ${e.objective ? `<section class="card j-goal"><div class="eyebrow">Objetivo da aula</div><p>${esc(e.objective)}</p></section>` : ''}
+      <section class="card"><h2>O que foi trabalhado</h2><p class="j-text">${esc(e.content)}</p></section>
+      ${e.techniques.length ? `<section class="card"><h2>Técnicas</h2>${techGroups(e.techniques).map(([cat, names]) => `<div class="j-cat"><span class="eyebrow">${esc(cat)}</span><div class="j-tags">${names.map(n => `<span class="pill">${esc(n)}</span>`).join('')}</div></div>`).join('')}</section>` : ''}
+      ${e.movements.length ? `<section class="card"><h2>Movimentos e detalhes</h2><ol class="j-moves">${e.movements.map(m => `<li>${esc(m)}</li>`).join('')}</ol></section>` : ''}
+      ${e.guidance ? `<section class="card j-guide"><div class="j-guide-h">${ICON.perfil}<div><div class="eyebrow">Orientação do professor</div><b>Para treinar até a próxima aula</b></div></div><p class="j-text">${esc(e.guidance)}</p></section>` : ''}
+      <p class="hint note">Registro publicado em ${dshort(e.published_at.slice(0, 10))} de ${e.published_at.slice(0, 4)}.</p>`;
+  }
   // A tela Família só existe para contas com dois ou mais alunos liberados pelo servidor.
   const hasFamily = me => !!me && me.students.length > 1;
   const navFor = me => hasFamily(me) ? ['familia', ...NAV] : NAV;
@@ -450,7 +506,7 @@
         <div class="who">${many ? `<label class="who-chip"><span class="avatar">${esc(initials(student.name))}</span><span class="nm">${esc(student.name)}</span><span class="caret">▼</span>
             <select id="pick" aria-label="Escolher aluno">${S.me.students.map(s => `<option value="${esc(s.id)}" ${s.id === student.id ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label>`
           : `<div class="who-chip"><span class="avatar">${esc(initials(student.name))}</span><span class="nm">${esc(student.name)}</span></div>`}</div></header>
-      <nav class="nav" aria-label="Seções" style="grid-template-columns:repeat(${navFor(S.me).length},1fr)"><div class="side-brand brand"><span class="mark" aria-hidden="true">T</span><div><b>Tatame</b><small>${esc(S.academy || 'Portal do Aluno')}</small></div></div>
+      <nav class="nav${navFor(S.me).length > 6 ? ' many' : ''}" aria-label="Seções" style="grid-template-columns:repeat(${navFor(S.me).length},1fr)"><div class="side-brand brand"><span class="mark" aria-hidden="true">T</span><div><b>Tatame</b><small>${esc(S.academy || 'Portal do Aluno')}</small></div></div>
         ${navFor(S.me).map(k => `<a href="#/${k}" ${k === r ? 'aria-current="page"' : ''}>${ICON[k]}<span>${VIEWS[k].label}</span></a>`).join('')}</nav>
       <main class="view${v.wide ? ' wide' : ''}" id="main"><div class="view-head"><h1>${v.title(ctx)}</h1><p>${v.sub(ctx)}</p></div>${noticeHtml()}<div id="view-body"><div class="skeleton"></div><div class="skeleton"></div></div></main></div>`;
     const pick = $('#pick');
@@ -479,6 +535,7 @@
     const act = el.dataset.act;
     if (act === 'peek') { const i = el.parentElement.querySelector('input'); const show = i.type === 'password'; i.type = show ? 'text' : 'password'; el.textContent = show ? 'Ocultar' : 'Mostrar'; el.setAttribute('aria-label', show ? 'Ocultar senha' : 'Mostrar senha'); return; }
     if (act === 'retry') return render();
+    if (act === 'j-more') { if (jBlocks < 4) { jBlocks++; render(); } return; }
     if (act === 'open-kid') { const id = el.dataset.id; if (S.me && S.me.students.some(s => s.id === id)) { S.sid = id; store.set('tp-sid', id); go('inicio'); } return; }
     if (act === 'month') { const d = +el.dataset.d, cur = monthOf(todaySP()); const next = d === 0 ? cur : monthAdd(S.month || cur, d), off = monthDiff(next, cur);
       if (off <= 0 && off >= -MONTH_SPAN) { S.month = next; render(); } return; }
