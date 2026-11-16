@@ -1,8 +1,20 @@
 # Portal do Aluno V1
 
-Estado: **P1** a **P7** prontas na branch `portal-p7-presenca-progresso` (migração, autenticação, administração pela equipe,
-leituras, casca em `/aluno/`, Início, Agenda, Presença, Progresso e Perfil). Responsável (P8), PWA do portal (P9) e abuso
-completo (P10) a seguir. Nada publicado.
+Estado: **P1** a **P8** prontas na branch `portal-p8-visao-familia` (migração, autenticação, administração pela equipe,
+leituras, casca em `/aluno/`, Início, Agenda, Presença, Progresso, Perfil e Família). PWA do portal (P9) e abuso completo
+(P10) a seguir. Nada publicado.
+
+## Família (P8)
+- Só para contas com **dois ou mais** alunos liberados pelo servidor: entra na navegação e é a primeira tela depois de entrar.
+  Com um só aluno, a seção não aparece e `#/familia` volta ao Início.
+- Uma consulta `GET /api/portal/students/:id` por filho (sem endpoint novo; o Worker confere cada id). Falha de um filho aparece
+  só no card dele, com "Tentar de novo"; uma rodada que termina depois de o responsável sair da tela é descartada.
+- Resumo (alunos, aulas da família em 30 dias, quantos cumpriram os critérios), um card por filho (faixa, aulas em 30 dias,
+  última aula, percentual da próxima graduação, próxima aula, professor, "Abrir portal de …", que seleciona o filho e abre o
+  Início), avisos **só com fatos da API** (critérios cumpridos, matrícula trancada, nenhuma presença registrada em 30 dias) e
+  próximas aulas. Como a grade é da academia, cada aula aparece uma vez, sem atribuí-la a um filho; a tela diz isso.
+- Ativação: o texto explica que o código mais recente substitui o anterior e que um acesso vale para todos os filhos.
+  O painel da equipe não foi alterado nesta etapa (fora do escopo autorizado).
 
 ## Presença, Progresso e Perfil (P7)
 - **Presença** (`.../attendance?from&to`): um mês por consulta (mês atual até hoje), navegação até 24 meses para trás, sem
