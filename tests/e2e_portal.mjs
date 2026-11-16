@@ -32,6 +32,19 @@ const api = async (method, p, body) => {
 await api('POST', '/api/setup', { academy_name: 'Academia Leão', name: 'Admin', email: 'admin@x.test', password: 'cordafina-71', setup_code: SETUP });
 const stu = async (name, birth) => (await api('POST', '/api/students', { name, birth_date: birth, start_date: '2024-01-01' })).student.id;
 const ANA = await stu('Ana Adulta', yearsAgo(30)), TEO = await stu('Teo Menor', yearsAgo(12)), LU = await stu('Lu Menor', yearsAgo(9)), BRUNO = await stu('Bruno Outro', yearsAgo(40)), MIA = await stu('Mia Quinze', yearsAgo(15));
+// P6: grade (uma turma por dia da semana), aulas passadas com presença, professor responsável, faixas e um cancelamento.
+const dn = s => Date.parse(s + 'T00:00:00Z') / 864e5, addD = (s, k) => new Date((dn(s) + k) * 864e5).toISOString().slice(0, 10);
+const MONDAY = addD(today, -((new Date(today + 'T00:00:00Z').getUTCDay() + 6) % 7));
+await api('POST', '/api/staff', { name: 'Professor Rafael', email: 'rafael@x.test', password: 'senhaprof1', role: 'professor' });
+const RAFAEL = raw.prepare("SELECT id FROM staff WHERE email = 'rafael@x.test'").get().id;
+const classes = []; for (let wd = 0; wd < 7; wd++) classes.push((await api('POST', '/api/classes', { name: 'Fundamentos', weekday: wd, start_time: '23:00', end_time: '23:59', modality: 'gi', level: 'todos', instructor_id: RAFAEL })).id);
+const PREV_FRI = addD(MONDAY, -3), OLD = addD(today, -20), CANCEL_DAY = addD(MONDAY, 9);
+await api('POST', '/api/lessons', { date: PREV_FRI, start_time: '07:00', end_time: '08:00', class_id: classes[5], title: 'TEMA-INTERNO', student_ids: [ANA, TEO] });
+await api('POST', '/api/lessons', { date: OLD, start_time: '07:00', end_time: '08:00', student_ids: [ANA] });
+raw.prepare("UPDATE students SET belt = 'azul', degrees = 2 WHERE id = ?").run(ANA);
+raw.prepare("UPDATE students SET belt = 'cinza', degrees = 1 WHERE id = ?").run(TEO);
+raw.prepare('INSERT INTO student_instructors (id, student_id, staff_id, since) VALUES (?, ?, ?, ?)').run(randomUUID(), ANA, RAFAEL, addD(today, -100));
+raw.prepare("INSERT INTO agenda_exceptions (id, kind, date, class_id, reason) VALUES (?, 'cancel', ?, ?, 'MOTIVO-INTERNO')").run(randomUUID(), CANCEL_DAY, classes[new Date(CANCEL_DAY + 'T00:00:00Z').getUTCDay()]);
 const invite = async (sid, body) => (await api('POST', `/api/students/${sid}/portal/invite`, body)).issued;
 const anaInv = await invite(ANA, { kind: 'student', email: 'ana@x.test' });
 // O segundo vínculo de uma conta ainda não ativada reemite o convite (o primeiro código deixa de valer): vale o último.
@@ -59,12 +72,14 @@ async function context(viewport) {
   });
   const page = await ctx.newPage();
   page.on('pageerror', e => errors.push('pageerror: ' + e.message));
-  page.on('console', m => { if (m.type() === 'error' && !/status of 40[01349]|fonts/.test(m.text())) errors.push('console: ' + m.text()); });
+  page.on('console', m => { if (m.type() === 'error' && !/status of (40[01349]|500)|fonts/.test(m.text())) errors.push('console: ' + m.text()); });
   return { ctx, page };
 }
 let n = 0;
 const shot = (page, name) => page.screenshot({ path: `${SHOTS}/${String(++n).padStart(2, '0')}-${name}.png`, fullPage: true });
-const step = async (name, fn) => { try { await fn(); console.log('ok  ', name); } catch (e) { console.log('FAIL', name, '\n    ', e.message.split('\n').slice(0, 4).join(' | ')); await browser.close(); process.exit(1); } };
+const step = async (name, fn) => { try { await fn(); console.log('ok  ', name); } catch (e) { console.log('FAIL', name, '\n    ', e.message.split('\n').slice(0, 4).join(' | '));
+  await page.screenshot({ path: SHOTS + '/falha.png', fullPage: true }).catch(() => {}); console.log('     tela:', await page.evaluate(() => location.hash + ' | ' + document.body.innerText.replace(/\s+/g, ' ').slice(0, 240)).catch(() => '?'));
+  await browser.close(); process.exit(1); } };
 const noHScroll = page => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
 const errText = page => page.locator('#err .alert').textContent({ timeout: 5000 });
 async function fillActivate(page, email, code, pw = PW) {
@@ -124,6 +139,75 @@ await step('navegação inferior: cinco seções, a atual marcada, sem rolagem l
   const box = await page.locator('.nav').boundingBox(); assert.ok(box.y + box.height >= 843 && box.height < 100, 'barra fixa no rodapé');
   await page.click('.nav a[href="#/perfil"]'); await page.waitForSelector('[data-act=logout]'); await shot(page, 'perfil-390');
 });
+// ================= P6: Início e Agenda =================
+const agendaCalls = []; page.on('request', r => { const u = new URL(r.url()); if (/\/agenda$/.test(u.pathname)) agendaCalls.push(u.searchParams.get('from') + '|' + u.searchParams.get('to')); });
+const bodyText = () => page.textContent('#view-body');
+await step('início: faixa, graus, presença, progresso, próximas aulas e professor, conforme a API', async () => {
+  await page.click('.nav a[href="#/inicio"]'); await page.waitForSelector('.hero');
+  const d = await W.fetch(new Request(`https://tatame.test/api/portal/students/${ANA}`, { headers: { cookie: (await page.context().cookies()).filter(c => c.name === 'tatame_pid').map(c => c.name + '=' + c.value).join('') } }), env).then(r => r.json());
+  assert.equal(await page.textContent('.hero-title'), 'Faixa azul · 2 graus');
+  assert.equal(await page.locator('.belt-tip i').count(), 2);
+  assert.match(await page.textContent('.teacher'), /Professor Rafael/);
+  const stats = await page.$$eval('.stat-n', e => e.map(x => x.textContent));
+  assert.deepEqual(stats.slice(0, 3), [String(d.attendance.last_30d), String(d.attendance.weekly_avg).replace('.', ','), String(d.attendance.total)]);
+  assert.equal(d.attendance.total, 2);
+  assert.match(await page.textContent('.prog-top'), new RegExp(d.progress.pct + '%'));
+  assert.equal(await page.locator('.lesson').count(), d.next_lessons.length); assert.ok(d.next_lessons.length > 0);
+  assert.match(await page.textContent('.lessons'), /Fundamentos/);
+  const t = await bodyText(); assert.ok(!/TEMA-INTERNO|MOTIVO-INTERNO|rafael@/.test(t), 'nada interno na tela');
+  assert.ok(await noHScroll(page)); await shot(page, 'p6-inicio-390');
+});
+await step('agenda: semana atual (segunda a domingo), 7 dias por consulta, hoje destacado', async () => {
+  agendaCalls.length = 0;
+  await page.click('.sec-head a[href="#/agenda"]');
+  await page.waitForSelector('.week .day');
+  assert.equal(await page.locator('.week .day').count(), 7);
+  assert.match(await page.textContent('.week-label'), /Esta semana/);
+  assert.equal(await page.locator('.day.today').count(), 1);
+  const [f, t] = agendaCalls.at(-1).split('|'); assert.equal(f, MONDAY); assert.equal(dn(t) - dn(f), 6);
+  assert.ok(await noHScroll(page)); await shot(page, 'p6-agenda-390');
+});
+await step('agenda: semana passada mostra a aula realizada com "Você foi"; tema interno não aparece', async () => {
+  await page.click('[data-act=week][data-d="-1"]'); await page.waitForFunction(() => document.querySelector('.week-label')?.textContent.includes('Semana passada'));
+  const slot = page.locator('.slot.mine'); assert.equal(await slot.count(), 1);
+  assert.match(await slot.textContent(), /07:00.*Fundamentos.*Você foi.*Realizada/s);
+  assert.match(await page.textContent('.week-sum'), /você esteve em 1/);
+  assert.ok(!/TEMA-INTERNO/.test(await bodyText())); await shot(page, 'p6-agenda-passada');
+});
+await step('agenda: próxima semana mostra a aula cancelada, sem o motivo; "Voltar para esta semana" funciona', async () => {
+  await page.click('[data-act=week][data-d="0"]'); await page.waitForFunction(() => document.querySelector('.week-label')?.textContent.includes('Esta semana'));
+  await page.click('[data-act=week][data-d="1"]'); await page.waitForFunction(() => document.querySelector('.week-label')?.textContent.includes('Próxima semana'));
+  const off = page.locator('.slot.st-off'); assert.equal(await off.count(), 1);
+  assert.match(await off.textContent(), /Cancelada/); assert.ok(!/MOTIVO-INTERNO/.test(await bodyText()));
+  await shot(page, 'p6-agenda-cancelada');
+});
+await step('agenda: navegação limitada a 6 semanas para frente e para trás; cada consulta dentro do limite da API', async () => {
+  for (let i = 0; i < 8; i++) { const b = page.locator('[data-act=week][data-d="1"]'); if (await b.isDisabled()) break; await b.click(); await page.waitForSelector('.week .day'); }
+  assert.ok(await page.locator('[data-act=week][data-d="1"]').isDisabled()); assert.match(await page.textContent('.week-label'), /Daqui a 6 semanas/);
+  await page.click('[data-act=week][data-d="0"]');
+  for (let i = 0; i < 8; i++) { const b = page.locator('[data-act=week][data-d="-1"]'); if (await b.isDisabled()) break; await b.click(); await page.waitForSelector('.week .day'); }
+  assert.match(await page.textContent('.week-label'), /Há 6 semanas/);
+  assert.ok(agendaCalls.every(x => { const [f, t] = x.split('|'); return dn(t) - dn(f) === 6 && new Date(f + 'T00:00:00Z').getUTCDay() === 1; }), 'sempre 7 dias, começando na segunda');
+});
+await step('agenda: semana sem aulas mostra "Sem aulas" em cada dia', async () => {
+  // Há 6 semanas a grade ainda não existia (turmas criadas hoje) e não há aula gravada: semana vazia.
+  assert.equal(await page.locator('.day-empty').count(), 7); assert.match(await page.textContent('.week-sum'), /^0 aulas/);
+  await shot(page, 'p6-agenda-vazia'); await page.click('[data-act=week][data-d="0"]'); await page.waitForSelector('.day.today');
+});
+await step('período fora do limite e datas inválidas: a API recusa (400)', async () => {
+  const ck = (await page.context().cookies()).filter(c => c.name === 'tatame_pid').map(c => c.name + '=' + c.value).join('');
+  for (const qs of [`from=${today}&to=${addD(today, 42)}`, 'from=2026-02-30&to=2026-03-01', `from=${today}&to=${addD(today, -1)}`, 'from=x&to=y'])
+    assert.equal((await W.fetch(new Request(`https://tatame.test/api/portal/students/${ANA}/agenda?${qs}`, { headers: { cookie: ck } }), env)).status, 400, qs);
+});
+await step('erro da API: mensagem com "Tentar de novo" e recuperação', async () => {
+  let fail = true;
+  await page.route('**/api/portal/students/*/agenda*', route => fail ? (fail = false, route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"Erro interno. Tente de novo."}' })) : route.fallback());
+  await page.click('[data-act=week][data-d="1"]');
+  await page.waitForSelector('[data-act=retry]'); assert.match(await bodyText(), /Não foi possível carregar/); await shot(page, 'p6-erro');
+  await page.click('[data-act=retry]'); await page.waitForSelector('.week .day');
+  await page.unroute('**/api/portal/students/*/agenda*'); await page.click('[data-act=week][data-d="0"]'); await page.waitForSelector('.day.today');
+});
+
 await step('convite já usado: não ativa de novo', async () => {
   const other = await context({ width: 390, height: 844 });
   await other.page.goto('https://tatame.test/aluno/#/ativar'); await other.page.waitForSelector('#f-act');
@@ -131,7 +215,7 @@ await step('convite já usado: não ativa de novo', async () => {
   assert.match(await errText(other.page), /Convite inválido ou expirado/); await other.ctx.close();
 });
 await step('sair: volta para a entrada e a sessão acaba no servidor', async () => {
-  await page.click('[data-act=logout]'); await page.waitForSelector('#f-login');
+  await page.click('.nav a[href="#/perfil"]'); await page.click('[data-act=logout]'); await page.waitForSelector('#f-login');
   assert.match(await page.textContent('.alert.info'), /Você saiu/);
   assert.equal(raw.prepare("SELECT count(*) n FROM portal_sessions WHERE account_id = (SELECT id FROM portal_accounts WHERE email = 'ana@x.test')").get().n, 0);
   await page.goto('https://tatame.test/aluno/#/inicio'); await page.waitForSelector('#f-login');
@@ -173,10 +257,22 @@ await step('responsável: seletor só com os filhos vinculados; id adulterado no
   assert.ok(['Lu Menor', 'Teo Menor'].includes(await page.textContent('.who .nm')), 'aluno fora dos vínculos não é escolhido');
   await shot(page, 'responsavel-390');
 });
+await step('responsável: trocar de aluno atualiza início e agenda com os dados do aluno escolhido', async () => {
+  await page.click('.nav a[href="#/inicio"]'); await page.waitForSelector('#pick', { state: 'attached' });
+  await page.selectOption('#pick', TEO); await page.waitForFunction(() => document.querySelector('.hero-title')?.textContent === 'Faixa cinza · 1 grau');
+  assert.equal(await page.locator('.stat-n').nth(2).textContent(), '1');
+  await page.selectOption('#pick', LU); await page.waitForFunction(() => document.querySelector('.hero-title')?.textContent === 'Faixa branca');
+  assert.equal(await page.locator('.stat-n').nth(2).textContent(), '0'); assert.match(await page.textContent('.stats'), /nenhuma ainda/);
+  await page.click('.nav a[href="#/agenda"]'); await page.waitForSelector('.week .day'); await page.click('[data-act=week][data-d="-1"]');
+  await page.waitForFunction(() => document.querySelector('.week-label')?.textContent.includes('Semana passada'));
+  assert.equal(await page.locator('.slot.mine').count(), 0, 'Lu não esteve na aula da semana passada');
+  await page.selectOption('#pick', TEO); await page.waitForFunction(() => document.querySelectorAll('.slot.mine').length === 1);
+  await shot(page, 'p6-responsavel-agenda'); await page.click('[data-act=week][data-d="0"]'); await page.waitForSelector('.day.today');
+});
 await step('vínculo revogado: o filho some do seletor na troca de tela', async () => {
   const link = raw.prepare("SELECT id FROM portal_links WHERE student_id = ? AND relation = 'guardian' AND revoked_at IS NULL").get(LU).id;
   await api('POST', `/api/portal/links/${link}/revoke`);
-  await page.click('.nav a[href="#/agenda"]'); await page.waitForFunction(() => !document.querySelector('#pick') && document.querySelector('.who .nm').textContent === 'Teo Menor');
+  await page.click('.nav a[href="#/inicio"]'); await page.waitForFunction(() => !document.querySelector('#pick') && document.querySelector('.who .nm').textContent === 'Teo Menor');
 });
 
 const D = await context({ width: 1280, height: 800 });
