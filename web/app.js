@@ -196,7 +196,7 @@ function renderReset(msg = '') {
 // =====================================================================
 // Shell
 // =====================================================================
-const TABS = [['painel', 'Painel', 'home'], ['alunos', 'Alunos', 'users'], ['aulas', 'Agenda', 'calendar'], ['diario', 'Diário', 'edit'], ['tecnicas', 'Técnicas', 'book'], ['ajustes', 'Ajustes', 'gear']];
+const TABS = [['painel', 'Painel', 'home'], ['alunos', 'Alunos', 'users'], ['checkin', 'Check-in', 'check'], ['aulas', 'Agenda', 'calendar'], ['diario', 'Diário', 'edit'], ['tecnicas', 'Técnicas', 'book'], ['ajustes', 'Ajustes', 'gear']];
 const route = () => (location.hash.replace('#', '') || 'painel').split('/');
 // Desktop: sidebar com marca, navegação e conta. Mobile: só a navegação, como barra inferior.
 function renderShell() {
