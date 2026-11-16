@@ -425,6 +425,8 @@ const SETUP_DENIED = 'Código de ativação inválido ou expirado. Peça um cód
 const PORTAL_COOKIE = 'tatame_pid';
 const PORTAL_IDLE_DAYS = 14, PORTAL_RENEW_DAYS = 7, PORTAL_MAX_DAYS = 60;
 const PORTAL_INVITE_HOURS = 72, PORTAL_INVITE_MAX_ATTEMPTS = 5;
+// P10: sessões simultâneas por conta. Cada login cria uma; acima do teto, as mais antigas são encerradas no mesmo lote.
+const PORTAL_MAX_SESSIONS = 10;
 // Política etária: contas individuais de menores de 18 anos foram aprovadas, MAS a divisão de idades e a autorização do
 // responsável ainda não foram definidas. Até lá a regra é FECHADA: conta 'student' de aluno com menos de 18 anos, ou sem data
 // de nascimento, não ativa nem entra. Para liberar, preencher PORTAL_MINOR_POLICY (e testes) quando a política for aprovada.
@@ -497,7 +499,11 @@ const PORTAL_STAFF_AGE_MSG = {
   politica_etaria_pendente: 'Conta própria para menores de 18 anos ainda não está liberada. Use uma conta de responsável.',
   aluno_inativo: 'Aluno inativo não recebe convite do portal.'
 };
-const portalDenied = (db, account, etapa, motivo) => audit(db, 'portal_access_denied', { outcome: 'denied', detail: { conta: account.id, etapa, motivo } }).run().catch(() => {});
+// Negação de acesso (só acontece com credencial válida). P10: no máximo UM evento por (conta, etapa, motivo) a cada 15 min, como o
+// action_denied da equipe: quem tem a senha de uma conta barrada não enche a auditoria repetindo a tentativa.
+const portalDenied = (db, account, etapa, motivo) => audit(db, 'portal_access_denied', { outcome: 'denied', detail: { conta: account.id, etapa, motivo } }, {
+  where: `NOT EXISTS (SELECT 1 FROM audit_log WHERE event = 'portal_access_denied' AND at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-15 minutes')
+    AND json_extract(detail, '$.conta') = ? AND json_extract(detail, '$.etapa') = ? AND json_extract(detail, '$.motivo') = ?)`, params: [account.id, etapa, motivo] }).run().catch(() => {});
 
 async function newPortalSession(db, accountId) {
   const token = hex(crypto.getRandomValues(new Uint8Array(32)));
@@ -608,6 +614,7 @@ async function portalRoute(req, db, path, method, body, ctx) {
     await db.batch([
       db.prepare('INSERT INTO portal_sessions (token_hash, account_id, expires_at) VALUES (?, ?, ?)').bind(s.th, a.id, s.exp),
       db.prepare(`DELETE FROM portal_sessions WHERE expires_at < ${nowIsoSql}`),
+      db.prepare('DELETE FROM portal_sessions WHERE account_id = ? AND token_hash NOT IN (SELECT token_hash FROM portal_sessions WHERE account_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?)').bind(a.id, a.id, PORTAL_MAX_SESSIONS),
       db.prepare('DELETE FROM login_attempts WHERE key = ?').bind(pairKey),
       db.prepare(`UPDATE portal_accounts SET last_login_at = ${nowIsoSql} WHERE id = ?`).bind(a.id),
       audit(db, 'portal_login_ok', { detail: { conta: a.id, rede: net } })
