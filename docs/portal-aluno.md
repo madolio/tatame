@@ -1,7 +1,7 @@
 # Portal do Aluno V1
 
-Estado: **P1** (migração 005), **P2** (autenticação) e **P3** (administração pela equipe) prontas na branch `portal-p3-staff`.
-Leituras (P4), telas do portal (P5 a P8), PWA do portal (P9) e abuso completo (P10) a seguir. Nada publicado.
+Estado: **P1** (migração 005), **P2** (autenticação), **P3** (administração pela equipe) e **P4** (leituras) prontas na branch
+`portal-p4-reads`. Telas do portal (P5 a P8), PWA do portal (P9) e abuso completo (P10) a seguir. Nada publicado.
 
 ## Decisões aprovadas
 - Não existe cadastro público. A conta do portal só nasce de um **convite emitido pela equipe** (P3).
@@ -71,7 +71,24 @@ Sessão da **equipe** (o cookie do portal não serve). Na ficha do aluno, aba **
 - **E-mail:** único entre as contas do portal; o de uma conta desativada não é reaproveitado (limitação: reativar fica para depois).
 - Campos fora de `account_id`, `kind`, `email`, `name` = 400. Nenhuma rota cria conta da equipe. Não há cadastro público.
 
+## Leituras (P4)
+Sessão do **portal**. `:id` é sempre um aluno da lista da sessão, que `currentPortal` remonta a cada requisição (conta ativa,
+vínculo não revogado, aluno não inativo, regra etária). Fora da lista = **404**, com a mesma resposta de aluno inexistente.
+Parâmetros extras na URL são ignorados; a interface não filtra nada que o Worker não tenha filtrado.
+
+| Rota | Conteúdo |
+|---|---|
+| `GET /api/portal/students/:id` | início: aluno (id, nome, faixa, graus, situação), próximas aulas (até 5 em 14 dias), presença resumida, progresso resumido, professor responsável (nome) |
+| `GET /api/portal/students/:id/agenda?from&to` | agenda da academia (padrão: 14 dias; máx. 42): horário, turma, modalidade, nível, professor, `prevista`/`registrada`/`cancelada`, e se **este** aluno esteve |
+| `GET /api/portal/students/:id/attendance?from&to` | aulas em que o aluno esteve (padrão: 90 dias; máx. 366) e o total |
+| `GET /api/portal/students/:id/progress` | faixa e datas, critérios da próxima graduação, experiência, aprendizado, histórico de graduações (data, tipo, faixa, graus) |
+
+Projeção fechada (`portalPick`, campo a campo). **Nunca** saem: observações, objetivos, telefone, e-mail, nascimento, peso,
+notas de técnica, tema/observações da aula (aula avulsa aparece como "Aula avulsa"), motivo de cancelamento, autor de
+graduação, ids/e-mails da equipe, lista ou contagem de presentes, "costumam vir", outros alunos. O nome do professor aparece
+(aula e professor responsável). Respostas com `no-store`.
+
 ## Testes
-`tests/portal_schema.mjs` (P1), `tests/portal_auth.mjs` (P2) e `tests/portal_staff.mjs` (P3), no `npm test`; linhas do portal
-em `tests/permissions.mjs`.
+`tests/portal_schema.mjs` (P1), `tests/portal_auth.mjs` (P2), `tests/portal_staff.mjs` (P3) e `tests/portal_isolation.mjs`
+(P4), no `npm test`; linhas do portal em `tests/permissions.mjs`.
 Auditoria: `docs/auditoria.md`, seção do Portal do Aluno.
