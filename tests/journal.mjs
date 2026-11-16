@@ -95,6 +95,23 @@ ok((await call('GET', `/api/portal/students/${BRUNO}/journal`, { cookie: anaCk }
 { raw.prepare('DELETE FROM attendance WHERE lesson_id = ? AND student_id = ?').run(L1.id, ANA);
   ok((await call('GET', `/api/portal/students/${ANA}/journal`, { cookie: anaCk })).body.items.length === 0, 'presença retirada da chamada: o diário daquela aula some para o aluno');
   raw.prepare('INSERT INTO attendance (lesson_id, student_id) VALUES (?, ?)').run(L1.id, ANA); }
+// Responsável com dois alunos: Ana (presente em L1) e Caio (ausente em tudo). Bruno não é vinculado a ele.
+{ const inv = async sid => (await call('POST', `/api/students/${sid}/portal/invite`, { cookie: admin, body: { kind: 'guardian', email: 'mae@x.test', name: 'Mãe' } }));
+  const gCk = await act('mae@x.test', (await inv(ANA)).body.issued.code);
+  ok((await inv(CAIO)).status === 200, 'cenário: responsável vinculado a Ana e a Caio');
+  const kids = (await call('GET', '/api/portal/me', { cookie: gCk })).body.students.map(s => s.id).sort().join();
+  ok(kids === [ANA, CAIO].sort().join(), 'responsável enxerga exatamente os dois alunos vinculados');
+  ok((await call('GET', `/api/portal/students/${ANA}/journal`, { cookie: gCk })).body.items.map(i => i.lesson_id).join() === L1.id, 'responsável: diário da Ana mostra só L1 (onde ela esteve)');
+  ok((await call('GET', `/api/portal/students/${ANA}/journal/${L1.id}`, { cookie: gCk })).status === 200, 'responsável: detalhe de L1 pela Ana');
+  ok((await call('GET', `/api/portal/students/${CAIO}/journal`, { cookie: gCk })).body.items.length === 0, 'responsável: diário do Caio (ausente) vazio');
+  ok((await call('GET', `/api/portal/students/${CAIO}/journal/${L1.id}`, { cookie: gCk })).status === 404, 'responsável: detalhe de L1 pelo Caio (ausente) = 404');
+  ok((await call('GET', `/api/portal/students/${ANA}/journal/${L2.id}`, { cookie: gCk })).status === 404, 'responsável: detalhe de L2 pela Ana (ausente) = 404');
+  ok((await call('GET', `/api/portal/students/${BRUNO}/journal`, { cookie: gCk })).status === 404, 'responsável: aluno não vinculado (Bruno) = 404');
+  ok((await call('GET', `/api/portal/students/${BRUNO}/journal/${L1.id}`, { cookie: gCk })).status === 404, 'responsável: detalhe pelo aluno não vinculado = 404');
+  const link = raw.prepare("SELECT l.id FROM portal_links l JOIN portal_accounts a ON a.id = l.account_id WHERE a.email = 'mae@x.test' AND l.student_id = ?").get(ANA).id;
+  ok((await call('POST', `/api/portal/links/${link}/revoke`, { cookie: admin })).status === 200, 'administrador revoga o vínculo com a Ana');
+  ok((await call('GET', `/api/portal/students/${ANA}/journal`, { cookie: gCk })).status === 404 && (await call('GET', `/api/portal/students/${ANA}/journal/${L1.id}`, { cookie: gCk })).status === 404, 'vínculo revogado: lista e detalhe da Ana = 404 na hora');
+  ok((await call('GET', `/api/portal/students/${CAIO}/journal`, { cookie: gCk })).status === 200, '...e o vínculo com o Caio continua valendo'); }
 for (const qs of [`from=${addD(today, -366)}&to=${today}`, 'from=2026-02-30&to=2026-03-01', `from=${today}&to=${addD(today, -1)}`])
   ok((await call('GET', `/api/portal/students/${ANA}/journal?${qs}`, { cookie: anaCk })).status === 400, `período inválido (${qs.slice(0, 22)}…): 400`);
 ok((await call('GET', '/api/journal', { cookie: anaCk })).status === 401 && (await call('GET', `/api/lessons/${L1.id}/journal`, { cookie: anaCk })).status === 401, 'cookie do portal não abre o diário da equipe');

@@ -80,4 +80,22 @@ equipe, autor, outros alunos, presentes, rascunhos.
 - Sem matrícula em turma (seção 2): o diário só alcança quem esteve na aula.
 - Só aulas **gravadas** (com chamada feita) têm diário; aula prevista na grade sem chamada não aparece na lista.
 - Sem anexos (vídeo, foto) nesta versão.
+- **Matrícula em turma (evolução futura):** permitiria liberar o diário também para os alunos da turma que faltaram à aula.
+  Exige a nova relação aluno ↔ turma e uma decisão da academia; a regra atual (só quem tem presença) não muda até lá.
 - Nada rodou no D1 remoto (mesma limitação do `workerd` nesta máquina Windows); a migração 006 nunca foi aplicada em staging ou produção.
+
+## 9. Integração com a P9 (branch `diario-p9-integrado`)
+Base `portal-p9-integrado` (`9f776f3`) + merge local de `diario-aulas` (`9406a19`). Único conflito: `package.json` (os dois
+acrescentaram ao fim do `npm test`); ficaram `tests/journal.mjs` e `tests/portal_pwa.mjs` no `npm test`, o `test:pwa` da P9 e o
+`test:e2e:journal`. Nenhum arquivo da PWA (service workers, `pwa.js`, `pwa-aluno.js`, manifestos, ícones) foi alterado aqui.
+
+`tests/journal.mjs` ganhou o caso do responsável: dois alunos vinculados (um presente, um ausente), aluno não vinculado, detalhe
+não autorizado (404) e vínculo revogado bloqueando na hora.
+
+### Encaminhado ao Chat 1 (dono da PWA)
+- **CSS da tela offline:** `/aluno/sw.js` guarda `/aluno/portal.css` na lista SHELL, e o Diário mudou esse arquivo. Online nada
+  muda (rede primeiro); quem já instalou continua com a cópia antiga só na tela offline, até a versão do cache (`VERSION`) subir.
+  Cabe ao Chat 1 avaliar subir a versão e garantir o CSS offline correto.
+- **`test:pwa` instável (pendência herdada):** falha intermitente no primeiro acesso ("Execution context was destroyed"), que
+  derruba os passos seguintes. Já acontecia na base anterior sem o Diário (`7150559`: 1 falha em 4 execuções). Não foi corrigida
+  nesta integração.
