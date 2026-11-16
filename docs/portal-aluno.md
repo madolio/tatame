@@ -1,8 +1,22 @@
 # Portal do Aluno V1
 
-Estado: **P1** a **P6** prontas na branch `portal-p6-home-agenda` (migração, autenticação, administração pela equipe,
-leituras, casca em `/aluno/`, telas Início e Agenda). Presença, progresso e perfil (P7), responsável (P8), PWA do portal (P9)
-e abuso completo (P10) a seguir. Nada publicado.
+Estado: **P1** a **P7** prontas na branch `portal-p7-presenca-progresso` (migração, autenticação, administração pela equipe,
+leituras, casca em `/aluno/`, Início, Agenda, Presença, Progresso e Perfil). Responsável (P8), PWA do portal (P9) e abuso
+completo (P10) a seguir. Nada publicado.
+
+## Presença, Progresso e Perfil (P7)
+- **Presença** (`.../attendance?from&to`): um mês por consulta (mês atual até hoje), navegação até 24 meses para trás, sem
+  meses futuros. Números do mês (presenças, dias de treino, semanas com treino) e total geral da API; calendário do mês com os
+  dias de presença; lista por dia (turma, horário, modalidade). **A API só devolve presenças registradas**: a tela não mostra
+  nem calcula ausências (não existe dado oficial de "deveria ter ido"), e diz isso ao aluno.
+- **Progresso** (`.../progress`): graduação atual e datas; próxima graduação com o percentual da API; cada critério com
+  atual/meta, barra e "cumprido"/"ainda não cumprido" (campo `met` da API); quando `ready`, aviso de que **a graduação não é
+  automática e a decisão é do professor** (nenhuma escrita é feita); experiência, aprendizado e histórico de graduações (data,
+  tipo, faixa, graus; sem autor nem observação).
+- **Perfil**: conta (nome, tipo) e alunos vinculados; **troca de senha** por `POST /api/portal/password` com a senha atual
+  (o Worker valida política, limite de tentativas e "diferente da atual"; a mensagem de erro é a do servidor). Sucesso: as
+  outras sessões caem e esta recebe sessão nova (cookie HttpOnly); o formulário é limpo em qualquer resultado. Sair e sair de
+  todos os aparelhos continuam. Esqueceu a senha = novo convite da academia (sem e-mail).
 
 ## Início e Agenda (P6)
 - **Início** (`GET /api/portal/students/:id`): graduação com a faixa desenhada (cor + ponteira com um traço por grau; ponteira
@@ -23,7 +37,7 @@ e abuso completo (P10) a seguir. Nada publicado.
 Rotas por hash: `#/entrar`, `#/ativar` (públicas) e `#/inicio`, `#/agenda`, `#/presenca`, `#/progresso`, `#/perfil`.
 - Celular: barra superior com o aluno (seletor só se houver mais de um vinculado) e navegação inferior; desktop (≥ 900 px): barra lateral.
 - `VIEWS` em `portal.js` é o ponto de encaixe da P6/P7: cada tela recebe `{ me, student, api }` e devolve HTML. Hoje, Início,
-  Presença e Progresso mostram "em preparação" (P7); Perfil já tem conta, sair e sair de todos os aparelhos.
+  Todas as cinco telas estão implementadas (P6 e P7).
 - Sessão: o JS não toca no cookie (`tatame_pid` é HttpOnly). Qualquer 401 encerra a sessão local e volta à entrada com aviso;
   cada troca de tela reconfere `/api/portal/me` (sessão revogada cai; filho desvinculado some do seletor). 403 na entrada mostra
   a mensagem de bloqueio do servidor (conta desativada, sem vínculo, política etária).
