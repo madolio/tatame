@@ -1989,6 +1989,8 @@ async function route(req, env, url, ctx) {
 export default {
   async fetch(req, env) {
     const url = new URL(req.url);
+    // Portal do Aluno: /aluno sem barra vira /aluno/ (os arquivos do portal são relativos a /aluno/). Sem query: nada de convite em URL.
+    if (url.pathname === '/aluno') return new Response(null, { status: 308, headers: { location: '/aluno/', ...SECURITY_HEADERS } });
     if (!url.pathname.startsWith('/api/')) {
       const res = await env.ASSETS.fetch(req);
       const h = new Headers(res.headers);
