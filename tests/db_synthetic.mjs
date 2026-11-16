@@ -23,7 +23,7 @@ try {
   const m = buildManifest(base, { source_env: 'sintetico-base', source_database: 'cenario-sintetico-etapa4', wrangler: 'n/a', anonymized: true });
   const v = verifyContent(base, m);
   ok(v.ok && m.migrations.length === 0 && !/d1_migrations/.test(base), '--base: sem d1_migrations, verificável e com o schema esperado de 000_base (17f1fbd)');
-  ok(!/password_resets|audit_log|roll_called/.test(base), '--base: sem as estruturas das migrações 001, 002 e 003');
+  ok(!/password_resets|audit_log|roll_called|agenda_exceptions/.test(base), '--base: sem as estruturas das migrações 001 a 004');
   { const db = loadSql(base); const a = analyze(db); db.close(); ok(a.counts.students > 0 && a.counts.attendance > 0 && a.counts.staff > 0, `--base: com dados sintéticos (${a.counts.students} alunos, ${a.counts.attendance} presenças)`); }
   const f = toFile('base', base);
   let r = await local('migrate', '--env', 'local', '--sqlite', f);
@@ -33,9 +33,9 @@ try {
   r = await local('baseline-register', '--env', 'local', '--sqlite', f, '--confirm-baseline=000_base.sql');
   ok(r.code === 0 && /registrada: 000_base\.sql/.test(r.out), 'baseline-register: só 000_base registrada');
   r = await local('migrate', '--env', 'local', '--sqlite', f);
-  ok(r.code === 0 && /aplicada: 001_recuperacao_senha\.sql/.test(r.out) && /aplicada: 002_marcador_de_chamada\.sql/.test(r.out) && /aplicada: 003_auditoria_e_ultimo_admin\.sql/.test(r.out), 'migrate: aplica 001, 002 e 003, nesta ordem');
+  ok(r.code === 0 && /aplicada: 001_recuperacao_senha\.sql/.test(r.out) && /aplicada: 002_marcador_de_chamada\.sql/.test(r.out) && /aplicada: 003_auditoria_e_ultimo_admin\.sql/.test(r.out) && /aplicada: 004_agenda_cancelamento/.test(r.out), 'migrate: aplica 001 a 004, nesta ordem');
   r = await local('check', '--env', 'local', '--sqlite', f);
-  ok(r.code === 0 && new RegExp(`registradas: ${migrationFiles().join(', ')}`).test(r.out), 'check depois: as 4 registradas, schema esperado, integridade e FKs ok');
+  ok(r.code === 0 && new RegExp(`registradas: ${migrationFiles().join(', ')}`).test(r.out), 'check depois: as 5 registradas, schema esperado, integridade e FKs ok');
   r = await local('migrate', '--env', 'local', '--sqlite', f);
   ok(r.code === 0 && /nenhuma migração pendente/.test(r.out), 'migrate de novo: nada pendente (sem aplicação duplicada)');
   { const db = new DatabaseSync(f); const n = db.prepare('SELECT count(*) n FROM students').get().n, t = db.prepare("SELECT count(*) n FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'staff_keep_active_admin%'").get().n; db.close();
@@ -46,7 +46,7 @@ try {
   ok(verifyContent(s2, m2).ok && m2.migrations.join() === '000_base.sql,001_recuperacao_senha.sql', '--sem-002 continua igual: 000 e 001 registradas');
   const full = await syntheticSql('completo');
   const mf = buildManifest(full, { source_env: 'sintetico', source_database: 'x', wrangler: 'n/a', anonymized: true });
-  ok(verifyContent(full, mf).ok && mf.migrations.length === 4, 'completo continua igual: 000 a 003 registradas');
+  ok(verifyContent(full, mf).ok && mf.migrations.length === 5, 'completo: 000 a 004 registradas');
   await assert.rejects(syntheticSql('outra'), /variante desconhecida/); ok(true, 'variante desconhecida recusada');
   console.log('\nSINTÉTICO OK');
 } finally { try { rmSync(tmp, { recursive: true, force: true }); } catch { /* Windows: arquivo aberto após falha */ } }

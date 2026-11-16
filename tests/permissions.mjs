@@ -63,6 +63,10 @@ const T = [
   ['POST', '/api/classes', { name: 'Outra', weekday: 2, start_time: '07:00', end_time: '08:00' }, [401, 'ok', 'ok']],
   ['PUT', `/api/classes/${cls.id}`, { name: 'Turma', weekday: 1, start_time: '19:00', end_time: '20:00' }, [401, 'ok', 'ok']],
   ['DELETE', `/api/classes/${cls.id}`, null, [401, 403, 'ok']],
+  ['GET', `/api/agenda?from=${ago(3)}&to=${ago(0)}`, null, [401, 'ok', 'ok']],
+  ['GET', '/api/agenda', null, [401, 400, 400]],
+  ['POST', '/api/agenda/exceptions', {}, [401, 400, 400]],   // cancelamento (004): corpo vazio = 400 logado, 401 anônimo; regras por perfil em tests/agenda_cancel.mjs
+  ['GET', '/api/agenda?from=2026-01-01&to=2026-12-31', null, [401, 400, 400]],
   ['GET', '/api/lessons', null, [401, 'ok', 'ok']],
   ['POST', '/api/lessons', { date: ago(1), start_time: '10:00', end_time: '11:00', student_ids: [] }, [401, 'ok', 'ok']],
   ['GET', `/api/lessons/${lessonAdmin.id}`, null, [401, 'ok', 'ok']],

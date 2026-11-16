@@ -304,4 +304,5 @@ ok(csvBefore.split('\r\n').slice(0, 2).every(l => csv.body.includes(l)), 'CSV se
   ok(!RC.buildSql(A, c4).includes(c4.replace(/-/g, '')) && !RC.buildSql(A, c4).includes(c4), 'script: o SQL gerado não contém o código');
 }
 
+
 console.log('\nTODOS OS TESTES DA API PASSARAM');

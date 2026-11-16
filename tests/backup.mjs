@@ -35,7 +35,7 @@ try {
   const raw = world.DB.raw;
   raw.exec("UPDATE students SET phone = '11 98877-' || substr(id, 1, 4), email = lower(replace(name, ' ', '.')) || '@sintetico.test', notes = 'observação sintética de ' || name, nickname = 'Apelido ' || name");
   raw.exec("UPDATE lessons SET title = 'Tema sintético ' || date, notes = 'nota da aula ' || date WHERE rowid % 3 = 0");
-  raw.exec("CREATE TABLE IF NOT EXISTS d1_migrations(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE, applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL); INSERT INTO d1_migrations (name) VALUES ('000_base.sql'), ('001_recuperacao_senha.sql'), ('002_marcador_de_chamada.sql'), ('003_auditoria_e_ultimo_admin.sql')");
+  raw.exec("CREATE TABLE IF NOT EXISTS d1_migrations(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE, applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL); INSERT INTO d1_migrations (name) VALUES ('000_base.sql'), ('001_recuperacao_senha.sql'), ('002_marcador_de_chamada.sql'), ('003_auditoria_e_ultimo_admin.sql'), ('004_agenda_cancelamento.sql')");
   const text = dumpSql(raw);
   const origCounts = analyze(raw).counts;
   ok(origCounts.students >= 30 && origCounts.attendance > 50 && origCounts.promotions > 0 && origCounts.auth_sessions > 0, `cenário sintético: ${origCounts.students} alunos, ${origCounts.lessons} aulas, ${origCounts.attendance} presenças, ${origCounts.promotions} graduações`);
@@ -54,7 +54,7 @@ try {
   { const t2 = text.replace(/INSERT INTO "attendance"[^\n]*\n/, ''); const m2 = { ...manifest, sha256: buildManifest(t2, { source_env: 'x', source_database: 'x', wrangler: 'x' }).sha256 }; const r = resealed(t2, m2); ok(!r.ok && r.checks.hash && !r.checks.counts, 'SHA-256 recalculável não prova nada: com hash coerente, a contagem ainda reprova'); }
   { const t2 = text.replace('CREATE TABLE', 'CREATE TABEL'); const r = resealed(t2, { ...manifest, sha256: buildManifest(text, { source_env: 'x', source_database: 'x', wrangler: 'x' }).sha256 }); ok(!r.ok && r.checks.import === false, 'SQL inválido: reprovado na importação'); }
   { const r = resealed(text, { ...manifest, counts: { ...manifest.counts, students: manifest.counts.students + 1 } }); ok(!r.ok && !r.checks.counts, 'contagem divergente do manifesto: reprovado'); }
-  { const t2 = text.replace('  goals TEXT,\n', '  goals TEXT,\n  extra TEXT,\n'); assert.ok(t2 !== text);
+  { const t2 = text.replace(/(  goals TEXT,)(\r?\n)/, '$1$2  extra TEXT,$2'); assert.ok(t2 !== text);   // \r?\n: no Windows o schema.sql sai do checkout com CRLF
     const r = resealed(t2, buildManifest(t2, { source_env: 'production', source_database: 'x', wrangler: 'x' })); ok(!r.ok && r.checks.schema_manifest && !r.checks.schema_expected, 'schema divergente do esperado para as migrações registradas: reprovado mesmo com manifesto coerente'); }
   { const t2 = text + "INSERT INTO attendance (lesson_id, student_id) VALUES ('fantasma', 'fantasma');\n"; const r = resealed(t2, buildManifest(t2, { source_env: 'production', source_database: 'x', wrangler: 'x' })); ok(!r.ok && !r.checks.foreign_keys, 'violação de integridade referencial: reprovado'); }
 
@@ -64,9 +64,9 @@ try {
   r = await restoreLocal(box, OTHER);
   ok(!r.ok && r.authenticated === false && /Chave incorreta/.test(r.problems[0]), 'restauração com chave errada: nada é aberto');
   { const t = Buffer.from(box); t[t.length - 100] ^= 1; r = await restoreLocal(t, KEY); ok(!r.ok && !r.authenticated && /Autenticação falhou/.test(r.problems[0]), 'restauração de arquivo adulterado: autenticação falha antes de qualquer SQL'); }
-  { const db = loadSql(text); db.exec(readFileSync(new URL('../db/rollbacks/003_auditoria_e_ultimo_admin.down.sql', import.meta.url), 'utf8')); db.exec("ALTER TABLE lessons DROP COLUMN roll_called; DELETE FROM d1_migrations WHERE name IN ('002_marcador_de_chamada.sql', '003_auditoria_e_ultimo_admin.sql')"); const t2 = dumpSql(db); db.close();
+  { const db = loadSql(text); db.exec(readFileSync(new URL('../db/rollbacks/004_agenda_cancelamento.down.sql', import.meta.url), 'utf8')); db.exec(readFileSync(new URL('../db/rollbacks/003_auditoria_e_ultimo_admin.down.sql', import.meta.url), 'utf8')); db.exec("ALTER TABLE lessons DROP COLUMN roll_called; DELETE FROM d1_migrations WHERE name IN ('002_marcador_de_chamada.sql', '003_auditoria_e_ultimo_admin.sql', '004_agenda_cancelamento.sql')"); const t2 = dumpSql(db); db.close();
     const rr = await restoreLocal(sealBackup(t2, buildManifest(t2, { source_env: 'production', source_database: 'x', wrangler: 'x' }), KEY), KEY);
-    ok(rr.ok && rr.notes.some(n => /002_marcador_de_chamada/.test(n)) && rr.notes.some(n => /003_auditoria_e_ultimo_admin/.test(n)), 'backup de antes da 002: autenticado, 002 e 003 aplicadas na cópia, Worker atual compatível'); }
+    ok(rr.ok && rr.notes.some(n => /002_marcador_de_chamada/.test(n)) && rr.notes.some(n => /003_auditoria_e_ultimo_admin/.test(n)) && rr.notes.some(n => /004_agenda_cancelamento/.test(n)), 'backup de antes da 002: autenticado, 002, 003 e 004 aplicadas na cópia, Worker atual compatível'); }
 
   // ---------- armazenamento ----------
   assert.throws(() => createStorage({}), /não está definido/); ok(true, 'sem TATAME_BACKUP_DIR: recusa gravar');

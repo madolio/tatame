@@ -139,6 +139,58 @@ CREATE TABLE IF NOT EXISTS lessons (
 CREATE INDEX IF NOT EXISTS lessons_date ON lessons (date DESC, start_time);
 CREATE UNIQUE INDEX IF NOT EXISTS lessons_class_date ON lessons (class_id, date) WHERE class_id IS NOT NULL;
 
+-- ---------- Agenda: cancelamento, feriado e reposição (migração 004) ----------
+CREATE TABLE IF NOT EXISTS agenda_exceptions (
+  id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL CHECK (kind IN ('cancel', 'holiday')),
+  date TEXT NOT NULL CHECK (date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
+  class_id TEXT REFERENCES classes (id) ON DELETE CASCADE,
+  lesson_id TEXT REFERENCES lessons (id) ON DELETE CASCADE,
+  reason TEXT NOT NULL CHECK (length(trim(reason)) BETWEEN 3 AND 200),
+  created_by TEXT REFERENCES staff (id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  restored_by TEXT REFERENCES staff (id) ON DELETE SET NULL,
+  restored_at TEXT,
+  makeup_lesson_id TEXT REFERENCES lessons (id) ON DELETE SET NULL,
+  CHECK (kind = 'cancel' OR (class_id IS NULL AND lesson_id IS NULL)),
+  CHECK (kind = 'holiday' OR class_id IS NOT NULL OR lesson_id IS NOT NULL)
+);
+-- No máximo uma exceção ativa por alvo: a mesma aula (ou turma+dia, ou o dia inteiro) não é cancelada duas vezes, nem em requisições simultâneas.
+CREATE UNIQUE INDEX IF NOT EXISTS agenda_exc_active_lesson ON agenda_exceptions (lesson_id) WHERE restored_at IS NULL AND lesson_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS agenda_exc_active_class_day ON agenda_exceptions (class_id, date) WHERE restored_at IS NULL AND lesson_id IS NULL AND class_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS agenda_exc_active_holiday ON agenda_exceptions (date) WHERE restored_at IS NULL AND kind = 'holiday';
+CREATE INDEX IF NOT EXISTS agenda_exc_date ON agenda_exceptions (date);
+
+-- Proteção atômica contra o mesmo professor em duas aulas sobrepostas (corrida entre duas requisições: a checagem do Worker
+-- é só a mensagem amigável; esta trava é a garantia). Aula cancelada não ocupa o professor. Edição só é checada quando data, horário
+-- ou professor mudam (conflito antigo não impede corrigir a chamada).
+-- "Hoje" é o dia de Brasília (UTC-3 fixo, sem horário de verão desde 2019), igual ao Worker (America/Sao_Paulo): date('now') sozinho é UTC e,
+-- entre 21h e 24h em Brasília, já é o dia seguinte, o que deixaria a aula de amanhã sem a trava. Se o horário de verão voltar, mudar o deslocamento aqui e no Worker.
+CREATE TRIGGER IF NOT EXISTS lessons_no_instructor_overlap_ins BEFORE INSERT ON lessons
+WHEN NEW.instructor_id IS NOT NULL AND NEW.date > date('now', '-3 hours') AND EXISTS (
+  SELECT 1 FROM lessons o WHERE o.instructor_id = NEW.instructor_id AND o.date = NEW.date AND o.id <> NEW.id
+    AND o.start_time < NEW.end_time AND o.end_time > NEW.start_time
+    AND NOT EXISTS (SELECT 1 FROM agenda_exceptions x WHERE x.lesson_id = o.id AND x.restored_at IS NULL))
+BEGIN SELECT RAISE(ABORT, 'conflito_professor'); END;
+
+CREATE TRIGGER IF NOT EXISTS lessons_no_instructor_overlap_upd BEFORE UPDATE OF instructor_id, date, start_time, end_time ON lessons
+WHEN NEW.instructor_id IS NOT NULL AND NEW.date > date('now', '-3 hours')
+  AND (OLD.instructor_id IS NOT NEW.instructor_id OR OLD.date <> NEW.date OR OLD.start_time <> NEW.start_time OR OLD.end_time <> NEW.end_time)
+  AND EXISTS (
+  SELECT 1 FROM lessons o WHERE o.instructor_id = NEW.instructor_id AND o.date = NEW.date AND o.id <> NEW.id
+    AND o.start_time < NEW.end_time AND o.end_time > NEW.start_time
+    AND NOT EXISTS (SELECT 1 FROM agenda_exceptions x WHERE x.lesson_id = o.id AND x.restored_at IS NULL))
+BEGIN SELECT RAISE(ABORT, 'conflito_professor'); END;
+
+-- Restaurar uma aula cancelada a coloca de volta na escala do professor: também não pode sobrepor outra aula dele.
+CREATE TRIGGER IF NOT EXISTS agenda_exc_restore_no_overlap BEFORE UPDATE OF restored_at ON agenda_exceptions
+WHEN OLD.restored_at IS NULL AND NEW.restored_at IS NOT NULL AND NEW.lesson_id IS NOT NULL AND EXISTS (
+  SELECT 1 FROM lessons n JOIN lessons o ON o.instructor_id = n.instructor_id AND o.date = n.date AND o.id <> n.id
+    AND o.start_time < n.end_time AND o.end_time > n.start_time
+  WHERE n.id = NEW.lesson_id AND n.instructor_id IS NOT NULL AND n.date > date('now', '-3 hours')
+    AND NOT EXISTS (SELECT 1 FROM agenda_exceptions x WHERE x.lesson_id = o.id AND x.restored_at IS NULL AND x.id <> NEW.id))
+BEGIN SELECT RAISE(ABORT, 'conflito_professor'); END;
+
 CREATE TABLE IF NOT EXISTS attendance (
   lesson_id TEXT NOT NULL REFERENCES lessons (id) ON DELETE CASCADE,
   student_id TEXT NOT NULL REFERENCES students (id) ON DELETE CASCADE,
