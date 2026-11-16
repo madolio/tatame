@@ -668,7 +668,7 @@ async function lessonSnapshot(db, id) {
   return l;
 }
 
-// Agenda V1: cancelamento, feriado e reposição vivem em agenda_exceptions (proposta de migração 004, docs/agenda-migracao-004/).
+// Agenda V1: cancelamento, feriado e reposição vivem em agenda_exceptions (migração 004, db/migrations/004_agenda_cancelamento.sql).
 // Enquanto a tabela não existir o recurso fica desligado (rotas respondem 501, a agenda funciona como antes). Só o "sim" é lembrado.
 const agExtSeen = new WeakSet();
 async function hasAgendaExt(db) {
@@ -725,7 +725,7 @@ async function saveLesson(db, staff, b, id) {
   // que já existia). Quando ninguém foi escolhido o responsável é quem registrou, o que não é uma escala de trabalho e não conflita.
   const deliberate = !!(instructorIn || (cls && cls.instructor_id));
   const moved = !!before && (before.date !== o.date || before.start_time !== o.start_time || before.end_time !== o.end_time || before.instructor_id !== o.instructor_id);
-  if (o.instructor_id && (before ? moved : deliberate)) {
+  if (o.instructor_id && (before ? moved : (deliberate || o.date > todayStr()))) {   // aula de dia futuro é sempre agendamento: sempre conferida (mesma regra da trava do banco)
     const live = ext ? ' AND NOT EXISTS (SELECT 1 FROM agenda_exceptions x WHERE x.lesson_id = lessons.id AND x.restored_at IS NULL)' : '';   // aula cancelada não ocupa o professor
     const clash = await first(db, 'SELECT start_time, end_time FROM lessons WHERE instructor_id = ? AND date = ? AND id <> ? AND start_time < ? AND end_time > ?' + live + ' ORDER BY start_time LIMIT 1', o.instructor_id, o.date, id || '', o.end_time, o.start_time);
     if (clash) throw new HttpError(409, `O professor já tem aula neste dia, das ${clash.start_time} às ${clash.end_time}.`);

@@ -1,5 +1,5 @@
 // Agenda V1: cancelamento, feriado, reposição, eventos de auditoria e trava atômica de conflito de professor.
-// Aplica a PROPOSTA de migração 004 (docs/agenda-migracao-004/) num banco de teste: a cadeia db/migrations não é tocada.
+// A migração 004 (db/migrations/004_agenda_cancelamento.sql) já está no schema; aqui o banco é levado ao estado anterior (rollback) para provar o modo desligado, e depois reaplicado.
 import assert from 'node:assert';
 import { fileURLToPath } from 'node:url';
 import { makeD1 } from './d1shim.mjs';
@@ -8,8 +8,8 @@ import { generateCode, buildSetupSql } from '../tools/setup-token.mjs';
 const W = (await import('../web/_worker.js')).default;
 const DB = makeD1();
 const P = p => fileURLToPath(new URL(p, import.meta.url));
-const UP = P('../docs/agenda-migracao-004/004_agenda_cancelamento.sql'), DOWN = P('../docs/agenda-migracao-004/004_agenda_cancelamento.down.sql');
-DB.load(P('../db/schema.sql')); DB.load(P('../db/seed_tecnicas.sql'));
+const UP = P('../db/migrations/004_agenda_cancelamento.sql'), DOWN = P('../db/rollbacks/004_agenda_cancelamento.down.sql');
+DB.load(P('../db/schema.sql')); DB.load(P('../db/seed_tecnicas.sql')); DB.load(DOWN);   // estado anterior à 004
 const env = { DB, ASSETS: { fetch: () => new Response('') } };
 const call = async (ck, method, path, body) => {
   const r = await W.fetch(new Request('https://t.test' + path, { method, headers: { 'content-type': 'application/json', 'x-tatame': '1', cookie: ck || '' }, body: body === undefined ? undefined : JSON.stringify(body) }), env, { waitUntil() {} });
@@ -144,6 +144,6 @@ ok((await ag(p1, F, F)).body.capabilities.cancel === true, 'com a tabela: cancel
   DB.raw.prepare('UPDATE lessons SET title = ?, roll_called = 1 WHERE id = ?').run('corrigida', A(5)); console.log('ok  conflito antigo não impede corrigir a aula (só mudar data, horário ou professor é checado)');
   const n = DB.raw.prepare('SELECT count(*) n FROM lessons').get().n;
   DB.load(DOWN);
-  ok(!DB.raw.prepare("SELECT 1 FROM sqlite_master WHERE name IN ('agenda_exceptions','lessons_no_instructor_overlap_upd','lessons_no_instructor_overlap_ins','agenda_exc_restore_no_overlap')").get() && DB.raw.prepare('SELECT count(*) n FROM lessons').get().n === n, 'rollback da proposta 004 remove tabela e travas sem apagar aulas');
+  ok(!DB.raw.prepare("SELECT 1 FROM sqlite_master WHERE name IN ('agenda_exceptions','lessons_no_instructor_overlap_upd','lessons_no_instructor_overlap_ins','agenda_exc_restore_no_overlap')").get() && DB.raw.prepare('SELECT count(*) n FROM lessons').get().n === n, 'rollback da 004 remove tabela e travas sem apagar aulas');
 }
 console.log('\nAGENDA CANCELAMENTO OK');

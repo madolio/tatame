@@ -1,7 +1,7 @@
--- PROPOSTA (não faz parte da cadeia): migração 004, cancelamento, feriado e reposição na agenda, mais proteção de conflito de professor.
--- Para ativar: mover este arquivo para db/migrations/ e o .down.sql para db/rollbacks/ quando a Etapa 6.5 liberar a cadeia
--- (atualizar também db/schema.sql e as listas dos testes schema_check/migration/db_migrate/backup). Enquanto isso o Worker detecta
--- a ausência da tabela e responde 501 nas rotas de cancelamento; nada mais muda. tests/agenda_cancel.mjs aplica este arquivo num banco de teste.
+-- Migração 004: Agenda V1: cancelamento, feriado e reposição de aulas, e proteção atômica contra o mesmo professor em duas aulas sobrepostas.
+-- Aplicar somente via `node tools/db.mjs migrate` (docs/operacao-banco.md). UMA vez: CREATE TABLE sem IF NOT EXISTS não é idempotente.
+-- Ordem de publicação: pode ser aplicada ANTES ou DEPOIS do Worker novo; sem a tabela o Worker responde 501 nas rotas de cancelamento e a agenda funciona como antes.
+-- Reversão: db/rollbacks/004_agenda_cancelamento.down.sql.
 --
 -- Modelo: a aula nunca é apagada nem alterada ao cancelar. Cancelar é um REGISTRO À PARTE (exceção) que aponta para a ocorrência.
 --   kind = 'cancel'   uma aula (gravada em lessons, ou prevista pela grade: class_id + date) não acontece
@@ -32,15 +32,17 @@ CREATE INDEX agenda_exc_date ON agenda_exceptions (date);
 -- Proteção atômica contra o mesmo professor em duas aulas sobrepostas (corrida entre duas requisições: a checagem do Worker
 -- é só a mensagem amigável; esta trava é a garantia). Aula cancelada não ocupa o professor. Edição só é checada quando data, horário
 -- ou professor mudam (conflito antigo não impede corrigir a chamada).
+-- Vale só para aulas de dias FUTUROS (agendamento): chamadas do passado ou de hoje podem ter o mesmo responsável em horários que se cruzam
+-- (quem registra duas chamadas seguidas), e o Worker só confere esses casos quando o professor foi escolhido de propósito.
 CREATE TRIGGER lessons_no_instructor_overlap_ins BEFORE INSERT ON lessons
-WHEN NEW.instructor_id IS NOT NULL AND EXISTS (
+WHEN NEW.instructor_id IS NOT NULL AND NEW.date > date('now') AND EXISTS (
   SELECT 1 FROM lessons o WHERE o.instructor_id = NEW.instructor_id AND o.date = NEW.date AND o.id <> NEW.id
     AND o.start_time < NEW.end_time AND o.end_time > NEW.start_time
     AND NOT EXISTS (SELECT 1 FROM agenda_exceptions x WHERE x.lesson_id = o.id AND x.restored_at IS NULL))
 BEGIN SELECT RAISE(ABORT, 'conflito_professor'); END;
 
 CREATE TRIGGER lessons_no_instructor_overlap_upd BEFORE UPDATE OF instructor_id, date, start_time, end_time ON lessons
-WHEN NEW.instructor_id IS NOT NULL
+WHEN NEW.instructor_id IS NOT NULL AND NEW.date > date('now')
   AND (OLD.instructor_id IS NOT NEW.instructor_id OR OLD.date <> NEW.date OR OLD.start_time <> NEW.start_time OR OLD.end_time <> NEW.end_time)
   AND EXISTS (
   SELECT 1 FROM lessons o WHERE o.instructor_id = NEW.instructor_id AND o.date = NEW.date AND o.id <> NEW.id
@@ -53,6 +55,6 @@ CREATE TRIGGER agenda_exc_restore_no_overlap BEFORE UPDATE OF restored_at ON age
 WHEN OLD.restored_at IS NULL AND NEW.restored_at IS NOT NULL AND NEW.lesson_id IS NOT NULL AND EXISTS (
   SELECT 1 FROM lessons n JOIN lessons o ON o.instructor_id = n.instructor_id AND o.date = n.date AND o.id <> n.id
     AND o.start_time < n.end_time AND o.end_time > n.start_time
-  WHERE n.id = NEW.lesson_id AND n.instructor_id IS NOT NULL
+  WHERE n.id = NEW.lesson_id AND n.instructor_id IS NOT NULL AND n.date > date('now')
     AND NOT EXISTS (SELECT 1 FROM agenda_exceptions x WHERE x.lesson_id = o.id AND x.restored_at IS NULL AND x.id <> NEW.id))
 BEGIN SELECT RAISE(ABORT, 'conflito_professor'); END;

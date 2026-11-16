@@ -355,8 +355,7 @@ await step('agenda: duplicar, aviso de conflito, filtros e teclado', async () =>
   await page.setViewportSize({ width: 1280, height: 900 }); await shot('21-agenda-form-desktop'); await page.click('[data-act=close-sheet]');
 });
 
-await step('agenda: cancelar, reposição e restaurar (com a proposta de migração 004 aplicada no banco de teste)', async () => {
-  DB.load(path.join(ROOT, 'docs/agenda-migracao-004/004_agenda_cancelamento.sql'));
+await step('agenda: cancelar, reposição e restaurar (banco com a migração 004)', async () => {
   await page.setViewportSize({ width: 390, height: 860 });
   await page.reload(); await page.waitForSelector('.nav a[data-tab=aulas], .tabbar a[data-tab=aulas]'); await page.click('[data-tab=aulas]:visible');
   await page.click('[data-act=aulas-tab][data-id=agenda]'); await page.waitForSelector('.ag-strip');

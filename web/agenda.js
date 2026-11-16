@@ -3,7 +3,7 @@
    conflito de horário e presença é do servidor (GET /api/agenda, POST/PUT/DELETE /api/lessons). */
 'use strict';
 
-// Cancelamento, feriado e reposição dependem da migração 004 (docs/agenda-migracao-004/). O servidor informa em
+// Cancelamento, feriado e reposição dependem da migração 004 (db/migrations/004_agenda_cancelamento.sql). O servidor informa em
 // capabilities.cancel se a tabela existe; sem ela nada disso aparece. Quem pode agir é decidido pelo servidor (a tela só esconde o que sabe que será negado).
 const agCan = () => !!(AG.data && AG.data.capabilities && AG.data.capabilities.cancel);
 const AG = { fprof: '', fmod: '', view: 'dia', date: null, data: null, key: '', loading: '', error: '', stale: false, items: new Map() };

@@ -42,6 +42,9 @@ export const RULES = {
   classes: { columns: { id: 'keep', name: 'scan', weekday: 'keep', start_time: 'keep', end_time: 'keep', level: 'keep', modality: 'keep', instructor_id: 'keep', active: 'keep', created_at: 'keep' } },
   lessons: { columns: { id: 'keep', class_id: 'keep', date: 'keep', start_time: 'keep', end_time: 'keep', modality: 'keep', title: ifSet('title', "'Aula'"), notes: ifSet('notes', REDACTED),
     instructor_id: 'keep', created_by: 'keep', created_at: 'keep', roll_called: 'keep' } },
+  // 004: o motivo do cancelamento é texto livre (pode citar uma pessoa): sempre substituído. O resto são ids, datas e tipos fechados.
+  agenda_exceptions: { columns: { id: 'keep', kind: 'keep', date: 'keep', class_id: 'keep', lesson_id: 'keep', reason: REDACTED, created_by: 'keep', created_at: 'keep',
+    restored_by: 'keep', restored_at: 'keep', makeup_lesson_id: 'keep' } },
   attendance: { columns: { lesson_id: 'keep', student_id: 'keep' } },
   techniques: { columns: { id: 'keep', name: 'scan', category: 'keep', min_belt: 'keep', difficulty: 'keep', description: 'scan', active: 'keep' } },
   lesson_techniques: { columns: { lesson_id: 'keep', technique_id: 'keep' } },
@@ -69,7 +72,7 @@ function sensitiveValues(db, tables) {
   const grab = (t, cols, nameCols = []) => { if (!tables.includes(t)) return; for (const r of db.prepare(`SELECT ${cols.join(',')} FROM ${t}`).all()) for (const c of cols) add(r[c], nameCols.includes(c)); };
   grab('staff', ['name', 'email', 'pass_hash', 'pass_salt'], ['name']);
   grab('students', ['name', 'nickname', 'phone', 'email', 'goals', 'notes'], ['name', 'nickname']);
-  grab('lessons', ['title', 'notes']); grab('promotions', ['notes']); grab('skills', ['note']); grab('audit_log', ['detail']);
+  grab('lessons', ['title', 'notes']); grab('agenda_exceptions', ['reason']); grab('promotions', ['notes']); grab('skills', ['note']); grab('audit_log', ['detail']);
   grab('auth_sessions', ['token_hash']); grab('password_resets', ['code_hash']); grab('login_attempts', ['key']);
   if (tables.includes('settings')) for (const r of db.prepare("SELECT value FROM settings WHERE key IN ('academy_name', 'setup_token')").all()) add(r.value, false);
   // Partes de nomes muito comuns ("da", "de", "dos") não identificam ninguém e gerariam falso positivo.

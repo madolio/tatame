@@ -1,7 +1,7 @@
 # Agenda V1: checkpoint de continuidade
 
 Branch `agenda-v1`, base `5508ac3` (Etapa 6.4-D, estável do Chat 1). Este arquivo é só da frente de produto; não altera arquivos do Chat 1.
-Detalhes de funcionamento: `docs/agenda.md`. Proposta de migração: `docs/agenda-migracao-004/`.
+Detalhes de funcionamento: `docs/agenda.md`. Migração 004 (integrada na branch `entrega-2-agenda`): `db/migrations/004_agenda_cancelamento.sql` e `db/rollbacks/004_agenda_cancelamento.down.sql`.
 
 ## 1. Estado da branch
 | Commit | Conteúdo |
@@ -29,8 +29,8 @@ Nada foi mesclado com `etapa-0-seguranca`. Sem deploy, sem acesso a banco remoto
 - Recurso detecta a tabela (`hasAgendaExt`): sem ela, rotas respondem 501 e a interface não mostra os botões (`capabilities.cancel`).
 - Visual: preto + vermelho `#D91F27`, Schibsted Grotesk (SIL OFL), escopo `.ag`, sem redesenho global.
 
-## 4. Dependência da migração 004 (bloqueado até a Etapa 6.5 liberar a cadeia)
-Mover `docs/agenda-migracao-004/004_agenda_cancelamento.sql` para `db/migrations/` e o `.down.sql` para `db/rollbacks/`; atualizar `db/schema.sql` e as listas de `schema_check`, `migration`, `db_migrate`, `backup`; incluir `agenda.mjs`/`agenda_cancel.mjs` no `npm test` (hoje rodam dentro de `tests/api_test.mjs`, porque `package.json` é do Chat 1). Depois disso o e2e de cancelamento pode usar o banco já migrado (hoje o passo aplica o SQL no banco de teste).
+## 4. Migração 004 (integrada na Entrega 2, branch `entrega-2-agenda`)
+A 004 entrou na cadeia oficial (`db/migrations/`, `db/rollbacks/`), em `db/schema.sql` e nos testes que enumeram a cadeia (`schema_check`, `migration`, `db_migrate`, `db_synthetic`, `backup`, `backup_key`, `admin_integrity`, `anonymize`) e em `tools/db-synthetic.mjs` e `tools/db/anonymize.mjs` (o motivo do cancelamento é redigido na anonimização). `agenda.mjs` e `agenda_cancel.mjs` rodam no `npm test`. A trava do banco contra conflito de professor vale só para aulas de dias futuros; o Worker confere sempre as futuras. Aplicar em staging e produção só pelas ferramentas de banco gated (`docs/operacao-banco.md`); o Worker novo funciona antes ou depois da migração (sem a tabela, 501 nas rotas de cancelamento).
 
 ## 5. Testes e resultados (no último estado verificado)
 - Passam: `api_test` (inclui `agenda.mjs` e `agenda_cancel.mjs`), `setup`, `bruteforce`, `password_change`, `reset`, `admin_integrity`, `audit`, `student_delete`, `permissions`, `lessons_auth`, `limits`, `validation`, `migration`, `parity`, `db_guard`, `schema_check`, `db_migrate`, `backup_crypto`, `backup_temp`, `backup_key`, `anonymize` (rodadas no commit `83eb6bb`).

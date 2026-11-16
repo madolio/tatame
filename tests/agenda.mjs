@@ -114,9 +114,11 @@ const avulsa = (await lesson(p2, { date: plus(-13), start_time: '09:00', end_tim
   const t = await call(p1, 'PUT', `/api/lessons/${E.id}`, { date: day, start_time: '10:30', end_time: '11:30', instructor_id: P1, student_ids: [] });
   ok(t.status === 409 && DB.raw.prepare('SELECT instructor_id FROM lessons WHERE id = ?').get(E.id).instructor_id === P2, 'conflito: trocar o professor para alguém já ocupado naquele horário → 409 e nada muda');
   ok((await call(p1, 'PUT', `/api/lessons/${E.id}`, { date: day, start_time: '15:00', end_time: '16:00', instructor_id: P1, student_ids: [] })).status === 200, 'conflito: trocar o professor para alguém livre é permitido');
-  // Aula sem professor escolhido: o responsável é quem registrou (não é escala), então não conflita.
-  ok((await lesson(p1, { date: plus(12), start_time: '10:00', end_time: '11:00' })).status === 201 && (await lesson(p1, { date: plus(12), start_time: '10:00', end_time: '11:00' })).status === 201,
-    'conflito: sem professor escolhido, o registro duplicado de quem salvou não é bloqueado (comportamento anterior preservado)');
+  // Chamada de dia passado sem professor escolhido: o responsável é quem registrou (não é escala), então não conflita.
+  ok((await lesson(p1, { date: plus(-12), start_time: '10:00', end_time: '11:00' })).status === 201 && (await lesson(p1, { date: plus(-12), start_time: '10:00', end_time: '11:00' })).status === 201,
+    'conflito: chamada passada sem professor escolhido, o registro duplicado de quem salvou não é bloqueado (comportamento anterior preservado)');
+  // Aula de dia futuro é agendamento: sempre conferida, mesmo sem professor escolhido (a trava do banco garante a mesma regra).
+  ok((await lesson(p1, { date: plus(12), start_time: '10:00', end_time: '11:00' })).status === 201 && (await lesson(p1, { date: plus(12), start_time: '10:30', end_time: '11:30' })).status === 409, 'conflito: aula futura é sempre conferida: a segunda do mesmo responsável no mesmo horário → 409');
   // Conflito herdado: duas aulas já sobrepostas no banco continuam editáveis (corrigir presença não depende de um conflito antigo).
   DB.raw.prepare("INSERT INTO lessons (id, date, start_time, end_time, instructor_id, created_by, roll_called) VALUES ('11111111-1111-4111-8111-111111111111', ?, '10:00', '11:00', ?, ?, 1)").run(plus(-20), P1, P1);
   DB.raw.prepare("INSERT INTO lessons (id, date, start_time, end_time, instructor_id, created_by, roll_called) VALUES ('22222222-2222-4222-8222-222222222222', ?, '10:30', '11:30', ?, ?, 1)").run(plus(-20), P1, P1);
