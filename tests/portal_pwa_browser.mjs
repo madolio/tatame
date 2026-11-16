@@ -20,11 +20,13 @@ const DB = makeD1(); DB.load(path.join(ROOT, 'db/schema.sql')); DB.load(path.joi
 const SETUP = generateCode(); DB.raw.exec(buildSetupSql(SETUP));
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
 let alunoSwVersion = null;   // simula um deploy novo do portal
+const CUR = fs.readFileSync(path.join(WEB, 'aluno/sw.js'), 'utf8').match(/const VERSION = '([^']+)'/)[1];
+const NEXT = CUR.replace(/\d+$/, n => String(Number(n) + 1));
 const env = { DB, ASSETS: { fetch: async req => {
   const u = new URL(req.url); let p = u.pathname; if (p.endsWith('/')) p += 'index.html';
   const f = path.join(WEB, p);
   if (!fs.existsSync(f) || !fs.statSync(f).isFile() || f.endsWith('_worker.js')) return new Response(fs.readFileSync(path.join(WEB, 'index.html')), { headers: { 'content-type': TYPES['.html'] } }); // como o Pages (SPA)
-  let body = fs.readFileSync(f); if (p === '/aluno/sw.js' && alunoSwVersion) body = body.toString().replace('tatame-aluno-1', alunoSwVersion);
+  let body = fs.readFileSync(f); if (p === '/aluno/sw.js' && alunoSwVersion) body = body.toString().replace(CUR, alunoSwVersion);
   return new Response(body, { headers: { 'content-type': TYPES[path.extname(f)] || 'application/octet-stream', 'cache-control': 'no-cache' } });
 } } };
 
@@ -104,7 +106,7 @@ await step('separação: app da equipe usa /sw.js; portal continua com /aluno/sw
   assert.ok((await page.evaluate(() => navigator.serviceWorker.controller.scriptURL)).endsWith('/aluno/sw.js'));
 });
 
-for (const [tab, title] of [['agenda', 'Agenda'], ['presenca', null], ['progresso', null], ['perfil', null], ['inicio', null]]) {
+for (const [tab, title] of [['agenda', 'Agenda'], ['diario', null], ['presenca', null], ['progresso', null], ['perfil', null], ['inicio', null]]) {
   await step(`navegação do portal: ${tab}, barra inferior e sem rolagem lateral`, async () => {
     const before = hits.length;
     await page.click(`.nav a[href="#/${tab}"]`);
@@ -121,7 +123,7 @@ await step('nenhuma resposta de /api/ e nenhum dado do aluno no cache', async ()
   const k = await cacheKeys(); const all = Object.values(k).flat();
   assert.ok(!all.some(u => u.startsWith('/api/')), 'API no cache: ' + all.join());
   const shell = ['/aluno/offline.html', '/aluno/portal.css', '/aluno/pwa-aluno.css', '/aluno/pwa-aluno.js', '/aluno/manifest.webmanifest', '/aluno/icons/icon-192.png', '/aluno/icons/apple-touch-icon.png'];
-  assert.deepEqual([...k['tatame-aluno-1']].sort(), [...shell].sort(), 'cache do portal além da tela offline: ' + k['tatame-aluno-1']);
+  assert.deepEqual([...(k[CUR] || [])].sort(), [...shell].sort(), 'cache do portal além da tela offline: ' + k[CUR]);
   // nenhum corpo em cache contém o nome da aluna
   const leak = await page.evaluate(async n => { for (const c of await caches.keys()) for (const r of await (await caches.open(c)).keys()) { const t = await (await caches.match(r)).text().catch(() => ''); if (t.includes(n)) return r.url; } return ''; }, NAME);
   assert.equal(leak, '', 'dado pessoal no cache: ' + leak);
@@ -169,7 +171,7 @@ await step('com o app já instalado (standalone) o convite não aparece', async 
 await step('atualização: aviso espera enquanto o aluno digita no Perfil; depois atualiza uma vez, sem laço', async () => {
   await page.click('.nav a[href="#/perfil"]'); await page.waitForSelector('#view-body form input[type=password]', { timeout: 8000 });
   await page.fill('#view-body form input[type=password] >> nth=0', 'digitando...');
-  alunoSwVersion = 'tatame-aluno-2';
+  alunoSwVersion = NEXT;
   await page.evaluate(() => navigator.serviceWorker.getRegistration('/aluno/').then(r => r.update()));
   await page.waitForSelector('.pa-update', { state: 'attached', timeout: 10000 });
   assert.ok(!(await page.locator('.pa-update').isVisible()), 'aviso apareceu durante a digitação');
@@ -178,8 +180,8 @@ await step('atualização: aviso espera enquanto o aluno digita no Perfil; depoi
   let loads = 0; page.on('load', () => loads++);
   await page.click('.pa-update button:has-text("Atualizar")'); await page.waitForSelector('#root .app'); await page.waitForTimeout(2500);
   assert.equal(loads, 1, 'recargas: ' + loads);
-  assert.ok((await page.evaluate(() => caches.keys())).includes('tatame-aluno-2'));
-  assert.ok(!(await page.evaluate(() => caches.keys())).includes('tatame-aluno-1'), 'cache antigo do portal ficou');
+  assert.ok((await page.evaluate(() => caches.keys())).includes(NEXT));
+  assert.ok(!(await page.evaluate(() => caches.keys())).includes(CUR), 'cache antigo do portal ficou');
   assert.ok((await page.evaluate(() => caches.keys())).some(k => k.startsWith('tatame-pwa-')), 'SW do portal apagou o cache da equipe');
   alunoSwVersion = null;
 });

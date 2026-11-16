@@ -7,7 +7,8 @@
 //  3. Arquivos do portal: rede primeiro. O cache só guarda o necessário para a tela offline (lista SHELL), nunca o que
 //     passa pela rede depois: o aparelho não acumula versões nem respostas.
 // Mudou a lista ou a lógica? Suba VERSION: os caches antigos do portal são apagados na ativação.
-const VERSION = 'tatame-aluno-1';
+// 2: portal.css mudou com o Diário de Aulas; a tela offline precisa do CSS novo.
+const VERSION = 'tatame-aluno-2';
 const SHELL = ['/aluno/offline.html', '/aluno/portal.css', '/aluno/pwa-aluno.css', '/aluno/pwa-aluno.js', '/aluno/manifest.webmanifest',
   '/aluno/icons/icon-192.png', '/aluno/icons/apple-touch-icon.png'];
 
