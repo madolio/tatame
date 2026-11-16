@@ -84,6 +84,14 @@ const T = [
   ['POST', '/api/staff', { name: 'Mais Um', email: 'm@x.com', password: 'cordafina-71' }, [401, 403, 'ok']],
   ['PUT', `/api/staff/${staffId}`, { name: 'Professora Dois' }, [401, 403, 'ok']],
   ['GET', '/api/export/alunos.csv', null, [401, 403, 'ok']],
+  // Portal do Aluno (P2): sessão própria (cookie tatame_pid). O cookie da EQUIPE nunca autentica no portal: professor e admin = 401.
+  ['POST', '/api/portal/activate', { email: 'nao@x.com', code: 'AAAAA-AAAAA-AAAAA-AAAAA-AAAAA-A', password: 'senhanova123' }, [400, 400, 400]],
+  ['POST', '/api/portal/login', { email: 'nao@x.com', password: 'senhaerrada' }, [401, 401, 401]],
+  ['POST', '/api/portal/logout', null, ['ok', 'ok', 'ok']],
+  ['GET', '/api/portal/me', null, [401, 401, 401]],
+  ['POST', '/api/portal/password', { current: 'x', password: 'senhanova123' }, [401, 401, 401]],
+  ['POST', '/api/portal/logout-all', null, [401, 401, 401]],
+  ['GET', '/api/portal/nao-existe', null, [401, 401, 401]],
   ['GET', '/api/nao-existe', null, [401, 404, 404]]
 ];
 const who = [['anônimo', ''], ['professor', prof], ['administrador', admin]];

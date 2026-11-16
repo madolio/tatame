@@ -347,7 +347,18 @@ const AUDIT_EVENTS = {
   rules_updated: { target: ['rules'], outcomes: ['ok'], detail: { faixas: AUD_LIST(AUD_ONE(...BELTS), BELTS.length) } },
   settings_updated: { target: ['settings'], outcomes: ['ok'] },
   students_exported: { target: ['export'], outcomes: ['ok'], detail: { linhas: AUD_INT(0, 1e6) } },
-  action_denied: { target: [...Object.keys(TARGET_ID), null], outcomes: ['denied'], detail: { acao: AUD_ONE(...DENY_ACTIONS), motivo: AUD_ONE('requer_admin', 'autoria_ou_prazo', 'ultimo_admin') } }
+  action_denied: { target: [...Object.keys(TARGET_ID), null], outcomes: ['denied'], detail: { acao: AUD_ONE(...DENY_ACTIONS), motivo: AUD_ONE('requer_admin', 'autoria_ou_prazo', 'ultimo_admin') } },
+  // ----- Portal do Aluno (P2). actor_id fica NULL (actor_id é sempre da equipe); a conta do portal vai em detail.conta.
+  //       Sem e-mail, nome, código, senha ou token: só ids, domínios fechados e a rede (mesma regra do login da equipe). -----
+  portal_activated: { target: [null], outcomes: ['ok'], anon: true, detail: { conta: AUD_ID, tipo: AUD_ONE('student', 'guardian'), recuperacao: AUD_BOOL, rede: AUD_NET } },
+  portal_activation_failed: { target: [null], outcomes: ['limit'], anon: true, detail: { limites: AUD_LIST(AUD_ONE('par', 'rede', 'convite'), 3), rede: AUD_NET, conta: AUD_NULL(AUD_ID) } },
+  portal_login_ok: { target: [null], outcomes: ['ok'], anon: true, detail: { conta: AUD_ID, rede: AUD_NET } },
+  portal_login_failed: { target: [null], outcomes: ['limit'], anon: true, detail: { limites: AUD_LIST(AUD_ONE('par', 'rede', 'conta'), 3), rede: AUD_NET, conta_existe: AUD_BOOL } },
+  portal_password_changed: { target: [null], outcomes: ['ok'], anon: true, detail: { conta: AUD_ID, sessoes_encerradas: AUD_BOOL, convites_invalidados: AUD_BOOL } },
+  portal_password_change_failed: { target: [null], outcomes: ['limit'], anon: true, detail: { conta: AUD_ID, tentativas: AUD_INT(0, 100), janela_min: AUD_INT(1, 1440) } },
+  portal_sessions_revoked: { target: [null], outcomes: ['ok'], anon: true, detail: { conta: AUD_ID, por: AUD_ONE('propria_conta') } },
+  portal_access_denied: { target: [null], outcomes: ['denied'], anon: true, detail: { conta: AUD_ID, etapa: AUD_ONE('ativacao', 'login'),
+    motivo: AUD_ONE('conta_inativa', 'sem_vinculo', 'aluno_inativo', 'idade_desconhecida', 'politica_etaria_pendente') } }
 };
 // Valores da linha, já conferidos. target = [tipo, id] ou null. targetSql: id do alvo calculado no banco (técnica recém-criada).
 function auditValues(event, { actor = null, target = null, outcome = 'ok', detail = null } = {}, targetSql = false) {
@@ -397,6 +408,218 @@ const RESET_BAD = 'Código inválido. Confira o código e o e-mail; se o erro co
 const SETUP_HASH_KEY = 'setup_token_hash', SETUP_EXP_KEY = 'setup_token_expires';
 const setupCodeHash = code => sha256('tatame-setup:' + normalizeResetCode(code));
 const SETUP_DENIED = 'Código de ativação inválido ou expirado. Peça um código novo a quem preparou a instalação.';
+
+// =====================================================================
+// PORTAL DO ALUNO (P2): contas, convites, sessões. Separado da equipe em tudo: tabela, cookie, caminho e limites.
+// Não existe cadastro público: a conta só nasce de um convite emitido pela equipe (P3). O convite também serve para recuperar a
+// senha (decisão aprovada: a equipe emite um novo convite; sem e-mail automático nesta versão).
+// =====================================================================
+const PORTAL_COOKIE = 'tatame_pid';
+const PORTAL_IDLE_DAYS = 14, PORTAL_RENEW_DAYS = 7, PORTAL_MAX_DAYS = 60;
+const PORTAL_INVITE_HOURS = 72, PORTAL_INVITE_MAX_ATTEMPTS = 5;
+// Política etária: contas individuais de menores de 18 anos foram aprovadas, MAS a divisão de idades e a autorização do
+// responsável ainda não foram definidas. Até lá a regra é FECHADA: conta 'student' de aluno com menos de 18 anos, ou sem data
+// de nascimento, não ativa nem entra. Para liberar, preencher PORTAL_MINOR_POLICY (e testes) quando a política for aprovada.
+const PORTAL_ADULT_AGE = 18;
+const PORTAL_MINOR_POLICY = null;
+// O cookie só viaja para /api/portal: as rotas da equipe nunca o recebem, e o cookie da equipe nunca autentica aqui.
+const portalCookie = (token, maxAge) => `${PORTAL_COOKIE}=${token}; Path=/api/portal; HttpOnly; Secure; SameSite=Strict; Max-Age=${maxAge}`;
+const portalInviteHash = code => sha256('tatame-portal-invite:' + normalizeResetCode(code));
+const PORTAL_INVITE_BAD = 'Convite inválido ou expirado. Peça um novo convite à academia.';
+const PORTAL_LOGIN_BAD = 'E-mail ou senha incorretos.';
+const PORTAL_BLOCKED = 'O acesso ao portal não está disponível para esta conta. Fale com a academia.';
+const PORTAL_LOCKED = 'Muitas tentativas. Aguarde 15 minutos e tente de novo.';
+const nowIsoSql = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
+const attemptsIn15 = (db, key) => first(db, `SELECT count(*) n FROM login_attempts WHERE key = ? AND at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-15 minutes')`, key).then(r => r.n);
+const portalAccountFailures = async (db, email) => (await first(db, "SELECT count(*) n FROM login_attempts WHERE key >= ? AND key < ? AND at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-15 minutes')", `portal:email:${email}|ip:`, `portal:email:${email}|ip;`)).n;
+
+// Quem a conta pode ver agora. Vale para ativar, entrar e para CADA requisição com sessão (um vínculo revogado, um aluno
+// inativado ou uma data de nascimento corrigida tiram o acesso na hora). Devolve { ok, motivo, students }.
+async function portalEligibility(db, account, today = todayStr()) {
+  if (!account || account.active !== 1) return { ok: false, motivo: 'conta_inativa', students: [] };
+  const rows = await all(db, `SELECT s.id, s.name, s.status, s.birth_date, l.relation FROM portal_links l JOIN students s ON s.id = l.student_id
+    WHERE l.account_id = ? AND l.revoked_at IS NULL ORDER BY s.name COLLATE NOCASE`, account.id);
+  if (!rows.length) return { ok: false, motivo: 'sem_vinculo', students: [] };
+  const visible = rows.filter(r => r.status !== 'inativo');
+  if (!visible.length) return { ok: false, motivo: 'aluno_inativo', students: [] };
+  if (account.kind === 'student') {
+    const s = visible[0], age = s.birth_date && isDate(s.birth_date) ? ageOn(s.birth_date, today) : null;
+    if (age === null) return { ok: false, motivo: 'idade_desconhecida', students: [] };
+    if (age < PORTAL_ADULT_AGE && !PORTAL_MINOR_POLICY) return { ok: false, motivo: 'politica_etaria_pendente', students: [] };
+  }
+  return { ok: true, motivo: null, students: visible.map(({ id, name, status }) => ({ id, name, status })) };
+}
+const portalDenied = (db, account, etapa, motivo) => audit(db, 'portal_access_denied', { outcome: 'denied', detail: { conta: account.id, etapa, motivo } }).run().catch(() => {});
+
+async function newPortalSession(db, accountId) {
+  const token = hex(crypto.getRandomValues(new Uint8Array(32)));
+  const exp = new Date(Date.now() + PORTAL_IDLE_DAYS * 864e5).toISOString();
+  return { token, th: await sha256(token), exp, cookie: portalCookie(token, PORTAL_IDLE_DAYS * 86400) };
+}
+// Conta da sessão do portal (ou null). Inatividade de 14 dias, renovação quando faltam menos de 7, teto de 60 dias desde o login.
+async function currentPortal(req, db, ctx = {}) {
+  const token = cookieOf(req, PORTAL_COOKIE);
+  if (!token || !/^[0-9a-f]{64}$/.test(token)) return null;
+  const th = await sha256(token);
+  const row = await first(db, `SELECT a.id, a.kind, a.name, a.active, p.expires_at, p.created_at FROM portal_sessions p JOIN portal_accounts a ON a.id = p.account_id
+    WHERE p.token_hash = ? AND p.expires_at > ${nowIsoSql} AND a.active = 1`, th);
+  if (!row) return null;
+  const now = Date.now(), cap = Date.parse(row.created_at) + PORTAL_MAX_DAYS * 864e5;
+  if (now >= cap) { await run(db, 'DELETE FROM portal_sessions WHERE token_hash = ?', th); return null; }
+  const elig = await portalEligibility(db, row);
+  if (!elig.ok) return null;
+  if (Date.parse(row.expires_at) - now < PORTAL_RENEW_DAYS * 864e5) {
+    const exp = Math.min(now + PORTAL_IDLE_DAYS * 864e5, cap);
+    await run(db, 'UPDATE portal_sessions SET expires_at = ?, last_seen_at = ? WHERE token_hash = ?', new Date(exp).toISOString(), new Date(now).toISOString(), th);
+    ctx.cookie = portalCookie(token, Math.floor((exp - now) / 1000));
+  }
+  return { id: row.id, kind: row.kind, name: row.name, th, students: elig.students };
+}
+const portalJson = (data, status, cookie) => json(data, status, cookie ? { 'set-cookie': cookie } : {});
+
+// Rotas do portal com sessão PRÓPRIA. As rotas da equipe que administram o portal (/api/portal/accounts/…, /api/portal/links/…)
+// NÃO passam por aqui: seguem o fluxo normal da equipe. Qualquer outro /api/portal/* desconhecido = 404, nunca cai na equipe.
+const isPortalSelfPath = p => p.startsWith('/api/portal/') && !p.startsWith('/api/portal/accounts/') && !p.startsWith('/api/portal/links/');
+async function portalRoute(req, db, path, method, body, ctx) {
+  const net = networkOf(req.headers.get('cf-connecting-ip'));
+
+  // ----- ativar (primeiro acesso ou nova senha com convite reemitido) -----
+  if (path === '/api/portal/activate' && method === 'POST') {
+    const b = await body();
+    const email = String(b.email || '').trim().toLowerCase().slice(0, 120), code = normalizeResetCode(b.code);
+    const pairKey = 'portal:ativ:email:' + email + '|ip:' + net, ipKey = 'portal:ativ:ip:' + net;
+    if (await rateLimited(db, [[pairKey, LOGIN_LIMITS.pair], [ipKey, LOGIN_LIMITS.ip]])) throw new HttpError(429, PORTAL_LOCKED);
+    const pw = checkPassword(b.password, { email });   // política antes: não gasta tentativa nem revela nada
+    if (b.password_confirm !== undefined && b.password_confirm !== pw) bad('As senhas não conferem.');
+    const acc = await first(db, 'SELECT * FROM portal_accounts WHERE email = ?', email);
+    const inv = acc ? await first(db, 'SELECT * FROM portal_invites WHERE account_id = ? AND used_at IS NULL AND revoked_at IS NULL', acc.id) : null;
+    const given = await portalInviteHash(code);
+    const live = !!inv && Date.parse(inv.expires_at) > Date.now() && inv.attempts < PORTAL_INVITE_MAX_ATTEMPTS;
+    if (!(live && code.length >= 26 && safeEqual(given, inv.code_hash))) {
+      // Erro: contadores por (e-mail, rede) e por rede; e o convite pendente daquele e-mail perde uma tentativa (na 5ª é revogado).
+      const c = await first(db, "SELECT (SELECT count(*) FROM login_attempts WHERE key = ? AND at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-15 minutes')) p, (SELECT count(*) FROM login_attempts WHERE key = ? AND at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-15 minutes')) i", pairKey, ipKey);
+      const burns = !!inv && inv.attempts + 1 >= PORTAL_INVITE_MAX_ATTEMPTS;
+      const reached = [...(c.p + 1 === LOGIN_LIMITS.pair ? ['par'] : []), ...(c.i + 1 === LOGIN_LIMITS.ip ? ['rede'] : []), ...(burns ? ['convite'] : [])];
+      await db.batch([
+        db.prepare('INSERT INTO login_attempts (key) VALUES (?)').bind(pairKey), db.prepare('INSERT INTO login_attempts (key) VALUES (?)').bind(ipKey),
+        db.prepare("DELETE FROM login_attempts WHERE at < strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 hour')"),
+        ...(inv ? [db.prepare(`UPDATE portal_invites SET attempts = attempts + 1, revoked_at = CASE WHEN attempts + 1 >= ? THEN ${nowIsoSql} ELSE revoked_at END
+          WHERE id = ? AND used_at IS NULL AND revoked_at IS NULL`).bind(PORTAL_INVITE_MAX_ATTEMPTS, inv.id)] : []),
+        ...(reached.length ? [audit(db, 'portal_activation_failed', { outcome: 'limit', detail: { limites: reached, rede: net, conta: inv ? acc.id : null } })] : [])
+      ]);
+      throw new HttpError(400, PORTAL_INVITE_BAD);
+    }
+    const elig = await portalEligibility(db, acc);
+    if (!elig.ok) { await portalDenied(db, acc, 'ativacao', elig.motivo); throw new HttpError(403, PORTAL_BLOCKED); }
+    if (pw.trim().toLowerCase() === String(acc.name).trim().toLowerCase()) bad('A senha não pode ser igual ao nome.');
+    const recovery = !!acc.pass_hash;
+    const { hash, salt } = await hashPassword(pw);
+    const s = await newPortalSession(db, acc.id);
+    const nowIso = new Date().toISOString();
+    // Atômico: cada comando só age se ESTE convite ainda está pendente, válido e com este hash; o consumo é o ÚLTIMO comando.
+    // Duas ativações simultâneas: a segunda encontra o convite usado e nada muda (nem senha, nem sessão, nem auditoria).
+    const pending = `EXISTS (SELECT 1 FROM portal_invites WHERE id = ? AND code_hash = ? AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ? AND attempts < ?)`;
+    const P = [inv.id, given, nowIso, PORTAL_INVITE_MAX_ATTEMPTS];
+    const res = await db.batch([
+      db.prepare(`UPDATE portal_accounts SET pass_hash = ?, pass_salt = ?, activated_at = coalesce(activated_at, ${nowIsoSql}) WHERE id = ? AND active = 1 AND ${pending}`).bind(hash, salt, acc.id, ...P),
+      db.prepare(`DELETE FROM portal_sessions WHERE account_id = ? AND ${pending}`).bind(acc.id, ...P),
+      db.prepare(`INSERT INTO portal_sessions (token_hash, account_id, expires_at) SELECT ?, ?, ? WHERE ${pending}`).bind(s.th, acc.id, s.exp, ...P),
+      db.prepare(`DELETE FROM login_attempts WHERE key = ? AND ${pending}`).bind(pairKey, ...P),
+      audit(db, 'portal_activated', { detail: { conta: acc.id, tipo: acc.kind, recuperacao: recovery, rede: net } }, { where: pending, params: P }),
+      db.prepare(`UPDATE portal_invites SET used_at = ${nowIsoSql} WHERE id = ? AND code_hash = ? AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ? AND attempts < ?`).bind(...P)
+    ]);
+    if (res?.[5]?.meta?.changes !== 1) throw new HttpError(400, PORTAL_INVITE_BAD);
+    return portalJson({ ok: true }, 200, s.cookie);
+  }
+
+  // ----- entrar -----
+  if (path === '/api/portal/login' && method === 'POST') {
+    const b = await body();
+    const email = String(b.email || '').trim().toLowerCase().slice(0, 120), pw = String(b.password || '');
+    const pairKey = 'portal:email:' + email + '|ip:' + net, ipKey = 'portal:ip:' + net;
+    if (await rateLimited(db, [[pairKey, LOGIN_LIMITS.pair], [ipKey, LOGIN_LIMITS.ip]])) throw new HttpError(429, PORTAL_LOCKED);
+    const acct = await portalAccountFailures(db, email);
+    if (acct >= LOGIN_LIMITS.account) throw new HttpError(429, PORTAL_LOCKED);
+    const a = await first(db, 'SELECT * FROM portal_accounts WHERE email = ? AND active = 1 AND pass_hash IS NOT NULL', email);
+    // Sempre calcula o hash (sal real ou fantasma): a resposta e o tempo não revelam se o e-mail existe ou se a conta foi ativada.
+    const computed = (await hashPassword(pw, a ? a.pass_salt : GHOST_SALT)).hash;
+    if (!(a && safeEqual(computed, a.pass_hash))) {
+      const counts = await first(db, "SELECT (SELECT count(*) FROM login_attempts WHERE key = ? AND at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-15 minutes')) p, (SELECT count(*) FROM login_attempts WHERE key = ? AND at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-15 minutes')) i", pairKey, ipKey);
+      const reached = [...(counts.p + 1 === LOGIN_LIMITS.pair ? ['par'] : []), ...(counts.i + 1 === LOGIN_LIMITS.ip ? ['rede'] : []), ...(acct + 1 === LOGIN_LIMITS.account ? ['conta'] : [])];
+      await db.batch([
+        db.prepare('INSERT INTO login_attempts (key) VALUES (?)').bind(pairKey), db.prepare('INSERT INTO login_attempts (key) VALUES (?)').bind(ipKey),
+        db.prepare("DELETE FROM login_attempts WHERE at < strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 hour')"),
+        ...(reached.length ? [audit(db, 'portal_login_failed', { outcome: 'limit', detail: { limites: reached, rede: net, conta_existe: !!a } })] : [])
+      ]);
+      throw new HttpError(401, PORTAL_LOGIN_BAD);
+    }
+    const elig = await portalEligibility(db, a);
+    if (!elig.ok) { await portalDenied(db, a, 'login', elig.motivo); throw new HttpError(403, PORTAL_BLOCKED); }
+    const s = await newPortalSession(db, a.id);
+    await db.batch([
+      db.prepare('INSERT INTO portal_sessions (token_hash, account_id, expires_at) VALUES (?, ?, ?)').bind(s.th, a.id, s.exp),
+      db.prepare(`DELETE FROM portal_sessions WHERE expires_at < ${nowIsoSql}`),
+      db.prepare('DELETE FROM login_attempts WHERE key = ?').bind(pairKey),
+      db.prepare(`UPDATE portal_accounts SET last_login_at = ${nowIsoSql} WHERE id = ?`).bind(a.id),
+      audit(db, 'portal_login_ok', { detail: { conta: a.id, rede: net } })
+    ]);
+    return portalJson({ ok: true }, 200, s.cookie);
+  }
+
+  // ----- sair (só esta sessão). Sempre limpa o cookie, com ou sem sessão válida. -----
+  if (path === '/api/portal/logout' && method === 'POST') {
+    const t = cookieOf(req, PORTAL_COOKIE);
+    if (t && /^[0-9a-f]{64}$/.test(t)) await run(db, 'DELETE FROM portal_sessions WHERE token_hash = ?', await sha256(t));
+    return portalJson({ ok: true }, 200, portalCookie('', 0));
+  }
+
+  // ----- daqui em diante: só conta do portal com sessão válida e acesso liberado -----
+  const me = await currentPortal(req, db, ctx);
+  if (!me) throw new HttpError(401, 'Sessão expirada. Entre novamente.');
+
+  if (path === '/api/portal/me' && method === 'GET') {
+    // Projeção fechada: nome e tipo da conta; dos alunos, só id e nome. Nada de e-mail, contato, observações ou dados de equipe.
+    return json({ account: { name: me.name, kind: me.kind }, students: me.students.map(({ id, name }) => ({ id, name })) });
+  }
+
+  if (path === '/api/portal/password' && method === 'POST') {
+    const b = await body();
+    const a = await first(db, 'SELECT * FROM portal_accounts WHERE id = ?', me.id);
+    const newPw = checkPassword(b.password, { email: a.email, name: a.name });
+    const pwKey = 'portal:pwchange:' + me.id;
+    const slot = await run(db, `INSERT INTO login_attempts (key) SELECT ? WHERE (SELECT count(*) FROM login_attempts WHERE key = ? AND at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-15 minutes')) < ?`, pwKey, pwKey, PW_CHANGE_MAX);
+    if (slot.meta?.changes !== 1) throw new HttpError(429, 'Muitas tentativas de troca de senha. Aguarde 15 minutos e tente de novo.');
+    if (!safeEqual((await hashPassword(typeof b.current === 'string' ? b.current : '', a.pass_salt)).hash, a.pass_hash)) {
+      const used = await attemptsIn15(db, pwKey);
+      if (used === PW_CHANGE_MAX) await audit(db, 'portal_password_change_failed', { outcome: 'limit', detail: { conta: me.id, tentativas: used, janela_min: 15 } }).run();
+      bad('Senha atual incorreta.');
+    }
+    await run(db, 'DELETE FROM login_attempts WHERE key = ?', pwKey);
+    if (safeEqual((await hashPassword(newPw, a.pass_salt)).hash, a.pass_hash)) bad('A senha nova precisa ser diferente da atual.');
+    const { hash, salt } = await hashPassword(newPw);
+    const s = await newPortalSession(db, me.id);
+    // Tudo ou nada: senha, fim de TODAS as sessões (esta inclusive, trocada por uma nova), convites pendentes invalidados.
+    await db.batch([
+      db.prepare('UPDATE portal_accounts SET pass_hash = ?, pass_salt = ? WHERE id = ?').bind(hash, salt, me.id),
+      db.prepare('DELETE FROM portal_sessions WHERE account_id = ?').bind(me.id),
+      db.prepare(`UPDATE portal_invites SET revoked_at = ${nowIsoSql} WHERE account_id = ? AND used_at IS NULL AND revoked_at IS NULL`).bind(me.id),
+      db.prepare('DELETE FROM login_attempts WHERE key = ?').bind(pwKey),
+      audit(db, 'portal_password_changed', { detail: { conta: me.id, sessoes_encerradas: true, convites_invalidados: true } }),
+      db.prepare('INSERT INTO portal_sessions (token_hash, account_id, expires_at) VALUES (?, ?, ?)').bind(s.th, me.id, s.exp)
+    ]);
+    return portalJson({ ok: true }, 200, s.cookie);
+  }
+
+  if (path === '/api/portal/logout-all' && method === 'POST') {
+    await db.batch([
+      db.prepare('DELETE FROM portal_sessions WHERE account_id = ?').bind(me.id),
+      audit(db, 'portal_sessions_revoked', { detail: { conta: me.id, por: 'propria_conta' } })
+    ]);
+    return portalJson({ ok: true }, 200, portalCookie('', 0));
+  }
+
+  throw new HttpError(404, 'Rota não encontrada.');
+}
 
 // =====================================================================
 // Cálculo dos indicadores
@@ -1060,6 +1283,9 @@ async function route(req, env, url, ctx) {
     }
     return json({ ok: true }, 200, { 'set-cookie': sessionCookie('', 0) });
   }
+
+  // ---------- Portal do Aluno: sessão própria, nunca a da equipe ----------
+  if (isPortalSelfPath(path)) return portalRoute(req, db, path, method, body, ctx);
 
   // ---------- daqui em diante: só equipe logada ----------
   const me = await currentStaff(req, db, ctx);
