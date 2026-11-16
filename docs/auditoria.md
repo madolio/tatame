@@ -83,7 +83,7 @@ registradas; só ativação, login, senha, sessões e negações.
 | `portal_access_denied` | denied | `conta`, `etapa` (`ativacao`/`login`), `motivo` (`conta_inativa`, `sem_vinculo`, `aluno_inativo`, `idade_desconhecida`, `politica_etaria_pendente`) |
 
 Como os `*_failed`, `portal_access_denied` só acontece depois de a pessoa provar o convite ou a senha (não dá para encher a
-tabela sem credencial).
+tabela sem credencial). Com credencial, desde a P10 grava no máximo um evento por (conta, etapa, motivo) a cada 15 minutos.
 
 Administração do portal pela equipe (P3). Aqui `actor_id` é quem da equipe agiu (`staff_id` nulo, como os eventos novos) e o
 alvo é o aluno, exceto na desativação de conta, que pode valer para vários alunos (alvo nulo). Nunca o código do convite (só o
