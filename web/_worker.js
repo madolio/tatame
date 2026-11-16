@@ -299,7 +299,7 @@ const CLASS_EDIT_FIELDS = ['name', 'weekday', 'start_time', 'end_time', 'level',
 const TECH_EDIT_FIELDS = ['name', 'category', 'min_belt', 'difficulty', 'description', 'active'];
 const DENY_ACTIONS = ['student_delete', 'student_graduation_fix', 'promotion_undo', 'lesson_update', 'lesson_delete', 'class_delete',
   'technique_create', 'technique_update', 'technique_delete', 'rules_update', 'settings_update', 'staff_create', 'staff_update', 'students_export',
-  'lesson_cancel', 'agenda_holiday'];
+  'lesson_cancel', 'agenda_holiday', 'portal_link_revoke', 'portal_account_revoke'];
 const TARGET_ID = { staff: AUD_ID, student: AUD_ID, lesson: AUD_ID, promotion: AUD_ID, class: AUD_ID, technique: v => typeof v === 'string' && /^\d{1,10}$/.test(v),
   rules: v => v === null, settings: AUD_ONE('academy_name'), export: AUD_ONE('alunos.csv') };
 const PROMO = { aluno: AUD_ID, tipo: AUD_ONE('grau', 'faixa'), de_faixa: AUD_ONE(...BELTS), de_graus: AUD_INT(0, 6), para_faixa: AUD_ONE(...BELTS), para_graus: AUD_INT(0, 6) };
@@ -358,7 +358,15 @@ const AUDIT_EVENTS = {
   portal_password_change_failed: { target: [null], outcomes: ['limit'], anon: true, detail: { conta: AUD_ID, tentativas: AUD_INT(0, 100), janela_min: AUD_INT(1, 1440) } },
   portal_sessions_revoked: { target: [null], outcomes: ['ok'], anon: true, detail: { conta: AUD_ID, por: AUD_ONE('propria_conta') } },
   portal_access_denied: { target: [null], outcomes: ['denied'], anon: true, detail: { conta: AUD_ID, etapa: AUD_ONE('ativacao', 'login'),
-    motivo: AUD_ONE('conta_inativa', 'sem_vinculo', 'aluno_inativo', 'idade_desconhecida', 'politica_etaria_pendente') } }
+    motivo: AUD_ONE('conta_inativa', 'sem_vinculo', 'aluno_inativo', 'idade_desconhecida', 'politica_etaria_pendente') } },
+  // ----- Portal do Aluno (P3): administração pela equipe. actor_id = quem da equipe fez. NUNCA o código do convite, e-mail ou nome. -----
+  portal_invite_created: { target: ['student'], outcomes: ['ok'], detail: { conta: AUD_ID, aluno: AUD_ID, convite: AUD_ID, tipo: AUD_ONE('student', 'guardian'),
+    motivo: AUD_ONE('primeiro_acesso', 'recuperacao'), anterior_revogado: AUD_BOOL } },
+  portal_link_created: { target: ['student'], outcomes: ['ok'], detail: { conta: AUD_ID, aluno: AUD_ID, vinculo: AUD_ID, relacao: AUD_ONE('self', 'guardian'), conta_nova: AUD_BOOL } },
+  portal_link_revoked: { target: ['student'], outcomes: ['ok'], detail: { conta: AUD_ID, aluno: AUD_ID, vinculo: AUD_ID, relacao: AUD_ONE('self', 'guardian'),
+    sessoes_encerradas: AUD_BOOL, convites_invalidados: AUD_BOOL } },
+  portal_account_revoked: { target: [null], outcomes: ['ok'], detail: { conta: AUD_ID, tipo: AUD_ONE('student', 'guardian'), vinculos_revogados: AUD_INT(0, 1000),
+    sessoes_encerradas: AUD_BOOL, convites_invalidados: AUD_BOOL } }
 };
 // Valores da linha, já conferidos. target = [tipo, id] ou null. targetSql: id do alvo calculado no banco (técnica recém-criada).
 function auditValues(event, { actor = null, target = null, outcome = 'ok', detail = null } = {}, targetSql = false) {
@@ -443,12 +451,52 @@ async function portalEligibility(db, account, today = todayStr()) {
   const visible = rows.filter(r => r.status !== 'inativo');
   if (!visible.length) return { ok: false, motivo: 'aluno_inativo', students: [] };
   if (account.kind === 'student') {
-    const s = visible[0], age = s.birth_date && isDate(s.birth_date) ? ageOn(s.birth_date, today) : null;
-    if (age === null) return { ok: false, motivo: 'idade_desconhecida', students: [] };
-    if (age < PORTAL_ADULT_AGE && !PORTAL_MINOR_POLICY) return { ok: false, motivo: 'politica_etaria_pendente', students: [] };
+    const motivo = portalAgeBlock(visible[0].birth_date, today);
+    if (motivo) return { ok: false, motivo, students: [] };
   }
   return { ok: true, motivo: null, students: visible.map(({ id, name, status }) => ({ id, name, status })) };
 }
+// Política etária da conta PRÓPRIA do aluno (ponto único: ativação, login, cada requisição e a emissão de convite pela equipe).
+// Devolve o motivo do bloqueio ou null. A conta de responsável não passa por aqui.
+function portalAgeBlock(birthDate, today = todayStr()) {
+  const age = birthDate && isDate(birthDate) ? ageOn(birthDate, today) : null;
+  if (age === null) return 'idade_desconhecida';
+  if (age < PORTAL_ADULT_AGE && !PORTAL_MINOR_POLICY) return 'politica_etaria_pendente';
+  return null;
+}
+// Código de convite: 26 caracteres Crockford (130 bits, sem viés: 256 é múltiplo de 32), em grupos de 5. Só o hash é gravado.
+function portalNewCode() {
+  const A = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+  return Array.from(crypto.getRandomValues(new Uint8Array(26)), x => A[x & 31]).join('').match(/.{1,5}/g).join('-');
+}
+// Situação do acesso ao portal de um aluno, para a equipe. Nunca inclui código, hash, senha ou token.
+//   sem_acesso: nenhuma conta liberada nem convite válido; convite_pendente: há convite válido e a conta ainda não foi ativada;
+//   ativo: conta ativada e liberada; bloqueado: conta barrada pela regra de acesso (motivo).
+async function portalStaffView(db, student, me) {
+  const rows = await all(db, `SELECT a.id, a.kind, a.name, a.email, a.active, a.activated_at, a.last_login_at, a.created_by a_by, a.created_at a_at,
+      l.id link_id, l.relation, l.created_by l_by, l.created_at l_at,
+      (SELECT expires_at FROM portal_invites i WHERE i.account_id = a.id AND i.used_at IS NULL AND i.revoked_at IS NULL AND i.attempts < ${PORTAL_INVITE_MAX_ATTEMPTS} AND i.expires_at > ${nowIsoSql}) inv_exp
+    FROM portal_links l JOIN portal_accounts a ON a.id = l.account_id WHERE l.student_id = ? AND l.revoked_at IS NULL ORDER BY l.relation DESC, a.name COLLATE NOCASE`, student.id);
+  const own = (by, at) => me.role === 'admin' || (by === me.id && Date.now() - Date.parse(at) < 7 * 864e5);
+  const accounts = [];
+  for (const r of rows) {
+    const elig = await portalEligibility(db, r);
+    const state = r.active !== 1 ? 'bloqueado' : r.activated_at ? (elig.ok ? 'ativo' : 'bloqueado') : r.inv_exp ? 'convite_pendente' : 'sem_acesso';
+    accounts.push({ account_id: r.id, link_id: r.link_id, kind: r.kind, relation: r.relation, name: r.name, email: r.email, state,
+      motivo: elig.ok ? null : elig.motivo, activated_at: r.activated_at, last_login_at: r.last_login_at, invite_expires_at: r.inv_exp,
+      can_revoke_link: own(r.l_by, r.l_at), can_revoke_account: own(r.a_by, r.a_at) });
+  }
+  const selfBlock = student.status === 'inativo' ? 'aluno_inativo' : portalAgeBlock(student.birth_date);
+  const any = st => accounts.some(a => a.state === st);
+  return { state: any('ativo') ? 'ativo' : any('convite_pendente') ? 'convite_pendente' : any('bloqueado') ? 'bloqueado' : 'sem_acesso',
+    self_invite: { allowed: !selfBlock && !rows.some(r => r.relation === 'self'), motivo: selfBlock }, guardian_invite: { allowed: student.status !== 'inativo' },
+    invite_hours: PORTAL_INVITE_HOURS, accounts };
+}
+const PORTAL_STAFF_AGE_MSG = {
+  idade_desconhecida: 'Cadastre a data de nascimento do aluno antes de emitir o convite da conta própria.',
+  politica_etaria_pendente: 'Conta própria para menores de 18 anos ainda não está liberada. Use uma conta de responsável.',
+  aluno_inativo: 'Aluno inativo não recebe convite do portal.'
+};
 const portalDenied = (db, account, etapa, motivo) => audit(db, 'portal_access_denied', { outcome: 'denied', detail: { conta: account.id, etapa, motivo } }).run().catch(() => {});
 
 async function newPortalSession(db, accountId) {
@@ -1434,6 +1482,102 @@ async function route(req, env, url, ctx) {
       db.prepare("INSERT INTO skill_history (student_id, technique_id, level, staff_id) SELECT ?, json_extract(value, '$.t'), json_extract(value, '$.l'), ? FROM json_each(?) ORDER BY key").bind(m[1], me.id, rJson)
     ]);
     return json(await studentDetail(db, m[1]));
+  }
+
+  // ---------- Portal do Aluno: administração pela equipe ----------
+  // Qualquer pessoa da equipe vê a situação e emite convite. Revogar conta ou vínculo: administrador, ou quem criou há menos de 7 dias.
+  if ((m = path.match(/^\/api\/students\/([0-9a-f-]{36})\/portal$/)) && method === 'GET') {
+    const s = await first(db, 'SELECT id, status, birth_date FROM students WHERE id = ?', m[1]);
+    if (!s) throw new HttpError(404, 'Aluno não encontrado.');
+    return json(await portalStaffView(db, s, me));
+  }
+  // Emitir convite. Corpo: { account_id } reemite para uma conta já vinculada a este aluno (primeiro acesso ou recuperação de senha);
+  // { kind, email, name? } cria a conta (ou vincula uma conta de responsável já existente) e emite. O código só aparece nesta resposta.
+  if ((m = path.match(/^\/api\/students\/([0-9a-f-]{36})\/portal\/invite$/)) && method === 'POST') {
+    const b = await body();
+    const extra = Object.keys(b).filter(k => !['account_id', 'kind', 'email', 'name'].includes(k));
+    if (extra.length) bad('Campo não permitido: ' + extra[0].slice(0, 40) + '.');
+    const s = await first(db, 'SELECT id, name, status, birth_date FROM students WHERE id = ?', m[1]);
+    if (!s) throw new HttpError(404, 'Aluno não encontrado.');
+    if (s.status === 'inativo') throw new HttpError(409, PORTAL_STAFF_AGE_MSG.aluno_inativo);
+    let acc = null, newAccount = null, newLink = null;
+    if (b.account_id !== undefined) {
+      if (b.kind !== undefined || b.email !== undefined || b.name !== undefined) bad('Informe só a conta para reemitir o convite.');
+      if (typeof b.account_id !== 'string' || !/^[0-9a-f-]{36}$/.test(b.account_id)) bad('Conta inválida.');
+      acc = await first(db, 'SELECT a.* FROM portal_accounts a JOIN portal_links l ON l.account_id = a.id AND l.revoked_at IS NULL WHERE a.id = ? AND l.student_id = ?', b.account_id, s.id);
+      if (!acc) throw new HttpError(404, 'Conta do portal não encontrada para este aluno.');
+      if (acc.active !== 1) throw new HttpError(409, 'Esta conta do portal foi desativada.');
+    } else {
+      if (!['student', 'guardian'].includes(b.kind)) bad('Escolha o tipo de conta: do aluno ou de responsável.');
+      const email = String(b.email ?? '').trim().toLowerCase();
+      if (!(email.length >= 5 && email.length <= 120 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) bad('Informe um e-mail válido.');
+      const name = b.kind === 'student' ? s.name : String(b.name ?? '').trim();
+      if (name.length < 2 || name.length > 80) bad('Informe o nome do responsável (2 a 80 caracteres).');
+      const ex = await first(db, 'SELECT * FROM portal_accounts WHERE email = ?', email);
+      if (b.kind === 'student') {
+        if (await first(db, "SELECT 1 x FROM portal_links WHERE student_id = ? AND relation = 'self' AND revoked_at IS NULL", s.id)) throw new HttpError(409, 'Este aluno já tem conta própria no portal. Para nova senha, reemita o convite dessa conta.');
+        if (ex) throw new HttpError(409, 'Este e-mail já é usado por outra conta do portal.');
+      } else if (ex) {
+        if (ex.kind !== 'guardian' || ex.active !== 1) throw new HttpError(409, 'Este e-mail já é usado por outra conta do portal.');
+        if (await first(db, 'SELECT 1 x FROM portal_links WHERE account_id = ? AND student_id = ? AND revoked_at IS NULL', ex.id, s.id)) throw new HttpError(409, 'Este responsável já está vinculado ao aluno.');
+        acc = ex;
+      }
+      if (!acc) { newAccount = { id: uuid(), kind: b.kind, name, email }; acc = { ...newAccount, active: 1, activated_at: null }; }
+      newLink = { id: uuid(), relation: b.kind === 'student' ? 'self' : 'guardian' };
+    }
+    // Política etária: a conta própria do aluno não recebe convite enquanto a regra a barraria na ativação.
+    if (acc.kind === 'student') { const why = portalAgeBlock(s.birth_date); if (why) throw new HttpError(409, PORTAL_STAFF_AGE_MSG[why]); }
+    // Responsável já ativado ganhando mais um aluno: só o vínculo, sem convite (a senha dele continua valendo).
+    const wantsInvite = !(newLink && !newAccount && acc.activated_at);
+    const code = wantsInvite ? portalNewCode() : null, inviteId = uuid();
+    const expires = new Date(Date.now() + PORTAL_INVITE_HOURS * 3600e3).toISOString();
+    const hadPending = wantsInvite && !newAccount && !!(await first(db, 'SELECT 1 x FROM portal_invites WHERE account_id = ? AND used_at IS NULL AND revoked_at IS NULL', acc.id));
+    const T = ['student', s.id], stmts = [];
+    if (newAccount) stmts.push(db.prepare('INSERT INTO portal_accounts (id, kind, name, email, created_by) VALUES (?, ?, ?, ?, ?)').bind(newAccount.id, newAccount.kind, newAccount.name, newAccount.email, me.id));
+    if (newLink) stmts.push(db.prepare('INSERT INTO portal_links (id, account_id, student_id, relation, created_by) VALUES (?, ?, ?, ?, ?)').bind(newLink.id, acc.id, s.id, newLink.relation, me.id),
+      audit(db, 'portal_link_created', { actor: me.id, target: T, detail: { conta: acc.id, aluno: s.id, vinculo: newLink.id, relacao: newLink.relation, conta_nova: !!newAccount } }));
+    if (wantsInvite) stmts.push(
+      db.prepare(`UPDATE portal_invites SET revoked_at = ${nowIsoSql} WHERE account_id = ? AND used_at IS NULL AND revoked_at IS NULL`).bind(acc.id),
+      db.prepare('INSERT INTO portal_invites (id, account_id, code_hash, expires_at, created_by) VALUES (?, ?, ?, ?, ?)').bind(inviteId, acc.id, await portalInviteHash(code), expires, me.id),
+      audit(db, 'portal_invite_created', { actor: me.id, target: T, detail: { conta: acc.id, aluno: s.id, convite: inviteId, tipo: acc.kind, motivo: acc.activated_at ? 'recuperacao' : 'primeiro_acesso', anterior_revogado: hadPending } }));
+    try { await db.batch(stmts); }
+    catch (e) { if (/UNIQUE|vinculo_/i.test(String(e && e.message))) throw new HttpError(409, 'Outra pessoa acabou de alterar o acesso deste aluno. Recarregue e tente de novo.'); throw e; }
+    return json({ ...(await portalStaffView(db, s, me)), issued: { account_id: acc.id, code, expires_at: wantsInvite ? expires : null, recovery: wantsInvite && !!acc.activated_at } });
+  }
+  // Revogar um vínculo: o aluno sai daquela conta. Se a conta fica sem nenhum vínculo, as sessões e o convite pendente acabam também.
+  if ((m = path.match(/^\/api\/portal\/links\/([0-9a-f-]{36})\/revoke$/)) && method === 'POST') {
+    const l = await first(db, 'SELECT * FROM portal_links WHERE id = ?', m[1]);
+    if (!l) throw new HttpError(404, 'Vínculo não encontrado.');
+    if (l.revoked_at) throw new HttpError(409, 'Este vínculo já foi revogado.');
+    await ownRecent(l.created_by, l.created_at, 'acessos ao portal', 'portal_link_revoke', ['student', l.student_id]);
+    const last = !(await first(db, 'SELECT 1 x FROM portal_links WHERE account_id = ? AND id <> ? AND revoked_at IS NULL', l.account_id, l.id));
+    const G = 'EXISTS (SELECT 1 FROM portal_links WHERE id = ? AND revoked_at IS NULL)';
+    const res = await db.batch([
+      audit(db, 'portal_link_revoked', { actor: me.id, target: ['student', l.student_id], detail: { conta: l.account_id, aluno: l.student_id, vinculo: l.id, relacao: l.relation, sessoes_encerradas: last, convites_invalidados: last } }, { where: G, params: [l.id] }),
+      db.prepare(`UPDATE portal_links SET revoked_at = ${nowIsoSql}, revoked_by = ? WHERE id = ? AND revoked_at IS NULL`).bind(me.id, l.id),
+      ...(last ? [db.prepare('DELETE FROM portal_sessions WHERE account_id = ? AND NOT EXISTS (SELECT 1 FROM portal_links WHERE account_id = ? AND revoked_at IS NULL)').bind(l.account_id, l.account_id),
+        db.prepare(`UPDATE portal_invites SET revoked_at = ${nowIsoSql} WHERE account_id = ? AND used_at IS NULL AND revoked_at IS NULL AND NOT EXISTS (SELECT 1 FROM portal_links WHERE account_id = ? AND revoked_at IS NULL)`).bind(l.account_id, l.account_id)] : [])
+    ]);
+    if (res[1].meta?.changes !== 1) throw new HttpError(409, 'Este vínculo já foi revogado.');
+    return json({ ok: true });
+  }
+  // Desativar a conta do portal: todos os vínculos revogados, sessões encerradas e convite pendente invalidado, de uma vez.
+  if ((m = path.match(/^\/api\/portal\/accounts\/([0-9a-f-]{36})\/revoke$/)) && method === 'POST') {
+    const a = await first(db, 'SELECT * FROM portal_accounts WHERE id = ?', m[1]);
+    if (!a) throw new HttpError(404, 'Conta do portal não encontrada.');
+    if (a.active !== 1) throw new HttpError(409, 'Esta conta do portal já está desativada.');
+    await ownRecent(a.created_by, a.created_at, 'acessos ao portal', 'portal_account_revoke', null);
+    const links = (await first(db, 'SELECT count(*) n FROM portal_links WHERE account_id = ? AND revoked_at IS NULL', a.id)).n;
+    const res = await db.batch([
+      audit(db, 'portal_account_revoked', { actor: me.id, detail: { conta: a.id, tipo: a.kind, vinculos_revogados: links, sessoes_encerradas: true, convites_invalidados: true } },
+        { where: 'EXISTS (SELECT 1 FROM portal_accounts WHERE id = ? AND active = 1)', params: [a.id] }),
+      db.prepare('UPDATE portal_accounts SET active = 0 WHERE id = ? AND active = 1').bind(a.id),
+      db.prepare(`UPDATE portal_links SET revoked_at = ${nowIsoSql}, revoked_by = ? WHERE account_id = ? AND revoked_at IS NULL`).bind(me.id, a.id),
+      db.prepare('DELETE FROM portal_sessions WHERE account_id = ?').bind(a.id),
+      db.prepare(`UPDATE portal_invites SET revoked_at = ${nowIsoSql} WHERE account_id = ? AND used_at IS NULL AND revoked_at IS NULL`).bind(a.id)
+    ]);
+    if (res[1].meta?.changes !== 1) throw new HttpError(409, 'Esta conta do portal já está desativada.');
+    return json({ ok: true });
   }
   if ((m = path.match(/^\/api\/promotions\/([0-9a-f-]{36})$/)) && method === 'DELETE') {
     const p = await first(db, 'SELECT * FROM promotions WHERE id = ?', m[1]);

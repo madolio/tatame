@@ -92,6 +92,11 @@ const T = [
   ['POST', '/api/portal/password', { current: 'x', password: 'senhanova123' }, [401, 401, 401]],
   ['POST', '/api/portal/logout-all', null, [401, 401, 401]],
   ['GET', '/api/portal/nao-existe', null, [401, 401, 401]],
+  // Portal do Aluno (P3): administração pela equipe (sessão da equipe; o cookie do portal não serve aqui).
+  ['GET', `/api/students/${stu.id}/portal`, null, [401, 'ok', 'ok']],
+  ['POST', `/api/students/${stu.id}/portal/invite`, { kind: 'outro' }, [401, 400, 400]],
+  ['POST', '/api/portal/links/00000000-0000-4000-8000-000000000000/revoke', null, [401, 404, 404]],
+  ['POST', '/api/portal/accounts/00000000-0000-4000-8000-000000000000/revoke', null, [401, 404, 404]],
   ['GET', '/api/nao-existe', null, [401, 404, 404]]
 ];
 const who = [['anônimo', ''], ['professor', prof], ['administrador', admin]];
