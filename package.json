@@ -6,7 +6,8 @@
     "test:parity": "node tests/parity.mjs",
     "test:e2e": "node tests/e2e.mjs",
     "test:pwa": "node tests/pwa.mjs && node tests/pwa_browser.mjs",
-    "test:all": "npm test && node tests/e2e.mjs"
+    "test:all": "npm test && node tests/e2e.mjs",
+    "test:e2e:portal": "node tests/e2e_portal.mjs"
   },
   "devDependencies": {
     "playwright-core": "^1.50.0",
