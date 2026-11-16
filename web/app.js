@@ -196,7 +196,7 @@ function renderReset(msg = '') {
 // =====================================================================
 // Shell
 // =====================================================================
-const TABS = [['painel', 'Painel', 'home'], ['alunos', 'Alunos', 'users'], ['aulas', 'Agenda', 'calendar'], ['tecnicas', 'Técnicas', 'book'], ['ajustes', 'Ajustes', 'gear']];
+const TABS = [['painel', 'Painel', 'home'], ['alunos', 'Alunos', 'users'], ['aulas', 'Agenda', 'calendar'], ['diario', 'Diário', 'edit'], ['tecnicas', 'Técnicas', 'book'], ['ajustes', 'Ajustes', 'gear']];
 const route = () => (location.hash.replace('#', '') || 'painel').split('/');
 // Desktop: sidebar com marca, navegação e conta. Mobile: só a navegação, como barra inferior.
 function renderShell() {
@@ -895,6 +895,107 @@ function openPortalInvite(kind) {
 }
 
 // =====================================================================
+// DIÁRIO DE AULAS (equipe)
+// =====================================================================
+// O professor registra o que foi trabalhado numa aula já gravada. Publicado, o registro aparece no Portal SÓ para os alunos com
+// presença naquela aula (regra do servidor). Rascunho fica só na equipe. Nada aqui sai das observações internas da aula.
+let jList = null, jEdit = null;   // jList = { off, data }; jEdit = { id, data, mov: [], tech: Set, q }
+const J_STATE = { none: ['Sem registro', ''], draft: ['Rascunho', 'warn'], pub: ['Publicado', 'good'] };
+const jStateOf = it => !it.journal ? 'none' : it.journal.published ? 'pub' : 'draft';
+const jRange = off => { const to = addDaysStr(S.today, -30 * off), from = addDaysStr(to, -29); return { from, to }; };
+function addDaysStr(s, n) { const d = pd(s); d.setDate(d.getDate() + n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
+VIEWS.diario = id => id ? journalEditor(id) : journalList();
+function journalList() {
+  const off = jList ? jList.off : 0;
+  if (!jList || !jList.data) {
+    const { from, to } = jRange(off); jList = { off, data: null };
+    api('GET', `/api/journal?from=${from}&to=${to}`).then(d => { if (jList && jList.off === off) { jList.data = d; if (route()[0] === 'diario' && !route()[1]) render(); } }).catch(e => toast(e.message, 'error'));
+    return { html: `<div class="top"><div><h1>Diário de aulas</h1></div></div><div class="skeleton" style="height:90px"></div><div class="skeleton"></div><div class="skeleton"></div>` };
+  }
+  const d = jList.data, f = S.ui.jFilter || 'todas';
+  const n = { none: 0, draft: 0, pub: 0 }; d.items.forEach(i => n[jStateOf(i)]++);
+  const items = d.items.filter(i => f === 'todas' || jStateOf(i) === f);
+  const byDay = new Map(); items.forEach(i => { if (!byDay.has(i.date)) byDay.set(i.date, []); byDay.get(i.date).push(i); });
+  return { html: `<div class="top"><div><h1>Diário de aulas</h1><p class="muted" style="margin:4px 0 0">O que foi trabalhado em cada aula. Publicado, aparece no Portal só para os alunos presentes.</p></div></div>
+    <div class="j-stats">
+      <div class="j-stat"><b>${d.items.length}</b><span>aulas no período</span></div>
+      <div class="j-stat good"><b>${n.pub}</b><span>publicadas</span></div>
+      <div class="j-stat warn"><b>${n.draft}</b><span>rascunhos</span></div>
+      <div class="j-stat"><b>${n.none}</b><span>sem registro</span></div></div>
+    <div class="j-bar"><div class="chips">${[['todas', 'Todas'], ['none', 'Sem registro'], ['draft', 'Rascunhos'], ['pub', 'Publicadas']].map(([k, l]) => `<button class="chip ${f === k ? 'on' : ''}" data-act="j-filter" data-id="${k}">${l}</button>`).join('')}</div>
+      <div class="j-range"><button class="btn ghost sm" data-act="j-range" data-d="1" ${off >= 2 ? 'disabled' : ''} aria-label="30 dias anteriores">${I('left', 15)}</button>
+        <span class="small">${sd(d.from)} – ${sd(d.to)}</span>
+        <button class="btn ghost sm" data-act="j-range" data-d="-1" ${off <= 0 ? 'disabled' : ''} aria-label="30 dias seguintes">${I('right', 15)}</button></div></div>
+    ${byDay.size ? [...byDay.entries()].map(([day, arr]) => `<div class="section-title"><h2>${WDS[pd(day).getDay()]}, ${sd(day)}</h2></div>
+      <div class="list">${arr.map(i => { const st = jStateOf(i), [lab, cls] = J_STATE[st]; return `<a class="item j-item" href="#diario/${i.id}">
+        <div class="j-time"><b>${esc(i.start_time)}</b><small>${esc(i.end_time)}</small></div>
+        <div class="grow"><b class="small">${esc(i.name)}</b><div class="muted xs">${i.instructor ? esc(i.instructor) + ' · ' : ''}${i.present} presente${i.present === 1 ? '' : 's'}</div></div>
+        <span class="tag ${cls}">${lab}</span><span class="j-go">${i.can_edit ? (st === 'none' ? 'Escrever' : 'Editar') : 'Ver'}</span></a>`; }).join('')}</div>`).join('')
+      : `<div class="card empty" style="margin-top:20px"><b>${d.items.length ? 'Nenhuma aula neste filtro' : 'Nenhuma aula gravada no período'}</b>${d.items.length ? 'Troque o filtro acima.' : 'As aulas aparecem aqui depois que a chamada é registrada na Agenda.'}</div>`}` };
+}
+function journalEditor(id) {
+  if (!jEdit || jEdit.id !== id) {
+    jEdit = { id, data: null };
+    api('GET', `/api/lessons/${id}/journal`).then(d => {
+      if (!jEdit || jEdit.id !== id) return;
+      const j = d.journal;
+      jEdit = { id, data: d, mov: j ? [...j.movements] : [], tech: new Set(j ? j.technique_ids : d.lesson_technique_ids), suggested: !j && d.lesson_technique_ids.length > 0, q: '', dirty: false };
+      if (route()[1] === id) render();
+    }).catch(e => { toast(e.message, 'error'); location.hash = 'diario'; });
+    return { html: `<div class="skeleton" style="height:130px;margin-top:20px"></div><div class="skeleton" style="height:260px"></div>` };
+  }
+  if (!jEdit.data) return { html: `<div class="skeleton" style="height:130px;margin-top:20px"></div>` };
+  const { lesson: l, journal: j, can_edit: ce } = jEdit.data, ro = !ce;
+  const techs = S.techniques.filter(t => t.active || jEdit.tech.has(t.id));
+  const chosen = techs.filter(t => jEdit.tech.has(t.id));
+  const q = (jEdit.q || '').toLowerCase();
+  const found = q.length >= 2 ? techs.filter(t => !jEdit.tech.has(t.id) && t.name.toLowerCase().includes(q)).slice(0, 8) : [];
+  const st = j ? (j.published ? 'pub' : 'draft') : 'none';
+  return { html: `<div class="top crumbs"><a class="back" href="#diario">${I('left', 16)} Diário</a><span class="tag ${J_STATE[st][1]}">${J_STATE[st][0]}</span></div>
+    <div class="j-head card"><div class="j-date"><b>${pd(l.date).getDate()}</b><span>${MONTHS[pd(l.date).getMonth()]}</span></div>
+      <div class="grow"><h1 class="j-title">${esc(l.name)}</h1><div class="muted small">${WDS[pd(l.date).getDay()]}, ${ld(l.date)} · ${esc(l.start_time)}–${esc(l.end_time)}${l.instructor ? ' · ' + esc(l.instructor) : ''}</div>
+        <div class="j-vis">${I('users', 15)} ${l.present} aluno${l.present === 1 ? '' : 's'} presente${l.present === 1 ? '' : 's'} · ${st === 'pub' ? 'veem este registro no Portal' : 'verão este registro quando ele for publicado'}</div></div></div>
+    ${ro ? `<div class="card j-ro"><b>Somente leitura.</b> Escreve o diário o professor da aula ou quem a registrou; depois de salvo, edita quem escreveu (por 7 dias) ou o administrador.</div>` : ''}
+    <form id="j-form" class="j-form" novalidate>
+      <section class="card"><label class="field full"><span class="j-lab">Conteúdo da aula <em>obrigatório</em></span>
+        <textarea class="input" name="content" maxlength="4000" rows="5" placeholder="O que foi trabalhado: aquecimento, posições, drills, rola…" ${ro ? 'readonly' : ''}>${esc(j?.content || '')}</textarea></label>
+        <label class="field full" style="margin-top:14px"><span class="j-lab">Objetivo da aula</span>
+        <input class="input" name="objective" maxlength="600" placeholder="Ex.: passar a guarda mantendo a postura" value="${esc(j?.objective || '')}" ${ro ? 'readonly' : ''}></label></section>
+      <section class="card"><div class="j-lab">Técnicas do catálogo ${jEdit.suggested ? '<em class="sug">sugeridas pela chamada</em>' : ''}</div>
+        <div class="j-chips">${chosen.map(t => `<span class="j-chip tech">${esc(t.name)}<small>${esc(t.category)}</small>${ro ? '' : `<button type="button" data-act="j-tech" data-id="${t.id}" aria-label="Remover ${esc(t.name)}">×</button>`}</span>`).join('') || '<span class="muted xs">Nenhuma técnica escolhida.</span>'}</div>
+        ${ro ? '' : `<input class="input" id="j-q" placeholder="Buscar técnica para adicionar…" value="${esc(jEdit.q || '')}" autocomplete="off">
+        ${found.length ? `<div class="j-found">${found.map(t => `<button type="button" class="j-opt" data-act="j-tech" data-id="${t.id}"><b>${esc(t.name)}</b><span>${esc(t.category)} · ${cap(t.min_belt)}</span></button>`).join('')}</div>` : q.length >= 2 ? '<div class="muted xs" style="margin-top:6px">Nada encontrado no catálogo.</div>' : ''}`}
+        <div class="j-lab" style="margin-top:16px">Movimentos e detalhes</div>
+        <div class="j-chips">${jEdit.mov.map((m, i) => `<span class="j-chip">${esc(m)}${ro ? '' : `<button type="button" data-act="j-mov-del" data-i="${i}" aria-label="Remover">×</button>`}</span>`).join('') || '<span class="muted xs">Nenhum movimento.</span>'}</div>
+        ${ro ? '' : `<div class="row" style="gap:8px"><input class="input" id="j-mov" maxlength="80" placeholder="Ex.: pegada na lapela, giro de quadril (Enter adiciona)"><button type="button" class="btn ghost" data-act="j-mov-add">Adicionar</button></div>`}</section>
+      <section class="card"><label class="field full"><span class="j-lab">Orientações e recomendações</span>
+        <textarea class="input" name="guidance" maxlength="2000" rows="3" placeholder="O que o aluno pode revisar, treinar ou observar até a próxima aula" ${ro ? 'readonly' : ''}>${esc(j?.guidance || '')}</textarea></label>
+        <p class="muted xs" style="margin:10px 0 0">${I('alert', 13)} Tudo nesta página é escrito <b>para os alunos</b>. Observações internas da aula continuam na Agenda e nunca vão para o Portal.</p></section>
+      ${ro ? '' : `<div class="j-actions"><div class="err" id="j-err"></div>
+        <button type="submit" class="btn ghost" data-pub="0">${I('edit', 16)} Salvar rascunho</button>
+        <button type="submit" class="btn" data-pub="1">${I('check', 16)} ${st === 'pub' ? 'Salvar e manter publicado' : 'Publicar para os alunos'}</button></div>`}
+    </form>`,
+    after() {
+      if (ro) return;
+      const f = $('#j-form'), sync = () => { jEdit.form = { content: f.content.value, objective: f.objective.value, guidance: f.guidance.value }; };
+      if (jEdit.form) { f.content.value = jEdit.form.content; f.objective.value = jEdit.form.objective; f.guidance.value = jEdit.form.guidance; }
+      f.addEventListener('input', sync);
+      const qi = $('#j-q'); qi.oninput = () => { sync(); jEdit.q = qi.value; const p = qi.selectionStart; render(); const n = $('#j-q'); n.focus(); n.setSelectionRange(p, p); };
+      $('#j-mov').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); ACT['j-mov-add'](); } };
+      f.onsubmit = async e => {
+        e.preventDefault(); sync();
+        const pub = e.submitter ? e.submitter.dataset.pub === '1' : false;
+        if (f.content.value.trim().length < 3) return $('#j-err').textContent = 'Escreva o conteúdo da aula (pelo menos 3 caracteres).';
+        const b = { content: f.content.value, objective: f.objective.value, guidance: f.guidance.value, movements: jEdit.mov, technique_ids: [...jEdit.tech], published: pub };
+        const r = await busy(e.submitter, () => api('PUT', `/api/lessons/${jEdit.id}/journal`, b), pub ? 'Publicado. Os alunos presentes já podem ver.' : 'Rascunho salvo. Só a equipe vê.');
+        if (!r) return;
+        jEdit = { id: jEdit.id, data: r, mov: [...r.journal.movements], tech: new Set(r.journal.technique_ids), suggested: false, q: '' }; jList = null; render();
+      };
+    }
+  };
+}
+
+// =====================================================================
 // Ações
 // =====================================================================
 // Inativar (V12) = PUT com o cadastro COMPLETO lido agora do servidor, trocando só a situação. O PUT de aluno trata campo
@@ -933,6 +1034,11 @@ const ACT = {
     await inactivateStudent(el.dataset.id);
   },
   'detail-tab': el => { S.ui.detailTab = el.dataset.id; if (el.dataset.id === 'portal') portalInfo = null; render(); },
+  'j-filter': el => { S.ui.jFilter = el.dataset.id; render(); },
+  'j-range': el => { const off = Math.max(0, Math.min(2, (jList ? jList.off : 0) + Number(el.dataset.d))); jList = { off, data: null }; render(); },
+  'j-tech': el => { const id = Number(el.dataset.id); if (jEdit.tech.has(id)) jEdit.tech.delete(id); else { jEdit.tech.add(id); jEdit.q = ''; } jEdit.suggested = false; render(); },
+  'j-mov-del': el => { jEdit.mov.splice(Number(el.dataset.i), 1); render(); },
+  'j-mov-add': () => { const i = $('#j-mov'); const v = (i ? i.value : '').trim().slice(0, 80); if (!v) return; if (jEdit.mov.length >= 20) return toast('Até 20 movimentos por aula.', 'error'); jEdit.mov.push(v); render(); const n = $('#j-mov'); if (n) n.focus(); },
   'portal-invite': el => openPortalInvite(el.dataset.kind),
   'portal-reissue': async el => {
     if (!(await confirmBox('Emitir novo convite?', 'O convite anterior deixa de valer. Se a conta já tem senha, o novo código serve para criar outra senha e, quando usado, encerra as sessões abertas.', 'Emitir', false))) return;
@@ -1000,6 +1106,7 @@ window.addEventListener('hashchange', () => {
   const [r, id] = route();
   if (r === 'aluno' && (!detail || detail.student.id !== id)) { S.ui.detailTab = 'graduacao'; detail = null; }
   if (r === 'aulas') lessonsCache = null;
+  if (r === 'diario') { jList = null; jEdit = null; }
   render(); window.scrollTo(0, 0);
 });
 
