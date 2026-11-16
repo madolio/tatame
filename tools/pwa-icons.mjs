@@ -1,0 +1,33 @@
+// Gera os ícones PNG do aplicativo (PWA) a partir do desenho da marca. Rodar só quando a marca mudar:
+//   TATAME_CHROME="C:\Program Files\Google\Chrome\Application\chrome.exe" node tools/pwa-icons.mjs
+// Saída em web/icons/. Os PNG gerados vão para o Git (o deploy é upload direto da pasta web/).
+//   any       ícone com cantos arredondados (Chrome desktop, atalhos).
+//   maskable  fundo até a borda e desenho dentro da zona segura (80% central): o Android recorta em círculo/squircle.
+//   apple     fundo até a borda, sem transparência: o iOS arredonda sozinho e pinta de preto o que for transparente.
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { chromium } from 'playwright-core';
+
+const BG = '#14171D';
+// Faixa preta com a ponteira vermelha e dois graus: o mesmo desenho de web/icon.svg, em coordenadas de 512.
+const belt = `<rect x="64" y="214" width="384" height="84" rx="10" fill="#0E0F12" stroke="#3A3D44" stroke-width="6"/>
+  <rect x="300" y="214" width="96" height="84" fill="#C8102E"/><rect x="318" y="214" width="10" height="84" fill="#fff"/><rect x="340" y="214" width="10" height="84" fill="#fff"/>`;
+const svg = {
+  any: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" rx="112" fill="${BG}"/>${belt}</svg>`,
+  full: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" fill="${BG}"/>${belt}</svg>`,
+  // Zona segura: o desenho encolhe para 72% em torno do centro.
+  maskable: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" fill="${BG}"/><g transform="translate(256 256) scale(.72) translate(-256 -256)">${belt}</g></svg>`
+};
+const out = [['icon-192.png', 'any', 192], ['icon-512.png', 'any', 512], ['maskable-512.png', 'maskable', 512], ['maskable-192.png', 'maskable', 192], ['apple-touch-icon.png', 'full', 180]];
+
+if (!process.env.TATAME_CHROME) { console.error('Defina TATAME_CHROME com o caminho do Chrome/Edge.'); process.exit(2); }
+const dir = join(import.meta.dirname, '..', 'web', 'icons'); mkdirSync(dir, { recursive: true });
+const browser = await chromium.launch({ executablePath: process.env.TATAME_CHROME });
+try {
+  for (const [file, kind, size] of out) {
+    const page = await browser.newPage({ viewport: { width: size, height: size }, deviceScaleFactor: 1 });
+    await page.setContent(`<style>html,body{margin:0;background:transparent}svg{display:block;width:${size}px;height:${size}px}</style>${svg[kind]}`);
+    await page.screenshot({ path: join(dir, file), omitBackground: true });
+    await page.close(); console.log('ok', file);
+  }
+} finally { await browser.close(); }

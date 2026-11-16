@@ -1,0 +1,151 @@
+// PWA (entrega 1) no navegador, em tela de celular. Servidor HTTP local de verdade em 127.0.0.1 (service worker exige
+// https ou localhost, e não passa pelo interceptador do Playwright). Banco em memória (d1shim), nada remoto.
+//   TATAME_CHROME="C:\Program Files\Google\Chrome\Application\chrome.exe" node tests/pwa_browser.mjs
+import assert from 'node:assert';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import http from 'node:http';
+import { fileURLToPath } from 'node:url';
+import { chromium } from 'playwright-core';
+import { makeD1 } from './d1shim.mjs';
+import { generateCode, buildSetupSql } from '../tools/setup-token.mjs';
+
+if (!process.env.TATAME_CHROME) { console.error('Defina TATAME_CHROME.'); process.exit(2); }
+const W = (await import('../web/_worker.js')).default;
+const ROOT = fileURLToPath(new URL('..', import.meta.url)), WEB = path.join(ROOT, 'web');
+const SHOTS = path.join(os.tmpdir(), 'tatame-pwa-shots'); fs.rmSync(SHOTS, { recursive: true, force: true }); fs.mkdirSync(SHOTS, { recursive: true });
+const DB = makeD1(); DB.load(path.join(ROOT, 'db/schema.sql')); DB.load(path.join(ROOT, 'db/seed_tecnicas.sql'));
+const SETUP = generateCode(); DB.raw.exec(buildSetupSql(SETUP));
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
+const env = { DB, ASSETS: { fetch: async req => { const u = new URL(req.url); const f = path.join(WEB, u.pathname === '/' ? 'index.html' : u.pathname);
+  return fs.existsSync(f) && fs.statSync(f).isFile() && !f.endsWith('_worker.js') ? new Response(fs.readFileSync(f), { headers: { 'content-type': TYPES[path.extname(f)] || 'application/octet-stream' } }) : new Response('nf', { status: 404 }); } } };
+
+let apiHits = 0;
+const server = http.createServer(async (req, res) => {
+  const chunks = []; for await (const c of req) chunks.push(c);
+  if (req.url.startsWith('/api/')) apiHits++;
+  const r = await W.fetch(new Request('http://127.0.0.1' + req.url, { method: req.method, headers: req.headers, body: ['GET', 'HEAD'].includes(req.method) ? undefined : Buffer.concat(chunks) }), env);
+  const h = {}; r.headers.forEach((v, k) => { if (k !== 'set-cookie') h[k] = v; });
+  // Cookie Secure em http://127.0.0.1 não é aceito pelo Chrome; o teste é da experiência de app, não da sessão.
+  const sc = r.headers.getSetCookie().map(c => c.replace(/;\s*Secure/i, '')); if (sc.length) h['set-cookie'] = sc;
+  res.writeHead(r.status, h); res.end(Buffer.from(await r.arrayBuffer()));
+});
+await new Promise(r => server.listen(0, '127.0.0.1', r));
+const BASE = `http://127.0.0.1:${server.address().port}`;
+
+const browser = await chromium.launch({ executablePath: process.env.TATAME_CHROME });
+// iPhone 13/14: 390x844, toque.
+const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true });
+const page = await ctx.newPage();
+const errors = [];
+page.on('pageerror', e => errors.push('pageerror: ' + e.message));
+page.on('console', m => { if (m.type() === 'error' && !/fonts\.g|status of 40[019]/.test(m.text())) errors.push('console: ' + m.text()); });
+const shot = n => page.screenshot({ path: path.join(SHOTS, n + '.png') });
+let fails = 0;
+const step = async (name, fn) => { try { await fn(); console.log('ok  ', name); } catch (e) { fails++; console.log('FAIL', name, '\n    ', e.message.split('\n').slice(0, 3).join(' | ')); await shot('fail-' + name.replace(/\W+/g, '_')).catch(() => {}); } };
+const noHScroll = async () => { const [sw, cw] = await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]); assert.ok(sw <= cw, `rolagem lateral: ${sw} > ${cw}`); };
+
+await step('primeiro acesso no celular', async () => {
+  await page.goto(BASE + '/');
+  await page.waitForSelector('text=Primeiro acesso');
+  await noHScroll();
+  await page.fill('[name=setup_code]', SETUP.toLowerCase()); await page.fill('[name=academy_name]', 'Academia Exemplo BJJ');
+  await page.fill('[name=name]', 'Prof. Carlos'); await page.fill('[name=email]', 'carlos@exemplo.com'); await page.fill('[name=password]', 'kimono-azul-26');
+  await page.click('button[type=submit]');
+  await page.waitForSelector('#main h1:has-text("Academia Exemplo BJJ")');
+  await shot('01-painel');
+});
+
+await step('manifest válido e ligado à página', async () => {
+  const href = await page.getAttribute('link[rel=manifest]', 'href');
+  const r = await page.request.get(BASE + href); assert.equal(r.status(), 200);
+  assert.match(r.headers()['content-type'], /manifest\+json/);
+  const m = await r.json(); assert.equal(m.display, 'standalone');
+  for (const i of m.icons) assert.equal((await page.request.get(BASE + i.src)).status(), 200, i.src);
+});
+
+await step('service worker ativo e controlando a página', async () => {
+  await page.evaluate(() => navigator.serviceWorker.ready);
+  await page.reload(); await page.waitForSelector('#main h1');
+  assert.ok(await page.evaluate(() => !!navigator.serviceWorker.controller), 'página sem controlador');
+});
+
+await step('cache só tem arquivos do app, nunca /api/', async () => {
+  await page.goto(BASE + '/#alunos'); await page.waitForSelector('#main h1:has-text("Alunos")');
+  const keys = await page.evaluate(async () => { const out = []; for (const n of await caches.keys()) for (const r of await (await caches.open(n)).keys()) out.push(new URL(r.url).pathname); return out; });
+  assert.ok(keys.includes('/app.js') && keys.includes('/offline.html'), 'shell não está no cache: ' + keys.join(','));
+  assert.ok(!keys.some(k => k.startsWith('/api/')), 'API no cache: ' + keys.filter(k => k.startsWith('/api/')).join(','));
+});
+
+await step('API continua indo ao servidor com o service worker ativo', async () => {
+  const before = apiHits; await page.reload(); await page.waitForSelector('#main h1');
+  assert.ok(apiHits > before, 'nenhuma chamada /api/ chegou ao servidor');
+});
+
+for (const [tab, title] of [['painel', 'Academia Exemplo BJJ'], ['alunos', 'Alunos'], ['aulas', null], ['tecnicas', 'Técnicas'], ['ajustes', null]]) {
+  await step(`tela ${tab}: barra inferior, sem rolagem lateral`, async () => {
+    await page.click(`.nav a[data-tab=${tab}]`);
+    await page.waitForFunction(t => document.querySelector(`.nav a[data-tab=${t}]`)?.classList.contains('on'), tab);
+    if (title) await page.waitForSelector(`#main h1:has-text("${title}")`);
+    const nav = await page.locator('.nav').boundingBox();
+    assert.ok(nav && Math.round(nav.y + nav.height) === 844 && nav.width === 390, 'barra inferior fora do lugar: ' + JSON.stringify(nav));
+    await noHScroll(); await shot('tela-' + tab);
+  });
+}
+
+await step('campos com 16px no celular (sem zoom do iPhone ao focar)', async () => {
+  await page.click('.nav a[data-tab=alunos]'); await page.waitForSelector('#main input');
+  const fs_ = await page.$$eval('#main input, #main select', els => els.map(e => parseFloat(getComputedStyle(e).fontSize)));
+  assert.ok(fs_.length && fs_.every(s => s >= 16), 'fontes: ' + fs_.join(','));
+});
+
+await step('convite de instalação (Android/Chrome) e instalação aceita', async () => {
+  await page.evaluate(() => { try { localStorage.removeItem('tatame.pwa.install-dismissed'); } catch {} });
+  await page.evaluate(() => {
+    const e = new Event('beforeinstallprompt', { cancelable: true });
+    e.prompt = () => { window.__prompted = true; }; e.userChoice = Promise.resolve({ outcome: 'accepted' });
+    window.dispatchEvent(e);
+  });
+  await page.waitForSelector('.pwa-install.on', { timeout: 8000 });
+  assert.ok(await page.evaluate(() => window.TatamePWA.canInstall()));
+  const bar = await page.locator('.pwa-install').boundingBox(), nav = await page.locator('.nav').boundingBox();
+  assert.ok(bar.y + bar.height <= nav.y, 'convite cobre a barra inferior');
+  await noHScroll(); await shot('convite-instalar');
+  await page.click('.pwa-install button:has-text("Instalar")');
+  assert.ok(await page.evaluate(() => window.__prompted), 'prompt nativo não foi chamado');
+  await page.waitForSelector('.pwa-install', { state: 'detached' });
+});
+
+await step('"Agora não" guarda a recusa por 30 dias', async () => {
+  await page.evaluate(() => { localStorage.removeItem('tatame.pwa.install-dismissed'); const e = new Event('beforeinstallprompt'); e.prompt = () => {}; e.userChoice = Promise.resolve({ outcome: 'dismissed' }); window.dispatchEvent(e); });
+  await page.waitForSelector('.pwa-install.on', { timeout: 8000 });
+  await page.click('.pwa-install button:has-text("Agora não")');
+  await page.reload(); await page.waitForSelector('#main h1');
+  await page.evaluate(() => { const e = new Event('beforeinstallprompt'); e.prompt = () => {}; e.userChoice = Promise.resolve({ outcome: 'dismissed' }); window.dispatchEvent(e); });
+  await page.waitForTimeout(5000);
+  assert.equal(await page.locator('.pwa-install').count(), 0, 'convite voltou depois de recusado');
+});
+
+await step('sem conexão: aviso no app e página offline na navegação', async () => {
+  await ctx.setOffline(true);
+  await page.waitForSelector('.pwa-offline.on'); await shot('aviso-offline');
+  await page.goto(BASE + '/qualquer-tela').catch(() => {});
+  await page.waitForSelector('main.pwa-offline h1:has-text("Sem conexão")'); await noHScroll(); await shot('pagina-offline');
+  await ctx.setOffline(false);
+  await page.click('main.pwa-offline a'); await page.waitForSelector('#main h1');
+  assert.equal(await page.locator('.pwa-bar.pwa-offline').count(), 0, 'aviso offline ficou na tela');
+});
+
+await step('celular deitado (844x390): sem rolagem lateral', async () => {
+  await page.setViewportSize({ width: 844, height: 390 }); await page.click('.nav a[data-tab=painel]'); await page.waitForTimeout(300);
+  await noHScroll(); await shot('deitado');
+  await page.setViewportSize({ width: 390, height: 844 });
+});
+
+await step('nenhum erro de JavaScript ou de CSP no console', async () => { assert.deepEqual(errors, []); });
+
+await browser.close(); server.close();
+console.log(`\nprints em ${SHOTS}`);
+if (fails) { console.log(`\n${fails} FALHA(S)`); process.exit(1); }
+console.log('\nPWA NO NAVEGADOR OK');
