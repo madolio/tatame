@@ -23,7 +23,10 @@ const api = async (method, p, body) => {
 };
 
 const browser = await launch();
-const ctx = await browser.newContext({ viewport: { width: 400, height: 860 }, deviceScaleFactor: 2 });
+// Service worker bloqueado: as requisições feitas por ele não passam pelo ctx.route abaixo e iriam para o host
+// fictício tatame.test (falha intermitente na configuração inicial). O service worker é testado em tests/pwa_browser.mjs,
+// com servidor HTTP real.
+const ctx = await browser.newContext({ viewport: { width: 400, height: 860 }, deviceScaleFactor: 2, serviceWorkers: 'block' });
 const errors = [];
 await ctx.route('**/*', async route => {
   const req = route.request(), u = new URL(req.url());
