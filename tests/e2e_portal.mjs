@@ -376,6 +376,78 @@ await step('responsável: seletor só com os filhos vinculados; id adulterado no
   assert.ok(['Lu Menor', 'Teo Menor'].includes(await page.textContent('.who .nm')), 'aluno fora dos vínculos não é escolhido');
   await shot(page, 'responsavel-390');
 });
+// ================= P8: Família =================
+const homeOf = async id => (await portalGet(`/api/portal/students/${id}`, await pidCookie())).json();
+await step('família: responsável com dois filhos vê a tela Família; cards com os dados de cada um, separados', async () => {
+  await page.click('.nav a[href="#/familia"]'); await page.waitForSelector('.kid h3');
+  assert.match(await page.textContent('main.view h1'), /Minha família/);
+  assert.equal(await page.locator('.nav a').count(), 6, 'Família entra na navegação');
+  assert.equal(await page.locator('.kid').count(), 2);
+  for (const id of [TEO, LU]) {
+    const d = await homeOf(id), card = page.locator('.kid:has([data-id="' + id + '"])');
+    assert.match(await card.locator('h3').textContent(), new RegExp(d.student.name));
+    assert.match(await card.locator('.kid-top .l-meta').textContent(), new RegExp(d.student.belt));
+    assert.equal(await card.locator('.kid-stats b').first().textContent(), String(d.attendance.last_30d));
+  }
+  assert.equal(await page.locator('.fs b').first().textContent(), '2');
+  assert.match(await page.textContent('.notes'), /Lu não tem presença registrada nos últimos 30 dias/);
+  assert.ok(!/Teo não tem presença/.test(await page.textContent('.notes')), 'avisos não misturam os irmãos');
+  assert.ok(await page.locator('.fam-day').count() > 0, 'próximas aulas consolidadas');
+  const t = await page.textContent('#view-body'); assert.ok(!/TEMA-INTERNO|MOTIVO-INTERNO|Ana Adulta|Bruno/.test(t), 'nada interno nem de outro aluno');
+  assert.ok(await noHScroll(page)); await shot(page, 'p8-familia-390');
+});
+await step('família: só consulta os filhos da lista do servidor; outro aluno = 404', async () => {
+  const seen = []; const on = r => { const m = new URL(r.url()).pathname.match(/^\/api\/portal\/students\/([^/]+)$/); if (m) seen.push(m[1]); };
+  page.on('request', on); await page.click('.nav a[href="#/inicio"]'); await page.click('.nav a[href="#/familia"]'); await page.waitForSelector('.kid h3'); page.off('request', on);
+  assert.ok(seen.length >= 2 && seen.every(id => [TEO, LU].includes(id)));
+  assert.equal((await portalGet('/api/portal/students/' + ANA, await pidCookie())).status, 404);
+});
+await step('família: "Abrir portal" seleciona o filho e abre o Início dele', async () => {
+  await page.click('[data-act=open-kid][data-id="' + LU + '"]');
+  await page.waitForFunction(() => location.hash === '#/inicio' && document.querySelector('.hero-title')?.textContent === 'Faixa branca');
+  assert.equal(await page.textContent('.who .nm'), 'Lu Menor'); await shot(page, 'p8-abrir-filho');
+  await page.click('.nav a[href="#/familia"]'); await page.click('[data-act=open-kid][data-id="' + TEO + '"]');
+  await page.waitForFunction(() => document.querySelector('.hero-title')?.textContent === 'Faixa cinza · 1 grau');
+  await page.click('.nav a[href="#/familia"]'); await page.waitForSelector('.kid h3');
+});
+await step('família: falha de um filho aparece só no card dele; tentar de novo recupera', async () => {
+  await page.route('**/api/portal/students/' + TEO, r => r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"Erro interno. Tente de novo."}' }));
+  await page.click('.nav a[href="#/inicio"]'); await page.click('.nav a[href="#/familia"]'); await page.waitForSelector('.kid-err');
+  assert.equal(await page.locator('.kid-err').count(), 1); assert.match(await page.textContent('.kid-err'), /Teo Menor/);
+  assert.equal(await page.locator('.kid:not(.kid-err)').count(), 1); assert.match(await page.textContent('.notes'), /Não foi possível carregar os dados de Teo/);
+  await shot(page, 'p8-familia-falha');
+  await page.unroute('**/api/portal/students/' + TEO); await page.click('.kid-err [data-act=retry]');
+  await page.waitForFunction(() => document.querySelectorAll('.kid').length === 2 && !document.querySelector('.kid-err'));
+});
+await step('família: resposta atrasada é descartada quando o responsável já saiu da tela', async () => {
+  let release; const gate = new Promise(r => { release = r; });
+  await page.route('**/api/portal/students/' + LU, async r => { await gate; r.fallback(); });
+  await page.click('.nav a[href="#/inicio"]'); await page.click('.nav a[href="#/familia"]'); await page.waitForSelector('.skeleton');
+  await page.click('.nav a[href="#/progresso"]'); await page.waitForSelector('.crits, .prog, .hint');
+  release(); await page.waitForTimeout(400);
+  assert.equal(await page.locator('.kid').count(), 0, 'a Família não reaparece por cima do Progresso');
+  assert.match(await page.textContent('main.view h1'), /Progresso/);
+  await page.unroute('**/api/portal/students/' + LU);
+});
+await step('família: desktop com cards lado a lado e coluna de avisos e aulas', async () => {
+  const X = await context({ width: 1280, height: 900 });
+  await X.page.goto('https://tatame.test/aluno/'); await X.page.waitForSelector('#f-login');
+  await login(X.page, 'mae@x.test'); await X.page.waitForSelector('.kid h3');
+  const a = await X.page.locator('.kid').nth(0).boundingBox(), side = await X.page.locator('.fam-side').boundingBox();
+  assert.ok(side.x > a.x + a.width - 1, 'coluna lateral à direita dos cards');
+  assert.ok(await noHScroll(X.page)); await shot(X.page, 'p8-familia-desktop'); await X.ctx.close();
+});
+await step('família: responsável com um só filho não vê a tela Família', async () => {
+  const inv = await invite(BRUNO, { kind: 'guardian', email: 'pai@x.test', name: 'Pai Único' });
+  const X = await context({ width: 390, height: 844 });
+  await X.page.goto('https://tatame.test/aluno/#/ativar'); await X.page.waitForSelector('#f-act');
+  await X.page.fill('#f-act [name=email]', 'pai@x.test'); await X.page.fill('#f-act [name=code]', inv.code);
+  await X.page.fill('#f-act [name=password]', PW); await X.page.fill('#f-act [name=confirm]', PW); await X.page.click('#f-act button[type=submit]');
+  await X.page.waitForSelector('.hero'); assert.equal(await X.page.locator('.nav a[href="#/familia"]').count(), 0);
+  assert.equal(await X.page.locator('.nav a').count(), 5);
+  await X.page.evaluate(() => { location.hash = '#/familia'; }); await X.page.waitForFunction(() => location.hash === '#/inicio');
+  await X.ctx.close();
+});
 await step('responsável: trocar de aluno atualiza início e agenda com os dados do aluno escolhido', async () => {
   await page.click('.nav a[href="#/inicio"]'); await page.waitForSelector('#pick', { state: 'attached' });
   await page.selectOption('#pick', TEO); await page.waitForFunction(() => document.querySelector('.hero-title')?.textContent === 'Faixa cinza · 1 grau');
