@@ -32,6 +32,7 @@ const stuProf = (await call(prof, 'POST', '/api/students', { name: 'Aluno Do Pro
 const cls = (await call(admin, 'POST', '/api/classes', { name: 'Turma', weekday: 1, start_time: '19:00', end_time: '20:00' })).body;
 const lessonAdmin = (await call(admin, 'POST', '/api/lessons', { date: ago(3), start_time: '19:00', end_time: '20:00', student_ids: [stu.id] })).body;
 const lessonProf = (await call(prof, 'POST', '/api/lessons', { date: ago(2), start_time: '19:00', end_time: '20:00', student_ids: [stu.id] })).body;
+const lessonJournal = (await call(admin, 'POST', '/api/lessons', { date: ago(4), start_time: '18:00', end_time: '19:00', student_ids: [stu.id] })).body;   // Diário de Aulas: aula do admin, nunca excluída pela matriz
 const lessonProfOld = (await call(prof, 'POST', '/api/lessons', { date: ago(20), start_time: '19:00', end_time: '20:00', student_ids: [stu.id] })).body;
 DB.raw.prepare("UPDATE lessons SET created_at = ? WHERE id = ?").run(new Date(Date.now() - 10 * 864e5).toISOString(), lessonProfOld.id);
 const promoByAdmin = (await call(admin, 'POST', `/api/students/${stu.id}/promote`, { kind: 'grau', override: true })).body.promotions[0];
@@ -97,6 +98,11 @@ const T = [
   ['GET', `/api/portal/students/${stu.id}/agenda`, null, [401, 401, 401]],
   ['GET', `/api/portal/students/${stu.id}/attendance`, null, [401, 401, 401]],
   ['GET', `/api/portal/students/${stu.id}/progress`, null, [401, 401, 401]],
+  ['GET', `/api/portal/students/${stu.id}/journal`, null, [401, 401, 401]],
+  // Diário de Aulas (equipe). Escrever: professor da aula, quem a registrou ou admin (a aula da matriz foi registrada pelo admin).
+  ['GET', '/api/journal', null, [401, 'ok', 'ok']],
+  ['GET', `/api/lessons/${lessonJournal.id}/journal`, null, [401, 'ok', 'ok']],
+  ['PUT', `/api/lessons/${lessonJournal.id}/journal`, { content: 'Conteúdo da aula de teste.' }, [401, 403, 'ok']],
   // Portal do Aluno (P3): administração pela equipe (sessão da equipe; o cookie do portal não serve aqui).
   ['GET', `/api/students/${stu.id}/portal`, null, [401, 'ok', 'ok']],
   ['POST', `/api/students/${stu.id}/portal/invite`, { kind: 'outro' }, [401, 400, 400]],

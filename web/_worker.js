@@ -299,7 +299,7 @@ const CLASS_EDIT_FIELDS = ['name', 'weekday', 'start_time', 'end_time', 'level',
 const TECH_EDIT_FIELDS = ['name', 'category', 'min_belt', 'difficulty', 'description', 'active'];
 const DENY_ACTIONS = ['student_delete', 'student_graduation_fix', 'promotion_undo', 'lesson_update', 'lesson_delete', 'class_delete',
   'technique_create', 'technique_update', 'technique_delete', 'rules_update', 'settings_update', 'staff_create', 'staff_update', 'students_export',
-  'lesson_cancel', 'agenda_holiday', 'portal_link_revoke', 'portal_account_revoke'];
+  'lesson_cancel', 'agenda_holiday', 'portal_link_revoke', 'portal_account_revoke', 'journal_save'];
 const TARGET_ID = { staff: AUD_ID, student: AUD_ID, lesson: AUD_ID, promotion: AUD_ID, class: AUD_ID, technique: v => typeof v === 'string' && /^\d{1,10}$/.test(v),
   rules: v => v === null, settings: AUD_ONE('academy_name'), export: AUD_ONE('alunos.csv') };
 const PROMO = { aluno: AUD_ID, tipo: AUD_ONE('grau', 'faixa'), de_faixa: AUD_ONE(...BELTS), de_graus: AUD_INT(0, 6), para_faixa: AUD_ONE(...BELTS), para_graus: AUD_INT(0, 6) };
@@ -366,7 +366,9 @@ const AUDIT_EVENTS = {
   portal_link_revoked: { target: ['student'], outcomes: ['ok'], detail: { conta: AUD_ID, aluno: AUD_ID, vinculo: AUD_ID, relacao: AUD_ONE('self', 'guardian'),
     sessoes_encerradas: AUD_BOOL, convites_invalidados: AUD_BOOL } },
   portal_account_revoked: { target: [null], outcomes: ['ok'], detail: { conta: AUD_ID, tipo: AUD_ONE('student', 'guardian'), vinculos_revogados: AUD_INT(0, 1000),
-    sessoes_encerradas: AUD_BOOL, convites_invalidados: AUD_BOOL } }
+    sessoes_encerradas: AUD_BOOL, convites_invalidados: AUD_BOOL } },
+  // ----- Diário de Aulas (migração 006). SEM o texto do diário (conteúdo, objetivo, orientações, movimentos): só contagens. -----
+  journal_saved: { target: ['lesson'], outcomes: ['ok'], detail: { aula: AUD_ID, novo: AUD_BOOL, publicado: AUD_BOOL, tecnicas: AUD_INT(0, 40), movimentos: AUD_INT(0, 20) } }
 };
 // Valores da linha, já conferidos. target = [tipo, id] ou null. targetSql: id do alvo calculado no banco (técnica recém-criada).
 function auditValues(event, { actor = null, target = null, outcome = 'ok', detail = null } = {}, targetSql = false) {
@@ -674,6 +676,22 @@ async function portalRoute(req, db, path, method, body, ctx) {
     return portalJson({ ok: true }, 200, portalCookie('', 0));
   }
 
+  // ----- Diário de Aulas: só registros PUBLICADOS de aulas em que ESTE aluno tem presença registrada -----
+  if ((m = path.match(/^\/api\/portal\/students\/([^/]+)\/journal(?:\/([^/]+))?$/)) && method === 'GET') {
+    const sid = me.students.some(s => s.id === m[1]) ? m[1] : null;
+    if (!sid) throw new HttpError(404, 'Aluno não encontrado.');
+    if (m[2]) {
+      const [e] = await portalJournal(db, sid, { lessonId: m[2] });
+      if (!e) throw new HttpError(404, 'Registro não encontrado.');
+      return json(e);
+    }
+    const q = new URL(req.url).searchParams, today = todayStr();
+    const from = q.get('from') || addDays(today, -180), to = q.get('to') || today;
+    if (!isDate(from) || !isDate(to) || to < from) bad('Período inválido.');
+    if (dnum(to) - dnum(from) >= 366) bad('Consulte no máximo 366 dias por vez.');
+    return json({ from, to, items: await portalJournal(db, sid, { from, to }) });
+  }
+
   // ----- leituras (P4): só alunos vinculados e liberados AGORA (currentPortal acabou de reconferir conta, vínculos e regra) -----
   // O id da URL é conferido contra a lista da sessão, nunca contra o banco inteiro: aluno de outra conta e aluno inexistente
   // recebem o mesmo 404. Toda resposta é uma projeção fechada (portalPick), montada campo a campo.
@@ -743,6 +761,40 @@ async function portalHome(db, sid) {
     instructors: await portalInstructors(db, sid)
   };
 }
+// Diário de Aulas no Portal. A autorização está na consulta: registro publicado E presença deste aluno naquela aula. Não existe
+// matrícula em turma no modelo, então a presença é a única prova de que o aluno participou. Projeção fechada: nunca lessons.title
+// (tema interno), lessons.notes, ids da equipe, presentes ou rascunhos.
+async function portalJournal(db, sid, { from, to, lessonId } = {}) {
+  const where = lessonId ? 'l.id = ?' : 'l.date BETWEEN ? AND ?', args = lessonId ? [lessonId] : [from, to];
+  const rows = await all(db, `SELECT l.id, l.date, l.start_time, l.end_time, l.modality, c.name class_name, s.name instructor, j.content, j.objective, j.guidance, j.movements, j.published_at
+    FROM lesson_journal j JOIN lessons l ON l.id = j.lesson_id JOIN attendance a ON a.lesson_id = l.id AND a.student_id = ?
+    LEFT JOIN classes c ON c.id = l.class_id LEFT JOIN staff s ON s.id = l.instructor_id
+    WHERE j.published = 1 AND ${where} ORDER BY l.date DESC, l.start_time DESC LIMIT 400`, sid, ...args);
+  if (!rows.length) return [];
+  const techs = await all(db, `SELECT jt.lesson_id, t.name, t.category FROM lesson_journal_techniques jt JOIN techniques t ON t.id = jt.technique_id
+    WHERE jt.lesson_id IN (SELECT value FROM json_each(?)) ORDER BY t.category, t.name`, JSON.stringify(rows.map(r => r.id)));
+  return rows.map(r => ({ lesson_id: r.id, date: r.date, start_time: r.start_time, end_time: r.end_time, modality: r.modality ?? null, name: r.class_name || 'Aula avulsa',
+    instructor: r.instructor ?? null, content: r.content, objective: r.objective ?? null, guidance: r.guidance ?? null, movements: JSON.parse(r.movements || '[]'),
+    techniques: techs.filter(t => t.lesson_id === r.id).map(t => ({ name: t.name, category: t.category })), published_at: r.published_at }));
+}
+// Validação do corpo do diário (equipe). Campos fora da lista = 400.
+const JOURNAL_KEYS = ['content', 'objective', 'guidance', 'movements', 'technique_ids', 'published'];
+function journalBody(b) {
+  const extra = Object.keys(b).filter(k => !JOURNAL_KEYS.includes(k));
+  if (extra.length) bad('Campo não permitido: ' + extra[0].slice(0, 40) + '.');
+  const txt = (v, max, label, req = false) => { const s = v == null ? '' : String(v).trim(); if (req && s.length < 3) bad(`Escreva ${label} (pelo menos 3 caracteres).`); if (s.length > max) bad(`${cap1(label)} com no máximo ${max} caracteres.`); return s || null; };
+  const content = txt(b.content, 4000, 'o conteúdo da aula', true), objective = txt(b.objective, 600, 'o objetivo'), guidance = txt(b.guidance, 2000, 'as orientações');
+  if (b.movements !== undefined && !Array.isArray(b.movements)) bad('Movimentos em formato inválido.');
+  const movements = (b.movements || []).map(x => String(x ?? '').trim()).filter(Boolean);
+  if (movements.length > 20 || movements.some(x => x.length > 80)) bad('Até 20 movimentos, com no máximo 80 caracteres cada.');
+  if (b.technique_ids !== undefined && !Array.isArray(b.technique_ids)) bad('Técnicas em formato inválido.');
+  const technique_ids = [...new Set((b.technique_ids || []).map(Number))];
+  if (technique_ids.length > 40 || technique_ids.some(n => !Number.isInteger(n) || n < 1)) bad('Até 40 técnicas do catálogo.');
+  if (b.published !== undefined && typeof b.published !== 'boolean') bad('Publicado deve ser verdadeiro ou falso.');
+  return { content, objective, guidance, movements, technique_ids, published: b.published === true };
+}
+const cap1 = s => s.charAt(0).toUpperCase() + s.slice(1);
+
 async function portalProgress(db, sid) {
   const { st, m } = await portalMetrics(db, sid);
   const promotions = await all(db, 'SELECT date, kind, to_belt, to_degrees FROM promotions WHERE student_id = ? ORDER BY date DESC, created_at DESC LIMIT 100', sid);
@@ -1665,6 +1717,62 @@ async function route(req, env, url, ctx) {
     ]);
     if (res[1].meta?.changes !== 1) throw new HttpError(409, 'Esta conta do portal já está desativada.');
     return json({ ok: true });
+  }
+
+  // ---------- Diário de Aulas (equipe) ----------
+  // Escrever o diário de uma aula: administrador, ou o professor da aula / quem a registrou. Editar um diário já salvo: administrador,
+  // ou quem o escreveu há menos de 7 dias (mesma regra de editar chamada). Só aulas que já aconteceram (data até hoje).
+  const journalAccess = (l, j) => me.role === 'admin' ? true
+    : j ? (j.created_by === me.id && Date.now() - Date.parse(j.created_at) < 7 * 864e5)
+    : (l.instructor_id === me.id || l.created_by === me.id);
+  if (path === '/api/journal' && method === 'GET') {
+    const q = url.searchParams, today = todayStr();
+    const from = q.get('from') || addDays(today, -30), to = q.get('to') || today;
+    if (!isDate(from) || !isDate(to) || to < from) bad('Período inválido.');
+    if (dnum(to) - dnum(from) >= 92) bad('Consulte no máximo 92 dias por vez.');
+    const rows = await all(db, `SELECT l.id, l.date, l.start_time, l.end_time, l.modality, l.instructor_id, l.created_by, c.name class_name, s.name instructor_name,
+        (SELECT count(*) FROM attendance a WHERE a.lesson_id = l.id) present, j.published, j.updated_at j_updated, j.created_by j_by, j.created_at j_at
+      FROM lessons l LEFT JOIN classes c ON c.id = l.class_id LEFT JOIN staff s ON s.id = l.instructor_id LEFT JOIN lesson_journal j ON j.lesson_id = l.id
+      WHERE l.date BETWEEN ? AND ? AND l.date <= ? ORDER BY l.date DESC, l.start_time DESC LIMIT 500`, from, to, today);
+    return json({ from, to, items: rows.map(r => ({ id: r.id, date: r.date, start_time: r.start_time, end_time: r.end_time, modality: r.modality, name: r.class_name || 'Aula avulsa',
+      instructor: r.instructor_name, present: r.present, journal: r.j_updated ? { published: r.published === 1, updated_at: r.j_updated } : null,
+      can_edit: journalAccess(r, r.j_updated ? { created_by: r.j_by, created_at: r.j_at } : null) })) });
+  }
+  if ((m = path.match(/^\/api\/lessons\/([0-9a-f-]{36})\/journal$/)) && (method === 'GET' || method === 'PUT')) {
+    const l = await first(db, `SELECT l.*, c.name class_name, s.name instructor_name, (SELECT count(*) FROM attendance a WHERE a.lesson_id = l.id) present
+      FROM lessons l LEFT JOIN classes c ON c.id = l.class_id LEFT JOIN staff s ON s.id = l.instructor_id WHERE l.id = ?`, m[1]);
+    if (!l) throw new HttpError(404, 'Aula não encontrada.');
+    const j = await first(db, 'SELECT * FROM lesson_journal WHERE lesson_id = ?', l.id);
+    const lessonOut = { id: l.id, date: l.date, start_time: l.start_time, end_time: l.end_time, modality: l.modality, name: l.class_name || 'Aula avulsa', instructor: l.instructor_name, present: l.present };
+    const out = async () => {
+      const jj = await first(db, 'SELECT * FROM lesson_journal WHERE lesson_id = ?', l.id);
+      const tids = jj ? (await all(db, 'SELECT technique_id FROM lesson_journal_techniques WHERE lesson_id = ?', l.id)).map(r => r.technique_id) : [];
+      return { lesson: lessonOut, can_edit: journalAccess(l, jj), lesson_technique_ids: (await all(db, 'SELECT technique_id FROM lesson_techniques WHERE lesson_id = ?', l.id)).map(r => r.technique_id),
+        journal: jj ? { content: jj.content, objective: jj.objective, guidance: jj.guidance, movements: JSON.parse(jj.movements || '[]'), technique_ids: tids,
+          published: jj.published === 1, published_at: jj.published_at, updated_at: jj.updated_at } : null };
+    };
+    if (method === 'GET') return json(await out());
+    const b = journalBody(await body());
+    if (l.date > todayStr()) throw new HttpError(409, 'O diário é da aula que já aconteceu. Esta aula ainda não chegou.');
+    if (!journalAccess(l, j)) {
+      await auditDenied(db, me.id, 'journal_save', 'autoria_ou_prazo', ['lesson', l.id]);
+      throw new HttpError(403, j ? 'Só o administrador edita o diário escrito por outra pessoa ou com 7 dias ou mais.' : 'Só o professor da aula, quem a registrou ou o administrador escreve este diário.');
+    }
+    if (b.technique_ids.length) {
+      const n = (await first(db, 'SELECT count(*) n FROM techniques WHERE id IN (SELECT value FROM json_each(?))', JSON.stringify(b.technique_ids))).n;
+      if (n !== b.technique_ids.length) bad('Alguma técnica não existe no catálogo.');
+    }
+    const pubAt = b.published ? (j && j.published === 1 ? j.published_at : new Date().toISOString()) : null;
+    await db.batch([
+      j ? db.prepare(`UPDATE lesson_journal SET content = ?, objective = ?, guidance = ?, movements = ?, published = ?, published_at = ?, updated_by = ?, updated_at = ${nowIsoSql} WHERE lesson_id = ?`)
+          .bind(b.content, b.objective, b.guidance, JSON.stringify(b.movements), b.published ? 1 : 0, pubAt, me.id, l.id)
+        : db.prepare('INSERT INTO lesson_journal (lesson_id, content, objective, guidance, movements, published, published_at, created_by, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+          .bind(l.id, b.content, b.objective, b.guidance, JSON.stringify(b.movements), b.published ? 1 : 0, pubAt, me.id, me.id),
+      db.prepare('DELETE FROM lesson_journal_techniques WHERE lesson_id = ?').bind(l.id),
+      db.prepare('INSERT INTO lesson_journal_techniques (lesson_id, technique_id) SELECT ?, value FROM json_each(?)').bind(l.id, JSON.stringify(b.technique_ids)),
+      audit(db, 'journal_saved', { actor: me.id, target: ['lesson', l.id], detail: { aula: l.id, novo: !j, publicado: b.published, tecnicas: b.technique_ids.length, movimentos: b.movements.length } })
+    ]);
+    return json(await out());
   }
   if ((m = path.match(/^\/api\/promotions\/([0-9a-f-]{36})$/)) && method === 'DELETE') {
     const p = await first(db, 'SELECT * FROM promotions WHERE id = ?', m[1]);

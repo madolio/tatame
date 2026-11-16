@@ -51,6 +51,10 @@ export const RULES = {
   portal_links: { columns: { id: 'keep', account_id: 'keep', student_id: 'keep', relation: 'keep', created_by: 'keep', created_at: 'keep', revoked_by: 'keep', revoked_at: 'keep' } },
   portal_invites: { drop: true },
   portal_sessions: { drop: true },
+  // 006 (Diário de Aulas): texto livre escrito pela equipe (pode citar alunos): sempre substituído. Técnicas citadas são ids.
+  lesson_journal: { columns: { lesson_id: 'keep', content: REDACTED, objective: ifSet('objective', REDACTED), guidance: ifSet('guidance', REDACTED), movements: "'[]'",
+    published: 'keep', published_at: 'keep', created_by: 'keep', created_at: 'keep', updated_by: 'keep', updated_at: 'keep' } },
+  lesson_journal_techniques: { columns: { lesson_id: 'keep', technique_id: 'keep' } },
   student_instructors: { columns: { id: 'keep', student_id: 'keep', staff_id: 'keep', since: 'keep', ended_at: 'keep', created_by: 'keep', created_at: 'keep' } },
   attendance: { columns: { lesson_id: 'keep', student_id: 'keep' } },
   techniques: { columns: { id: 'keep', name: 'scan', category: 'keep', min_belt: 'keep', difficulty: 'keep', description: 'scan', active: 'keep' } },
