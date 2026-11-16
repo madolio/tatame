@@ -14,7 +14,8 @@ Detalhes de funcionamento: `docs/agenda.md`. Migração 004 (integrada na branch
 | `02cbf4c` | Interface de cancelar/feriado/restaurar/reposição + passo e2e |
 | seguinte | Correções do e2e e atualização deste documento |
 
-Nada foi mesclado com `etapa-0-seguranca`. Sem deploy, sem acesso a banco remoto.
+Entrega 2 (branch `entrega-2-agenda`, integrada à `main` local por fast-forward, sem push): `e1855a0` integra a Agenda sobre a main `6eba6f6`; `0dbcb54` tolera CRLF em `tests/backup.mjs`; `9457531` põe a 004 na cadeia oficial; `227ef98` roteiro de implantação (`docs/entrega-2-implantacao.md`); `7b47ac4` trava de professor no dia de Brasília (UTC-3) + `tests/agenda_fuso.mjs`.
+Staging (`tatame-staging`) já está na 004 (schema `29cbcc48…`), com as travas ensaiadas no D1 real. Produção ainda não recebeu a 004. A validação do Worker contra o D1 remoto está pendente (o `workerd` não inicia nesta máquina).
 
 ## 2. Implementado e testado
 - Agenda por dia e semana (grade semanal + aulas gravadas, nada gravado em massa), estados, filtros por professor/modalidade, "Agora/Próxima", atalhos ← → T.
@@ -34,8 +35,8 @@ A 004 entrou na cadeia oficial (`db/migrations/`, `db/rollbacks/`), em `db/schem
 
 ## 5. Testes e resultados (no último estado verificado)
 - Passam: `api_test` (inclui `agenda.mjs` e `agenda_cancel.mjs`), `setup`, `bruteforce`, `password_change`, `reset`, `admin_integrity`, `audit`, `student_delete`, `permissions`, `lessons_auth`, `limits`, `validation`, `migration`, `parity`, `db_guard`, `schema_check`, `db_migrate`, `backup_crypto`, `backup_temp`, `backup_key`, `anonymize` (rodadas no commit `83eb6bb`).
-- `tests/backup.mjs` falha, **já falhava na base `5508ac3`**; não é da agenda.
-- E2E (`tests/e2e.mjs`): os 14 passos passam, sem erros no console, incluindo "cancelar, reposição e restaurar" (aplica a SQL da proposta 004 no banco de teste). Corrigidos nesta rodada: toasts antigos, filtro de professor e a navegação de volta ao dia cancelado; o erro de console esperado do 409 "mesma turma no mesmo dia" passou a ser ignorado (aparecia só quando a turma de hoje era a das 07:00).
+- Na Entrega 2 (`7b47ac4`): `npm test` completo passa, inclusive `tests/backup.mjs` (corrigido para CRLF do Windows) e `tests/agenda_fuso.mjs`.
+- E2E (`tests/e2e.mjs`): os 14 passos passam, sem erros no console, incluindo "cancelar, reposição e restaurar" (com a 004 já no schema). Corrigidos nesta rodada: toasts antigos, filtro de professor e a navegação de volta ao dia cancelado; o erro de console esperado do 409 "mesma turma no mesmo dia" passou a ser ignorado (aparecia só quando a turma de hoje era a das 07:00).
 - Capturas `22` e `23` revisadas: formulário de cancelamento e cartão "Cancelada" legíveis no celular.
 
 ## 6. Limitações conhecidas
@@ -47,9 +48,10 @@ A 004 entrou na cadeia oficial (`db/migrations/`, `db/rollbacks/`), em `db/schem
 - Acessibilidade só com contraste medido, sem teste de leitor de tela.
 
 ## 7. Próximos passos concretos
-1. Quando a 6.5 liberar a cadeia: aplicar a seção 4 e rodar `npm test`.
-2. Integração controlada com o Chat 1 (revisão conjunta de conflitos antes de qualquer merge).
-3. Depois da Agenda: Portal do Aluno (não iniciado).
+1. Publicação: seguir `docs/entrega-2-implantacao.md` (produção: conferência `check` ao vivo, backup, 004, push, deploy, testes E1 a E13), com autorização para cada operação remota.
+2. Pendência de estabilização: validar o Worker contra o D1 remoto de staging em máquina onde o `workerd` inicie.
+3. Integrar a PWA (branch `pwa-v1`, Chat 1) depois da confirmação do Chat 1; `package.json` tem a linha `test` alterada pelos dois lados.
+4. Depois: Portal do Aluno (não iniciado).
 
 ## 8. Recuperar em outro computador
 ```

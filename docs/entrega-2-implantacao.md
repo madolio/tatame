@@ -165,3 +165,9 @@ Critério de decisão: **dano só de funcionalidade** (Agenda) → 7.1 resolve. 
 - Projeto Pages de staging e `staging-check` HTTP.
 - Correção da herança de `TATAME_EVIDENCE_DIR` pelos testes.
 - Restore de produção por Time Travel pelo wrapper.
+
+## 10. Registro: ensaio em staging (2026-11-16)
+- `tatame-staging` estava em 000 a 003 (schema `94804b6c328f5089…`, o mesmo que o registro local de evidências mostra para a produção após a migração de 2026-11-16 09:51 local). `migrate --env staging` aplicou só a 004: schema `29cbcc484d66c326…`, `integrity_check` e FKs ok, contagens iguais (35 alunos, 81 aulas, 130 presenças, 0 exceções).
+- Ensaio das travas no D1 real (via `sql --env staging`, linhas `ens-*`, removidas ao fim): sobreposição futura e de amanhã bloqueada; encostada, hoje e passada passam; UPDATE futuro bloqueado e de hoje preservado; restaurar sobre aula ativa bloqueado e livre passa; feriado duplicado ativo bloqueado. O wrapper oculta o texto do erro: os bloqueios foram provados pelo estado do banco e por controle em horário livre.
+- Não validado: o Worker contra o D1 remoto (o `workerd` não inicia nesta máquina). Pendência da fase de estabilização.
+- Produção: o `check` ao vivo continua pendente. A confirmação interativa de `--env production` recusou o nome digitado em uma tentativa; causa não demonstrada.
