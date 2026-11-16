@@ -67,6 +67,24 @@ Eventos novos (6.4-C, `staff_id` nulo):
 Eventos sem mudança real não são gravados (salvar uma turma, técnica, critério ou ajuste sem alterar nada; PUT de equipe
 igual ao estado atual).
 
+Portal do Aluno (P2, migração 005). `staff_id`, `actor_id` e alvo ficam **nulos** (essas colunas são da equipe); a conta do
+portal vai em `detail.conta` (UUID). Nunca há e-mail, nome, código de convite, senha ou token. Leituras do portal não são
+registradas; só ativação, login, senha, sessões e negações.
+
+| Evento | Resultado | `detail` |
+|---|---|---|
+| `portal_activated` | ok | `conta`, `tipo` (`student`/`guardian`), `recuperacao` (convite reemitido numa conta já ativada), `rede` |
+| `portal_activation_failed` | limit | `limites` (`par`, `rede`, `convite` = convite revogado na 5ª tentativa errada), `rede`, `conta` (se havia convite pendente) |
+| `portal_login_ok` | ok | `conta`, `rede` |
+| `portal_login_failed` | limit | `limites` (`par`, `rede`, `conta`), `rede`, `conta_existe` |
+| `portal_password_changed` | ok | `conta`, `sessoes_encerradas`, `convites_invalidados` |
+| `portal_password_change_failed` | limit | `conta`, `tentativas`, `janela_min` |
+| `portal_sessions_revoked` | ok | `conta`, `por` (`propria_conta`) |
+| `portal_access_denied` | denied | `conta`, `etapa` (`ativacao`/`login`), `motivo` (`conta_inativa`, `sem_vinculo`, `aluno_inativo`, `idade_desconhecida`, `politica_etaria_pendente`) |
+
+Como os `*_failed`, `portal_access_denied` só acontece depois de a pessoa provar o convite ou a senha (não dá para encher a
+tabela sem credencial). Os eventos de emissão e revogação de convites e vínculos pela equipe chegam na P3.
+
 ## O que nunca é registrado
 
 Senha, hash, sal, token ou cookie de sessão, cookie de aparelho, código de recuperação ou de ativação; nome, apelido, e-mail,
