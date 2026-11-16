@@ -151,24 +151,130 @@
       render: homeView },
     agenda: { label: 'Agenda', title: () => 'Agenda', sub: c => c.me.students.length > 1 ? `Grade da academia · presenças de ${esc(c.student.name.split(' ')[0])}` : 'Grade da academia e as suas presenças.',
       render: agendaView },
-    presenca: { label: 'Presença', title: () => 'Presença', sub: () => 'Seu histórico de aulas.',
-      render: () => soon('Histórico em preparação', 'A lista das aulas em que você esteve vai aparecer aqui.', 'presenca') },
+    presenca: { label: 'Presença', title: () => 'Presença', sub: c => c.me.students.length > 1 ? `Aulas em que ${esc(c.student.name.split(' ')[0])} esteve.` : 'Aulas em que você esteve.',
+      render: attendanceView },
     progresso: { label: 'Progresso', title: () => 'Progresso', sub: () => 'Faixa, graus e o caminho até a próxima graduação.',
-      render: () => soon('Progresso em preparação', 'Critérios da próxima graduação e seu histórico de faixas.', 'progresso') },
+      render: progressView },
     perfil: { label: 'Perfil', title: () => 'Perfil', sub: () => 'Sua conta no portal.', render: profileView }
   };
   const NAV = ['inicio', 'agenda', 'presenca', 'progresso', 'perfil'];
 
+  // ---------- Presença (P7): um mês por consulta (a API aceita até 366 dias), até 24 meses para trás ----------
+  // A API devolve só as aulas em que o aluno ESTEVE. Ausências não são calculadas aqui (não há dado oficial de "deveria ter ido").
+  const MONTHS = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+  const MONTH_SPAN = 24;
+  const monthOf = s => s.slice(0, 7);
+  const monthAdd = (m, k) => { const [y, mo] = m.split('-').map(Number); const t = y * 12 + (mo - 1) + k; return `${Math.floor(t / 12)}-${String(t % 12 + 1).padStart(2, '0')}`; };
+  const monthDiff = (a, b) => { const [ya, ma] = a.split('-').map(Number), [yb, mb] = b.split('-').map(Number); return (ya - yb) * 12 + (ma - mb); };
+  const monthEnd = m => addDays(monthAdd(m, 1) + '-01', -1);
+  async function attendanceView(c) {
+    const cur = monthOf(todaySP());
+    if (!S.month) S.month = cur;
+    const m = S.month, off = monthDiff(m, cur), from = m + '-01', to = off === 0 ? todaySP() : monthEnd(m);
+    const d = await c.api('GET', `/api/portal/students/${encodeURIComponent(c.student.id)}/attendance?from=${from}&to=${to}`);
+    if (stale(c)) return null;
+    const [y, mo] = m.split('-').map(Number), n = d.items.length;
+    const weeks = new Map(); for (const it of d.items) { const w = mondayOf(it.date); weeks.set(w, (weeks.get(w) || 0) + 1); }
+    const byDay = new Map(); for (const it of d.items) { if (!byDay.has(it.date)) byDay.set(it.date, []); byDay.get(it.date).push(it); }
+    // Mini calendário do mês: dias com presença marcados (só o que a API devolveu).
+    const first = from, lead = (new Date(first + 'T00:00:00Z').getUTCDay() + 6) % 7, last = Number(monthEnd(m).slice(8));
+    const cells = [...Array(lead).fill('<span class="cal-x"></span>'), ...Array.from({ length: last }, (_, i) => {
+      const day = `${m}-${String(i + 1).padStart(2, '0')}`, k = (byDay.get(day) || []).length, fut = day > todaySP();
+      return `<span class="cal-d${k ? ' on' : ''}${day === todaySP() ? ' today' : ''}${fut ? ' fut' : ''}" ${k ? `title="${k} aula${k > 1 ? 's' : ''}"` : ''}>${i + 1}</span>`;
+    })].join('');
+    const list = [...byDay.entries()].map(([day, arr]) => `<li class="att-day"><div class="date-chip"><b>${dparts(day).day}</b><span>${WDS[dparts(day).wd]}</span></div>
+        <div class="grow">${arr.map(l => `<div class="att-row"><div class="l-top"><b>${esc(l.name)}</b><span class="time">${esc(l.start_time)}–${esc(l.end_time)}</span></div>
+          <div class="l-meta">${[relDay(day, todaySP()), MOD[l.modality]].filter(Boolean).join(' · ')}</div></div>`).join('')}</div>
+        <span class="pill good">Presente</span></li>`).join('');
+    return `<div class="weekbar">
+        <button class="icon-btn" data-act="month" data-d="-1" ${off <= -MONTH_SPAN ? 'disabled' : ''} aria-label="Mês anterior">‹</button>
+        <div class="week-label"><b>${cap(MONTHS[mo - 1])} de ${y}</b><span>${off === 0 ? 'Este mês (até hoje)' : off === -1 ? 'Mês passado' : `Há ${-off} meses`}</span></div>
+        <button class="icon-btn" data-act="month" data-d="1" ${off >= 0 ? 'disabled' : ''} aria-label="Próximo mês">›</button></div>
+      ${off !== 0 ? '<div class="center"><button class="link-btn" data-act="month" data-d="0">Voltar para este mês</button></div>' : ''}
+      <section class="stats" style="margin-top:12px">
+        <div class="stat"><span class="stat-n">${n}</span><span class="stat-l">presença${n === 1 ? '' : 's'} no mês</span></div>
+        <div class="stat"><span class="stat-n">${byDay.size}</span><span class="stat-l">dia${byDay.size === 1 ? '' : 's'} de treino</span></div>
+        <div class="stat"><span class="stat-n">${weeks.size}</span><span class="stat-l">semana${weeks.size === 1 ? '' : 's'} com treino</span></div>
+        <div class="stat"><span class="stat-n">${d.total}</span><span class="stat-l">aulas no total</span></div>
+      </section>
+      <section class="card"><div class="cal-head">${['S', 'T', 'Q', 'Q', 'S', 'S', 'D'].map(x => `<span>${x}</span>`).join('')}</div><div class="cal">${cells}</div>
+        <p class="hint" style="margin-top:10px"><i class="dot mine"></i> dia com presença registrada</p></section>
+      <section class="card"><div class="sec-head"><h2>Aulas no mês</h2><span class="l-meta">mais recentes primeiro</span></div>
+        ${n ? `<ul class="lessons">${list}</ul>` : `<div class="empty">Nenhuma presença registrada em ${MONTHS[mo - 1]}.</div>`}</section>
+      <p class="hint note">Aqui aparecem as aulas em que a presença foi registrada pela academia. Faltou alguma? Fale com seu professor.</p>`;
+  }
+
+  // ---------- Progresso (P7): só o que /progress devolve. Critérios, percentual e "pronto" são os calculados pela academia. ----------
+  const fmtNum = (v, unit) => unit === 'meses' || (typeof v === 'number' && v % 1) ? String(Math.round(v * 10) / 10).replace('.', ',') : String(v);
+  async function progressView(c) {
+    const d = await c.api('GET', `/api/portal/students/${encodeURIComponent(c.student.id)}/progress`);
+    if (stale(c)) return null;
+    const s = d.student, nx = nextLabel(d.next), crit = d.criteria || [], done = crit.filter(x => x.met).length;
+    const critHtml = crit.map(x => { const pct = x.target > 0 ? Math.min(100, Math.round(x.current / x.target * 100)) : 100;
+      return `<li class="crit${x.met ? ' met' : ''}"><span class="crit-ico" aria-hidden="true">${x.met ? '✓' : ''}</span>
+        <div class="grow"><div class="l-top"><b>${esc(x.label)}</b><span class="time">${fmtNum(x.current, x.unit)} / ${fmtNum(x.target, x.unit)} ${esc(x.unit || '')}</span></div>
+          <div class="bar thin"><i style="width:${Math.max(2, pct)}%"></i></div>
+          <div class="l-meta">${x.met ? 'Cumprido' : 'Ainda não cumprido'}</div></div></li>`; }).join('');
+    const promos = (d.promotions || []).map(p => `<li class="promo"><span class="promo-belt" style="--belt:${BELT[p.to_belt] || '#888'}"></span>
+        <div class="grow"><b>${p.kind === 'grau' ? `${p.to_degrees}º grau na faixa ${esc(p.to_belt)}` : `Faixa ${esc(p.to_belt)}`}</b><div class="l-meta">${dshort(p.date)} de ${p.date.slice(0, 4)}</div></div></li>`).join('');
+    return `<section class="card hero">
+        <div class="eyebrow">Graduação atual</div><h2 class="hero-title">${esc(beltName(s.belt, s.degrees))}</h2>${beltBar(s.belt, s.degrees)}
+        <div class="rows" style="margin-top:14px">
+          <div class="row-kv"><span>Na faixa desde</span><b>${s.belt_since ? `${dshort(s.belt_since)} de ${s.belt_since.slice(0, 4)}` : '—'}</b></div>
+          <div class="row-kv"><span>Tempo na faixa</span><b>${fmtNum(d.months_in_belt, 'meses')} meses</b></div>
+          <div class="row-kv"><span>Aulas desde o último grau</span><b>${d.classes_since_degree}</b></div>
+          <div class="row-kv"><span>Aulas na faixa</span><b>${d.classes_since_belt}</b></div></div></section>
+      <section class="card">
+        <div class="sec-head"><h2>${nx ? 'Próxima graduação' : 'Graduação'}</h2>${d.ready ? '<span class="pill good">Critérios cumpridos</span>' : nx && crit.length ? `<span class="pill">${done} de ${crit.length} cumpridos</span>` : ''}</div>
+        ${nx ? `<div class="prog"><div class="prog-top"><b>${esc(nx)}</b><span>${d.pct}%</span></div>
+            <div class="bar" role="progressbar" aria-valuenow="${d.pct}" aria-valuemin="0" aria-valuemax="100" aria-label="Progresso até ${esc(nx)}"><i style="width:${Math.max(2, Math.min(100, d.pct))}%"></i></div></div>
+          ${d.ready ? '<div class="alert ok" style="margin:14px 0 0">Você cumpriu os critérios definidos pela academia. A graduação não é automática: a decisão final é do seu professor.</div>' : ''}
+          ${crit.length ? `<ul class="crits">${critHtml}</ul>` : '<p class="hint">A academia não definiu critérios para esta graduação.</p>'}`
+          : '<p class="hint">Nenhuma graduação prevista agora.</p>'}
+      </section>
+      <section class="stats two">
+        <div class="stat"><span class="stat-l">Experiência</span><span class="stat-n sm">${esc(d.experience.label || '—')}</span><span class="stat-l">nível ${d.experience.level ?? '—'} · ${fmtNum(d.training_months, 'meses')} meses de treino</span></div>
+        <div class="stat"><span class="stat-l">Aprendizado</span><span class="stat-n sm">${d.learning.pct ?? 0}% · ${esc(d.learning.label || '')}</span><span class="stat-l">${d.learning.mastered ?? 0} de ${d.learning.curriculum_size ?? 0} técnicas do currículo</span></div>
+      </section>
+      <section class="card"><h2>Histórico de graduações</h2>
+        ${promos ? `<ul class="lessons">${promos}</ul>` : '<div class="empty">Nenhuma graduação registrada no sistema ainda.</div>'}</section>
+      <p class="hint note">Critérios e percentuais são calculados pela academia a partir das aulas registradas. Eles orientam, mas não substituem a avaliação do professor.</p>`;
+  }
+
   function profileView(c) {
     const kind = c.me.account.kind === 'guardian' ? 'Responsável' : 'Aluno';
-    return `<div class="card"><h2>Conta</h2><div class="rows">
-        <div class="row-kv"><span>Nome</span><b>${esc(c.me.account.name)}</b></div>
-        <div class="row-kv"><span>Tipo de conta</span><b>${kind}</b></div>
-        <div class="row-kv"><span>${c.me.students.length > 1 ? 'Alunos vinculados' : 'Aluno'}</span><b>${c.me.students.map(s => esc(s.name)).join('<br>')}</b></div></div></div>
+    return `<div class="card"><div class="profile-head"><span class="avatar lg">${esc(initials(c.me.account.name))}</span>
+          <div><h2 style="margin:0">${esc(c.me.account.name)}</h2><span class="pill">${kind === 'Responsável' ? 'Conta de responsável' : 'Conta do aluno'}</span></div></div>
+        <div class="rows" style="margin-top:10px">
+        <div class="row-kv"><span>${c.me.students.length > 1 ? 'Alunos vinculados' : 'Aluno'}</span><b style="text-align:right">${c.me.students.map(s => esc(s.name)).join('<br>')}</b></div></div></div>
+      <div class="card"><h2>Trocar senha</h2><p class="hint" style="margin-bottom:14px">Ao trocar, os outros aparelhos conectados saem do portal. Este continua conectado.</p>
+        <div id="pw-msg"></div>
+        <form class="form" id="f-pw" novalidate>
+          ${pwField('current', 'Senha atual', 'current-password')}
+          ${pwField('password', 'Nova senha', 'new-password', 'minlength="10" maxlength="128"')}
+          ${pwField('confirm', 'Repita a nova senha', 'new-password', 'maxlength="128"')}
+          <p class="hint">De 10 a 128 caracteres, diferente da atual. Evite senhas óbvias e não use seu e-mail ou nome.</p>
+          <button class="btn" type="submit">Salvar nova senha</button></form></div>
       <div class="card"><h2>Sessão</h2><p class="hint" style="margin-bottom:14px">Esqueceu a senha? Peça à academia um novo convite: ele serve para criar outra senha.</p>
         <div class="stack"><button class="btn ghost" data-act="logout">Sair</button>
         <button class="btn ghost" data-act="logout-all">Sair de todos os aparelhos</button></div></div>`;
   }
+  // Troca de senha: POST /api/portal/password { current, password }. O servidor confere a senha atual (com limite), encerra
+  // todas as sessões e devolve uma sessão nova neste aparelho. Nada é guardado: o formulário é limpo em qualquer resultado.
+  document.addEventListener('submit', async e => {
+    if (e.target.id !== 'f-pw') return;
+    e.preventDefault(); const f = e.target, box = $('#pw-msg');
+    const msg = (kind, text) => { box.innerHTML = `<div class="alert ${kind}" role="${kind === 'error' ? 'alert' : 'status'}">${esc(text)}</div>`; };
+    const current = f.current.value, password = f.password.value, confirm = f.confirm.value;
+    if (!current || !password) return msg('error', 'Informe a senha atual e a nova senha.');
+    if (password.length < 10) return msg('error', 'A nova senha precisa ter pelo menos 10 caracteres.');
+    if (password !== confirm) return msg('error', 'As novas senhas não conferem.');
+    box.innerHTML = '';
+    await submitting(f, async () => {
+      try { await authed('POST', '/api/portal/password', { current, password }); f.reset(); msg('ok', 'Senha alterada. Os outros aparelhos foram desconectados; este continua conectado.'); }
+      catch (err) { f.reset(); if (err.status !== 401) msg('error', err.message); }
+    });
+  });
 
   // ---------- renderização ----------
   async function render() {
@@ -298,6 +404,8 @@
     const act = el.dataset.act;
     if (act === 'peek') { const i = el.parentElement.querySelector('input'); const show = i.type === 'password'; i.type = show ? 'text' : 'password'; el.textContent = show ? 'Ocultar' : 'Mostrar'; el.setAttribute('aria-label', show ? 'Ocultar senha' : 'Mostrar senha'); return; }
     if (act === 'retry') return render();
+    if (act === 'month') { const d = +el.dataset.d, cur = monthOf(todaySP()); const next = d === 0 ? cur : monthAdd(S.month || cur, d), off = monthDiff(next, cur);
+      if (off <= 0 && off >= -MONTH_SPAN) { S.month = next; render(); } return; }
     if (act === 'week') { const d = +el.dataset.d, base = mondayOf(todaySP()); const next = d === 0 ? base : addDays(S.week || base, 7 * d);
       if (Math.abs(dnum(next) - dnum(base)) / 7 <= WEEK_SPAN) { S.week = next; render(); } return; }
     if (act === 'logout' || act === 'logout-all') {
