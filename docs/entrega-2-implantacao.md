@@ -65,6 +65,8 @@ Usam o primeiro cadastro de equipe existente como professor. Datas relativas a h
 
 Critério: 1, 3, 4 e 5 passam; 2 falha com a mensagem `conflito_professor`; nenhuma linha fora de `ens-%` foi tocada. Interromper se 2 **não** falhar (trava inativa) ou se 4 falhar (a regra "só futuras" não está valendo).
 
+Fuso: as travas comparam a data da aula com `date('now', '-3 hours')` (dia de Brasília, igual ao Worker). A janela 21h–24h está coberta por `tests/agenda_fuso.mjs` (relógio fixado). Em staging, antes do ensaio, confirmar que o D1 aceita a expressão: `... sql --env staging --confirm-destination=tatame-staging --command "SELECT date('now','-3 hours') AS d_br, date('now') AS d_utc"` (somente leitura; `d_br` é o dia de Brasília).
+
 ## 4. Fase C: produção, banco (`tatame-db`)
 
 Todos os comandos de produção exigem `--confirm-production=tatame-db`, terminal interativo e redigitar o nome. Nenhum deles é executado sem autorização.
