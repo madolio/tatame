@@ -83,7 +83,21 @@ registradas; só ativação, login, senha, sessões e negações.
 | `portal_access_denied` | denied | `conta`, `etapa` (`ativacao`/`login`), `motivo` (`conta_inativa`, `sem_vinculo`, `aluno_inativo`, `idade_desconhecida`, `politica_etaria_pendente`) |
 
 Como os `*_failed`, `portal_access_denied` só acontece depois de a pessoa provar o convite ou a senha (não dá para encher a
-tabela sem credencial). Os eventos de emissão e revogação de convites e vínculos pela equipe chegam na P3.
+tabela sem credencial).
+
+Administração do portal pela equipe (P3). Aqui `actor_id` é quem da equipe agiu (`staff_id` nulo, como os eventos novos) e o
+alvo é o aluno, exceto na desativação de conta, que pode valer para vários alunos (alvo nulo). Nunca o código do convite (só o
+hash fica em `portal_invites`), e-mail ou nome.
+
+| Evento | Alvo | `detail` |
+|---|---|---|
+| `portal_invite_created` | student | `conta`, `aluno`, `convite` (id), `tipo`, `motivo` (`primeiro_acesso`/`recuperacao`), `anterior_revogado` |
+| `portal_link_created` | student | `conta`, `aluno`, `vinculo`, `relacao` (`self`/`guardian`), `conta_nova` |
+| `portal_link_revoked` | student | `conta`, `aluno`, `vinculo`, `relacao`, `sessoes_encerradas`, `convites_invalidados` (verdadeiros quando era o último vínculo) |
+| `portal_account_revoked` | — | `conta`, `tipo`, `vinculos_revogados`, `sessoes_encerradas`, `convites_invalidados` |
+
+Negações (`action_denied`, motivo `autoria_ou_prazo`): `portal_link_revoke` e `portal_account_revoke` (professor tentando
+revogar o que outra pessoa criou, ou o que ele criou há 7 dias ou mais).
 
 ## O que nunca é registrado
 

@@ -1,7 +1,7 @@
 # Portal do Aluno V1
 
-Estado: **P1** (migração 005) e **P2** (autenticação) prontas na branch `portal-p2-auth`. Equipe (P3), leituras (P4), telas
-(P5 a P8), PWA do portal (P9) e abuso completo (P10) a seguir. Nada publicado.
+Estado: **P1** (migração 005), **P2** (autenticação) e **P3** (administração pela equipe) prontas na branch `portal-p3-staff`.
+Leituras (P4), telas do portal (P5 a P8), PWA do portal (P9) e abuso completo (P10) a seguir. Nada publicado.
 
 ## Decisões aprovadas
 - Não existe cadastro público. A conta do portal só nasce de um **convite emitido pela equipe** (P3).
@@ -19,8 +19,9 @@ A divisão de idades e a exigência de autorização do responsável **ainda nã
 | `student` | sem data de nascimento | **recusado** (403, `idade_desconhecida`) |
 | `guardian` | qualquer idade do aluno vinculado | permitido |
 
-A conferência vale na ativação, no login **e em cada requisição com sessão**: corrigir a data de nascimento para menor tira o
-acesso na hora. Para liberar adolescentes, a política aprovada entra em `portalEligibility` (ponto único), com testes.
+A conferência vale na emissão do convite pela equipe (409, nada é criado), na ativação, no login **e em cada requisição com
+sessão**: corrigir a data de nascimento para menor tira o acesso na hora. Para liberar adolescentes, a política aprovada entra
+em `portalAgeBlock` (ponto único, usado por `portalEligibility` e pela emissão), com testes.
 
 ## Autenticação (P2)
 - **Convite:** 26 caracteres Crockford (130 bits); no banco só `SHA-256('tatame-portal-invite:' + código normalizado)`.
@@ -47,9 +48,30 @@ acesso na hora. Para liberar adolescentes, a política aprovada entra em `portal
 | `POST /api/portal/password` | sim | `current`, `password` |
 | `POST /api/portal/logout-all` | sim | encerra todas as sessões da conta |
 
-Toda escrita exige `x-tatame: 1`. `/api/portal/*` desconhecido = 404 (nunca cai nas rotas da equipe), exceto
-`/api/portal/accounts/…` e `/api/portal/links/…`, reservados às rotas da equipe da P3.
+Toda escrita exige `x-tatame: 1`. `/api/portal/*` desconhecido nunca cai nas rotas da equipe (sem sessão do portal: 401; com
+ela: 404), exceto `/api/portal/accounts/…` e `/api/portal/links/…`, que são rotas da equipe (abaixo).
+
+## Administração pela equipe (P3)
+Sessão da **equipe** (o cookie do portal não serve). Na ficha do aluno, aba **Portal**.
+
+| Rota | Quem | Observação |
+|---|---|---|
+| `GET /api/students/:id/portal` | equipe | situação: `sem_acesso`, `convite_pendente`, `ativo`, `bloqueado` (com motivo); contas vinculadas; se a conta própria pode ser convidada |
+| `POST /api/students/:id/portal/invite` | equipe | `{ kind: 'student'\|'guardian', email, name? }` cria conta + vínculo + convite; `{ account_id }` reemite (primeiro acesso ou nova senha) |
+| `POST /api/portal/links/:id/revoke` | admin, ou quem criou o vínculo há menos de 7 dias | o aluno sai daquela conta; se era o último vínculo, sessões e convite pendente acabam |
+| `POST /api/portal/accounts/:id/revoke` | admin, ou quem criou a conta há menos de 7 dias | desativa a conta: todos os vínculos, sessões e convite pendente |
+
+- **Código:** gerado no Worker (26 caracteres Crockford), devolvido **só na resposta da emissão** (`issued.code`, `no-store`);
+  no banco e na auditoria nunca aparece. O app mostra numa folha e não guarda; perdeu, reemite.
+- **Reemitir:** revoga o convite pendente anterior no mesmo lote (um pendente por conta). Numa conta já ativada é a recuperação
+  de senha; as sessões antigas só caem quando o código novo é usado.
+- **Conta própria:** o nome vem do cadastro do aluno; recusada (409) para menor de 18, sem data de nascimento ou aluno inativo,
+  e se o aluno já tem conta própria. **Responsável:** com nome; se o e-mail já é de um responsável ativo, só ganha o vínculo
+  (ativado: sem convite novo; a senha continua).
+- **E-mail:** único entre as contas do portal; o de uma conta desativada não é reaproveitado (limitação: reativar fica para depois).
+- Campos fora de `account_id`, `kind`, `email`, `name` = 400. Nenhuma rota cria conta da equipe. Não há cadastro público.
 
 ## Testes
-`tests/portal_schema.mjs` (P1) e `tests/portal_auth.mjs` (P2), no `npm test`; linhas do portal em `tests/permissions.mjs`.
+`tests/portal_schema.mjs` (P1), `tests/portal_auth.mjs` (P2) e `tests/portal_staff.mjs` (P3), no `npm test`; linhas do portal
+em `tests/permissions.mjs`.
 Auditoria: `docs/auditoria.md`, seção do Portal do Aluno.
