@@ -37,7 +37,7 @@ await ctx.route('**/*', async route => {
 });
 const page = await ctx.newPage();
 page.on('pageerror', e => errors.push('pageerror: ' + e.message));
-page.on('console', m => { if (m.type() === 'error' && !/Content Security Policy|fonts|status of 40[019]/.test(m.text())) errors.push('console: ' + m.text()); });
+page.on('console', m => { if (m.type() === 'error' && !/Content Security Policy|fonts|status of 40[019]|Já existe uma chamada desta turma neste dia/.test(m.text())) errors.push('console: ' + m.text()); });
 const shot = n => page.screenshot({ path: `${SHOTS}/${n}.png`, fullPage: true });
 const clear = () => page.evaluate(() => document.querySelectorAll('.toast').forEach(t => t.remove()));
 const toastText = async () => (await page.locator('.toast').last().textContent({ timeout: 5000 })).trim();
@@ -341,9 +341,10 @@ await step('agenda: duplicar, aviso de conflito, filtros e teclado', async () =>
   // duplicar: cai 7 dias depois e não copia presença
   await page.click('.ag-item:has-text("Modelo dup")'); await page.click('[data-act=ag-dup]'); await page.waitForSelector('#ag-form');
   assert.equal(await page.inputValue('#ag-form [name=title]'), 'Modelo dup'); assert.equal(await page.inputValue('#ag-form [name=date]'), ago(-10));
-  await page.click('#ag-form .btn'); assert.match(await toastText(), /Aula duplicada/);
+  await clear(); await page.click('#ag-form .btn'); assert.match(await toastText(), /Aula duplicada/);
   // filtro por professor (quando há mais de um na semana), navegação por teclado e ausência do botão de cancelar
-  if (await page.$('[data-ag-filter=fprof]')) { await page.selectOption('[data-ag-filter=fprof]', staff[0]); await page.waitForSelector('[data-act=ag-clear-filter]'); await page.click('[data-act=ag-clear-filter]'); }
+  await page.waitForSelector('.ag-item'); await page.click('[data-act=ag-today]'); await page.waitForSelector('.ag-item'); await page.waitForTimeout(400);
+  if (await page.$('[data-ag-filter=fprof]')) { await page.selectOption('[data-ag-filter=fprof]', { index: 1 }); await page.waitForSelector('[data-act=ag-clear-filter]'); await page.click('[data-act=ag-clear-filter]'); }
   await page.click('[data-act=ag-today]'); const r0 = await page.textContent('.ag-range b'); await page.click('.ag-range'); await page.keyboard.press('ArrowRight');
   await page.waitForFunction(r => document.querySelector('.ag-range b').textContent !== r, r0); await page.keyboard.press('t');
   await page.waitForFunction(r => document.querySelector('.ag-range b').textContent === r, r0);
@@ -372,6 +373,10 @@ await step('agenda: cancelar, reposição e restaurar (com a proposta de migraç
   await page.click('.ag-item[data-k=cancelled]'); await page.waitForSelector('[data-act=ag-makeup]'); await page.click('[data-act=ag-makeup]'); await page.waitForSelector('#ag-makeup-form');
   await page.fill('#ag-makeup-form [name=date]', ago(-6)); await clear(); await page.click('#ag-makeup-form .btn'); assert.match(await toastText(), /Reposição marcada/);
   await page.waitForSelector('.ag-item:has-text("Reposição: ")');
+  // a agenda foi para o dia da reposição: volta ao dia da aula cancelada (mesma semana, ou a semana vizinha)
+  const dayBtn = `[data-act=ag-day][data-d="${ago(-4)}"]`;
+  for (let i = 0; i < 2 && !(await page.$(dayBtn)); i++) await page.click('[data-act=ag-nav][data-n="-1"]');
+  await page.click(dayBtn);
   await page.click('.ag-item[data-k=cancelled]'); await page.waitForSelector('[data-act=ag-restore]:has-text("Restaurar")'); await page.click('[data-act=ag-restore]'); await clear(); await page.click('[data-x=ok]');
   assert.match(await toastText(), /Aula restaurada/); await page.waitForFunction(() => !document.querySelector('.ag-item[data-k=cancelled]'));
   assert.ok(DB.raw.prepare("SELECT count(*) n FROM audit_log WHERE event IN ('lesson_cancelled','lesson_restored')").get().n === 2, 'eventos de cancelamento e restauração na auditoria');

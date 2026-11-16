@@ -11,7 +11,8 @@ Detalhes de funcionamento: `docs/agenda.md`. Proposta de migração: `docs/agend
 | `08a66cc` | Filtros, duplicar aula, aviso de conflito, atalhos, base visual de cancelamento |
 | `ceaf71e` | Polimento mobile e capturas no e2e |
 | `83eb6bb` | Servidor: cancelar, feriado, restaurar, reposição, eventos de auditoria, trava de conflito; SQL da migração 004 (proposta); `tests/agenda_cancel.mjs` |
-| `02cbf4c` | **WIP**: interface de cancelar/feriado/restaurar/reposição + passo e2e (ainda falha, ver seção 5) |
+| `02cbf4c` | Interface de cancelar/feriado/restaurar/reposição + passo e2e |
+| seguinte | Correções do e2e e atualização deste documento |
 
 Nada foi mesclado com `etapa-0-seguranca`. Sem deploy, sem acesso a banco remoto.
 
@@ -34,8 +35,8 @@ Mover `docs/agenda-migracao-004/004_agenda_cancelamento.sql` para `db/migrations
 ## 5. Testes e resultados (no último estado verificado)
 - Passam: `api_test` (inclui `agenda.mjs` e `agenda_cancel.mjs`), `setup`, `bruteforce`, `password_change`, `reset`, `admin_integrity`, `audit`, `student_delete`, `permissions`, `lessons_auth`, `limits`, `validation`, `migration`, `parity`, `db_guard`, `schema_check`, `db_migrate`, `backup_crypto`, `backup_temp`, `backup_key`, `anonymize` (rodadas no commit `83eb6bb`).
 - `tests/backup.mjs` falha, **já falhava na base `5508ac3`**; não é da agenda.
-- E2E (`tests/e2e.mjs`): todos os passos anteriores passam. O passo novo "agenda: cancelar, reposição e restaurar" (WIP) chega ao cancelamento e à reposição e falha ao procurar o item cancelado depois da reposição. Causa provável: após marcar a reposição a agenda passa para a semana da reposição, então o item cancelado não está na tela. Correção provável no teste: voltar à semana da aula cancelada (`[data-act=ag-nav]`) antes de `.ag-item[data-k=cancelled]`. Não confirmado.
-- A interface de cancelar/restaurar/reposição ainda não foi revisada visualmente (capturas `22` e `23` do e2e).
+- E2E (`tests/e2e.mjs`): os 14 passos passam, sem erros no console, incluindo "cancelar, reposição e restaurar" (aplica a SQL da proposta 004 no banco de teste). Corrigidos nesta rodada: toasts antigos, filtro de professor e a navegação de volta ao dia cancelado; o erro de console esperado do 409 "mesma turma no mesmo dia" passou a ser ignorado (aparecia só quando a turma de hoje era a das 07:00).
+- Capturas `22` e `23` revisadas: formulário de cancelamento e cartão "Cancelada" legíveis no celular.
 
 ## 6. Limitações conhecidas
 - Cancelada aparece também na aba "Chamadas" (lista de aulas) como aula comum sem presença.
@@ -46,11 +47,9 @@ Mover `docs/agenda-migracao-004/004_agenda_cancelamento.sql` para `db/migrations
 - Acessibilidade só com contraste medido, sem teste de leitor de tela.
 
 ## 7. Próximos passos concretos
-1. Corrigir o passo e2e (navegar de volta à semana da aula cancelada) e rodar o e2e completo.
-2. Revisar capturas `22` e `23`; ajustar o formulário de cancelamento se preciso.
-3. Quando a 6.5 liberar a cadeia: aplicar a seção 4 e rodar `npm test`.
-4. Integração controlada com o Chat 1 (revisão conjunta de conflitos antes de qualquer merge).
-5. Depois da Agenda: Portal do Aluno (não iniciado).
+1. Quando a 6.5 liberar a cadeia: aplicar a seção 4 e rodar `npm test`.
+2. Integração controlada com o Chat 1 (revisão conjunta de conflitos antes de qualquer merge).
+3. Depois da Agenda: Portal do Aluno (não iniciado).
 
 ## 8. Recuperar em outro computador
 ```
@@ -63,6 +62,6 @@ npm install
 node tests/api_test.mjs && node tests/permissions.mjs
 # e2e (precisa de playwright-core e do Chrome):
 #   TATAME_CHROME="<caminho do chrome.exe>" node tests/e2e.mjs
-git log --oneline 5508ac3..HEAD       # deve listar os 6 commits da seção 1
+git log --oneline 5508ac3..HEAD       # deve listar os commits da seção 1 da seção 1
 ```
 Não faça merge com `etapa-0-seguranca` sem a revisão conjunta. O trabalho do Chat 1 fica na pasta/branch dele; esta branch não depende dele.
