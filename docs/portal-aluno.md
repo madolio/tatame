@@ -1,15 +1,29 @@
 # Portal do Aluno V1
 
-Estado: **P1** (migração 005), **P2** (autenticação), **P3** (administração pela equipe), **P4** (leituras) e **P5** (casca e
-entrada em `/aluno/`) prontas na branch `portal-p5-shell`. Telas de conteúdo (P6, P7), responsável (P8), PWA do portal (P9) e
-abuso completo (P10) a seguir. Nada publicado.
+Estado: **P1** a **P6** prontas na branch `portal-p6-home-agenda` (migração, autenticação, administração pela equipe,
+leituras, casca em `/aluno/`, telas Início e Agenda). Presença, progresso e perfil (P7), responsável (P8), PWA do portal (P9)
+e abuso completo (P10) a seguir. Nada publicado.
+
+## Início e Agenda (P6)
+- **Início** (`GET /api/portal/students/:id`): graduação com a faixa desenhada (cor + ponteira com um traço por grau; ponteira
+  vermelha na preta), professor responsável, quatro números de presença (30 dias, média semanal, total, última aula), barra até
+  a próxima graduação (com "critérios cumpridos" quando for o caso; quem gradua é o professor) e até 5 próximas aulas em 14 dias.
+- **Agenda** (`.../agenda?from&to`): uma semana por vez, de segunda a domingo (7 dias por consulta; a API aceita até 42), com
+  navegação até 6 semanas para trás e para frente e "voltar para esta semana". Cada dia mostra as aulas ou "Sem aulas"; cada aula,
+  horário, turma, modalidade, nível e professor, com estado **prevista**, **realizada** ou **cancelada** (feriado indicado) e a
+  marca **"Você foi"** quando o aluno escolhido esteve. Resumo da semana e legenda.
+- **Limitação (assumida, não contornada):** a agenda é a **grade de toda a academia**, porque a API não tem a noção de "turmas
+  do aluno" e a P6 não inventa essa regra. Só a marca de presença é individual. A tela diz isso ao aluno.
+- Estados: esqueleto ao carregar, "Não foi possível carregar" com "Tentar de novo", vazio por dia e na lista de próximas aulas.
+  Ao trocar de aluno, as telas pedem os dados de novo; uma resposta que chega depois da troca é descartada.
+- Só rotas `/api/portal/*`; o id vem da lista de `/api/portal/me` e o Worker confere de novo (P4).
 
 ## Interface (P5)
 `web/aluno/` (`index.html`, `portal.css`, `portal.js`): arquivos próprios, sem nada do app da equipe. `/aluno` → 308 → `/aluno/`.
 Rotas por hash: `#/entrar`, `#/ativar` (públicas) e `#/inicio`, `#/agenda`, `#/presenca`, `#/progresso`, `#/perfil`.
 - Celular: barra superior com o aluno (seletor só se houver mais de um vinculado) e navegação inferior; desktop (≥ 900 px): barra lateral.
 - `VIEWS` em `portal.js` é o ponto de encaixe da P6/P7: cada tela recebe `{ me, student, api }` e devolve HTML. Hoje, Início,
-  Agenda, Presença e Progresso mostram "em preparação"; Perfil já tem conta, sair e sair de todos os aparelhos.
+  Presença e Progresso mostram "em preparação" (P7); Perfil já tem conta, sair e sair de todos os aparelhos.
 - Sessão: o JS não toca no cookie (`tatame_pid` é HttpOnly). Qualquer 401 encerra a sessão local e volta à entrada com aviso;
   cada troca de tela reconfere `/api/portal/me` (sessão revogada cai; filho desvinculado some do seletor). 403 na entrada mostra
   a mensagem de bloqueio do servidor (conta desativada, sem vínculo, política etária).
