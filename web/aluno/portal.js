@@ -50,6 +50,7 @@
     agenda: svg('<rect x="3" y="4.5" width="18" height="16.5" rx="2"/><path d="M3 9.5h18M8 2.5v4M16 2.5v4"/>'),
     presenca: svg('<path d="M20 6 9 17l-5-5"/>'),
     progresso: svg('<path d="M3 17h18M6 17V11M11 17V7M16 17v-4M21 17V9"/>'),
+    familia: svg('<circle cx="9" cy="8" r="3.2"/><circle cx="17" cy="9.5" r="2.5"/><path d="M3 20c0-3.3 2.7-5.5 6-5.5s6 2.2 6 5.5M14.5 15.2c.8-.5 1.6-.7 2.5-.7 2.5 0 4 1.7 4 4.5"/>'),
     perfil: svg('<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6.5 8-6.5s8 2.5 8 6.5"/>')
   };
 
@@ -155,9 +156,81 @@
       render: attendanceView },
     progresso: { label: 'Progresso', title: () => 'Progresso', sub: () => 'Faixa, graus e o caminho até a próxima graduação.',
       render: progressView },
-    perfil: { label: 'Perfil', title: () => 'Perfil', sub: () => 'Sua conta no portal.', render: profileView }
+    perfil: { label: 'Perfil', title: () => 'Perfil', sub: () => 'Sua conta no portal.', render: profileView },
+    familia: { label: 'Família', title: () => 'Minha família', wide: true,
+      sub: c => `${c.me.students.length} alunos vinculados à sua conta. Tudo o que importa de cada um, em uma tela só.`, render: familyView }
   };
   const NAV = ['inicio', 'agenda', 'presenca', 'progresso', 'perfil'];
+  // A tela Família só existe para contas com dois ou mais alunos liberados pelo servidor.
+  const hasFamily = me => !!me && me.students.length > 1;
+  const navFor = me => hasFamily(me) ? ['familia', ...NAV] : NAV;
+
+  // ---------- Família (P8): visão consolidada. Uma consulta GET /api/portal/students/:id por aluno da lista do servidor ----------
+  // Cada aluno é pedido e exibido isolado (o Worker confere cada id). Falha de um não derruba os outros. Uma rodada que termina
+  // depois de o responsável sair da tela (ou de outra rodada começar) é descartada.
+  let famSeq = 0;
+  const firstName = n => esc(String(n || '').split(' ')[0]);
+  async function familyView(c) {
+    const seq = ++famSeq, kids = c.me.students;
+    const res = await Promise.allSettled(kids.map(k => c.api('GET', `/api/portal/students/${encodeURIComponent(k.id)}`)));
+    if (seq !== famSeq || route() !== 'familia') return null;
+    const ok = res.map((r, i) => ({ kid: kids[i], d: r.status === 'fulfilled' && r.value.student && r.value.student.id === kids[i].id ? r.value : null, err: r.status === 'rejected' ? r.reason : null }));
+    if (ok.some(x => x.err && x.err.status === 401)) return null;
+    const loaded = ok.filter(x => x.d), today = loaded[0] ? loaded[0].d.today : todaySP();
+    // Avisos: só fatos que a API já devolve (critérios cumpridos, matrícula trancada, nenhuma presença registrada em 30 dias).
+    const notes = [];
+    for (const { kid, d } of loaded) {
+      if (d.progress.ready) notes.push(['good', `${firstName(kid.name)} cumpriu os critérios para ${esc(nextLabel(d.progress.next) || 'a próxima graduação')}. A decisão é do professor.`]);
+      if (d.student.status === 'trancado') notes.push(['warn', `A matrícula de ${firstName(kid.name)} está trancada.`]);
+      if (d.attendance.last_30d === 0) notes.push(['info', `${firstName(kid.name)} não tem presença registrada nos últimos 30 dias${d.attendance.last ? ` (última: ${ago(d.attendance.last, today)})` : ''}.`]);
+    }
+    for (const { kid, err } of ok) if (err) notes.push(['bad', `Não foi possível carregar os dados de ${firstName(kid.name)}.`]);
+    // Próximas aulas: a grade é da academia (a API não liga aluno a turma), então cada aula aparece uma vez, sem atribuir a um filho.
+    const seen = new Map();
+    for (const { d } of loaded) for (const l of d.next_lessons) { const k = `${l.date}|${l.start_time}|${l.name}`; if (!seen.has(k)) seen.set(k, l); }
+    const upcoming = [...seen.values()].sort((a, b) => a.date.localeCompare(b.date) || a.start_time.localeCompare(b.start_time)).slice(0, 6);
+    const byDay = new Map(); for (const l of upcoming) { if (!byDay.has(l.date)) byDay.set(l.date, []); byDay.get(l.date).push(l); }
+    const sum = (f) => loaded.reduce((t, x) => t + f(x.d), 0);
+    const readyN = loaded.filter(x => x.d.progress.ready).length;
+
+    const card = ({ kid, d, err }) => {
+      if (!d) return `<article class="kid kid-err" aria-label="${esc(kid.name)}"><div class="kid-top"><span class="avatar">${esc(initials(kid.name))}</span><div class="grow"><h3>${esc(kid.name)}</h3><span class="l-meta">Dados indisponíveis agora</span></div></div>
+          <p class="hint">${esc(err && err.message || 'Não foi possível carregar.')}</p><button class="btn ghost sm" data-act="retry">Tentar de novo</button></article>`;
+      const s = d.student, a = d.attendance, p = d.progress, nx = nextLabel(p.next), next = d.next_lessons[0];
+      return `<article class="kid" style="--belt:${BELT[s.belt] || '#888'}" aria-label="${esc(kid.name)}">
+        <div class="kid-top"><span class="avatar kid-av">${esc(initials(kid.name))}</span>
+          <div class="grow"><h3>${esc(kid.name)}</h3><span class="l-meta">${esc(beltName(s.belt, s.degrees))}</span></div>
+          ${s.status === 'trancado' ? '<span class="pill warn">Trancada</span>' : p.ready ? '<span class="pill good">Pronto p/ graduar</span>' : ''}</div>
+        ${beltBar(s.belt, s.degrees)}
+        <div class="kid-stats">
+          <div><b>${a.last_30d}</b><span>aulas em 30 dias</span></div>
+          <div><b class="sm">${ago(a.last, today)}</b><span>última aula</span></div>
+          <div><b>${nx ? p.pct + '%' : '—'}</b><span>${nx ? 'até ' + esc(nx.replace(/ na faixa .*/, '')) : 'sem graduação prevista'}</span></div>
+        </div>
+        ${nx ? `<div class="bar thin" role="progressbar" aria-valuenow="${p.pct}" aria-valuemin="0" aria-valuemax="100" aria-label="Progresso de ${esc(kid.name)}"><i style="width:${Math.max(2, Math.min(100, p.pct))}%"></i></div>` : ''}
+        <div class="kid-next">${next ? `<span class="eyebrow">Próxima aula na academia</span><b>${relDay(next.date, today)}, ${esc(next.start_time)} · ${esc(next.name)}</b>` : '<span class="eyebrow">Próxima aula</span><b class="muted">Nenhuma nas próximas 2 semanas</b>'}</div>
+        ${d.instructors.length ? `<div class="l-meta">Professor: ${d.instructors.map(esc).join(', ')}</div>` : ''}
+        <button class="btn kid-open" data-act="open-kid" data-id="${esc(kid.id)}">Abrir portal de ${firstName(kid.name)} <span aria-hidden="true">→</span></button>
+      </article>`;
+    };
+    return `<section class="fam-summary">
+        <div class="fs"><b>${kids.length}</b><span>alunos vinculados</span></div>
+        <div class="fs"><b>${sum(d => d.attendance.last_30d)}</b><span>aulas da família em 30 dias</span></div>
+        <div class="fs"><b>${readyN}</b><span>com critérios cumpridos</span></div>
+      </section>
+      <div class="fam-grid">
+        <div class="kids">${ok.map(card).join('')}</div>
+        <aside class="fam-side">
+          <section class="card"><div class="sec-head"><h2>Avisos</h2></div>
+            ${notes.length ? `<ul class="notes">${notes.map(([k, t]) => `<li class="note-${k}">${t}</li>`).join('')}</ul>` : '<div class="empty">Tudo em dia. Nenhum aviso para a família.</div>'}</section>
+          <section class="card"><div class="sec-head"><h2>Próximas aulas</h2></div>
+            ${upcoming.length ? [...byDay.entries()].map(([day, arr]) => `<div class="fam-day"><div class="date-chip${day === today ? ' now' : ''}"><b>${dparts(day).day}</b><span>${WDS[dparts(day).wd]}</span></div>
+                <div class="grow">${arr.map(l => `<div class="fam-l"><b>${esc(l.start_time)}</b> ${esc(l.name)}<div class="l-meta">${relDay(day, today)}${lessonMeta(l) ? ' · ' + lessonMeta(l) : ''}</div></div>`).join('')}</div></div>`).join('')
+              : `<div class="fam-empty"><div class="ico">${ICON.agenda}</div><b>Nenhuma aula prevista</b><span>A academia não tem aulas nas próximas duas semanas.</span></div>`}
+            <p class="hint" style="margin-top:10px">A grade é a mesma para toda a academia. A presença de cada um aparece no portal individual.</p></section>
+        </aside>
+      </div>`;
+  }
 
   // ---------- Presença (P7): um mês por consulta (a API aceita até 366 dias), até 24 meses para trás ----------
   // A API devolve só as aulas em que o aluno ESTEVE. Ausências não são calculadas aqui (não há dado oficial de "deveria ter ido").
@@ -281,7 +354,7 @@
     const r = route();
     if (PUBLIC.includes(r)) { if (S.me) return go('inicio'); return r === 'ativar' ? renderActivate() : renderLogin(); }
     if (!S.me) return go('entrar');
-    if (!VIEWS[r]) return go('inicio');
+    if (!VIEWS[r] || (r === 'familia' && !hasFamily(S.me))) return go('inicio');
     renderShell(r);
   }
 
@@ -324,7 +397,8 @@
       <form class="form" id="f-act" novalidate>
         <label class="field"><span>E-mail</span><input class="input" type="email" name="email" autocomplete="username" inputmode="email" required autofocus></label>
         <label class="field"><span>Código do convite</span><input class="input code" name="code" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" maxlength="40" placeholder="XXXXX-XXXXX-XXXXX-XXXXX-XXXXX-X" required></label>
-        <p class="hint">O código vale uma única vez, por 72 horas.</p>
+        <p class="hint">O código vale uma única vez, por 72 horas. Se a academia emitiu mais de um, use o <b>mais recente</b>: cada código novo substitui o anterior.</p>
+        <p class="hint">Responsável por mais de um aluno? Um único acesso vale para todos os seus filhos vinculados.</p>
         ${pwField('password', 'Crie uma senha', 'new-password', 'minlength="10" maxlength="128"')}
         ${pwField('confirm', 'Repita a senha', 'new-password', 'maxlength="128"')}
         <p class="hint">De 10 a 128 caracteres. Evite senhas óbvias e não use seu e-mail ou nome.</p>
@@ -362,7 +436,8 @@
     S.sid = S.me.students.some(s => s.id === saved) ? saved : (S.me.students[0] || {}).id || null;
     if (!S.sid) return endSession('Nenhum aluno está liberado para esta conta. Fale com a academia.');
     store.set('tp-sid', S.sid);
-    if (PUBLIC.includes(route())) go('inicio'); else render();
+    // Responsável com mais de um aluno começa pela visão da família.
+    if (PUBLIC.includes(route())) go(hasFamily(S.me) ? 'familia' : 'inicio'); else render();
   }
 
   function renderShell(r) {
@@ -375,9 +450,9 @@
         <div class="who">${many ? `<label class="who-chip"><span class="avatar">${esc(initials(student.name))}</span><span class="nm">${esc(student.name)}</span><span class="caret">▼</span>
             <select id="pick" aria-label="Escolher aluno">${S.me.students.map(s => `<option value="${esc(s.id)}" ${s.id === student.id ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label>`
           : `<div class="who-chip"><span class="avatar">${esc(initials(student.name))}</span><span class="nm">${esc(student.name)}</span></div>`}</div></header>
-      <nav class="nav" aria-label="Seções"><div class="side-brand brand"><span class="mark" aria-hidden="true">T</span><div><b>Tatame</b><small>${esc(S.academy || 'Portal do Aluno')}</small></div></div>
-        ${NAV.map(k => `<a href="#/${k}" ${k === r ? 'aria-current="page"' : ''}>${ICON[k]}<span>${VIEWS[k].label}</span></a>`).join('')}</nav>
-      <main class="view" id="main"><div class="view-head"><h1>${v.title(ctx)}</h1><p>${v.sub(ctx)}</p></div>${noticeHtml()}<div id="view-body"><div class="skeleton"></div><div class="skeleton"></div></div></main></div>`;
+      <nav class="nav" aria-label="Seções" style="grid-template-columns:repeat(${navFor(S.me).length},1fr)"><div class="side-brand brand"><span class="mark" aria-hidden="true">T</span><div><b>Tatame</b><small>${esc(S.academy || 'Portal do Aluno')}</small></div></div>
+        ${navFor(S.me).map(k => `<a href="#/${k}" ${k === r ? 'aria-current="page"' : ''}>${ICON[k]}<span>${VIEWS[k].label}</span></a>`).join('')}</nav>
+      <main class="view${v.wide ? ' wide' : ''}" id="main"><div class="view-head"><h1>${v.title(ctx)}</h1><p>${v.sub(ctx)}</p></div>${noticeHtml()}<div id="view-body"><div class="skeleton"></div><div class="skeleton"></div></div></main></div>`;
     const pick = $('#pick');
     if (pick) pick.onchange = () => { if (S.me.students.some(s => s.id === pick.value)) { S.sid = pick.value; store.set('tp-sid', S.sid); render(); } };
     Promise.resolve().then(() => v.render(ctx)).then(html => { const b = $('#view-body'); if (b && html != null && route() === r && !stale(ctx)) b.innerHTML = html; })
@@ -404,6 +479,7 @@
     const act = el.dataset.act;
     if (act === 'peek') { const i = el.parentElement.querySelector('input'); const show = i.type === 'password'; i.type = show ? 'text' : 'password'; el.textContent = show ? 'Ocultar' : 'Mostrar'; el.setAttribute('aria-label', show ? 'Ocultar senha' : 'Mostrar senha'); return; }
     if (act === 'retry') return render();
+    if (act === 'open-kid') { const id = el.dataset.id; if (S.me && S.me.students.some(s => s.id === id)) { S.sid = id; store.set('tp-sid', id); go('inicio'); } return; }
     if (act === 'month') { const d = +el.dataset.d, cur = monthOf(todaySP()); const next = d === 0 ? cur : monthAdd(S.month || cur, d), off = monthDiff(next, cur);
       if (off <= 0 && off >= -MONTH_SPAN) { S.month = next; render(); } return; }
     if (act === 'week') { const d = +el.dataset.d, base = mondayOf(todaySP()); const next = d === 0 ? base : addDays(S.week || base, 7 * d);
