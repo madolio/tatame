@@ -20,14 +20,27 @@ const svg = {
 };
 const out = [['icon-192.png', 'any', 192], ['icon-512.png', 'any', 512], ['maskable-512.png', 'maskable', 512], ['maskable-192.png', 'maskable', 192], ['apple-touch-icon.png', 'full', 180]];
 
+// Portal do Aluno (web/aluno/icons/): fundo vermelho da marca, faixa preta com ponteira branca. Diferente do ícone da equipe
+// para o aluno não confundir os dois apps na tela inicial.
+const RED = '#C8191F';
+const beltAluno = `<rect x="64" y="214" width="384" height="84" rx="10" fill="#0A0A0B" stroke="#000" stroke-width="6"/>
+  <rect x="300" y="214" width="96" height="84" fill="#F2F2F3"/><rect x="322" y="214" width="12" height="84" fill="${RED}"/><rect x="346" y="214" width="12" height="84" fill="${RED}"/>`;
+const svgAluno = {
+  any: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" rx="112" fill="${RED}"/>${beltAluno}</svg>`,
+  full: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" fill="${RED}"/>${beltAluno}</svg>`,
+  maskable: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" fill="${RED}"/><g transform="translate(256 256) scale(.72) translate(-256 -256)">${beltAluno}</g></svg>`
+};
+
 if (!process.env.TATAME_CHROME) { console.error('Defina TATAME_CHROME com o caminho do Chrome/Edge.'); process.exit(2); }
-const dir = join(import.meta.dirname, '..', 'web', 'icons'); mkdirSync(dir, { recursive: true });
+const WEB = join(import.meta.dirname, '..', 'web');
+const sets = [[join(WEB, 'icons'), svg], [join(WEB, 'aluno', 'icons'), svgAluno]];
 const browser = await chromium.launch({ executablePath: process.env.TATAME_CHROME });
 try {
-  for (const [file, kind, size] of out) {
+  for (const [dir, svg] of sets) for (const [file, kind, size] of out) {
+    mkdirSync(dir, { recursive: true });
     const page = await browser.newPage({ viewport: { width: size, height: size }, deviceScaleFactor: 1 });
     await page.setContent(`<style>html,body{margin:0;background:transparent}svg{display:block;width:${size}px;height:${size}px}</style>${svg[kind]}`);
     await page.screenshot({ path: join(dir, file), omitBackground: true });
-    await page.close(); console.log('ok', file);
+    await page.close(); console.log('ok', dir.slice(WEB.length + 1) || '.', file);
   }
 } finally { await browser.close(); }

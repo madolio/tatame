@@ -1,0 +1,53 @@
+/* Portal do Aluno como aplicativo (P9). Usa os tokens de portal.css (carregado antes). Só acrescenta: cartões de instalar e
+   atualizar, tela offline e ajustes de app instalado. */
+
+/* iPhone dá zoom ao focar campo com fonte < 16px (o portal usa 15px): no celular, campos com 16px. */
+@media (max-width: 899px) { html input, html select, html textarea { font-size: 16px; } }
+
+/* Instalado: sem "puxar para atualizar", sem seleção acidental de texto em navegação e botões. */
+html.pa-standalone body { overscroll-behavior-y: none; }
+html.pa-standalone .nav, html.pa-standalone .btn { -webkit-user-select: none; user-select: none; }
+
+/* ---------- cartões (instalar / atualizar) ---------- */
+.pa-card { position: fixed; z-index: 40; left: 12px; right: 12px; bottom: calc(var(--nav-h, 64px) + 12px + env(safe-area-inset-bottom));
+  display: flex; flex-direction: column; gap: 14px; padding: 16px; border-radius: var(--r-lg, 14px);
+  background: linear-gradient(180deg, rgba(229,56,59,.10), rgba(229,56,59,0) 70%), var(--surface-2, #1A1A1D);
+  border: 1px solid var(--line-2, rgba(255,255,255,.14)); box-shadow: 0 18px 48px rgba(0,0,0,.55);
+  opacity: 0; transform: translateY(14px); transition: opacity .32s var(--ease), transform .32s var(--ease); }
+.pa-card.on { opacity: 1; transform: none; }
+.pa-card.pa-wait { display: none; }   /* aluno digitando: o cartão espera */
+.pa-card-body { display: flex; gap: 14px; align-items: flex-start; }
+.pa-card-icon { flex: none; border-radius: 12px; box-shadow: 0 4px 14px rgba(200,25,31,.35); }
+.pa-card-body b { display: block; font-size: 15.5px; font-weight: 700; letter-spacing: -.01em; }
+.pa-card-body p { margin: 4px 0 0; color: var(--text-2); font-size: 13.5px; line-height: 1.45; }
+.pa-card-actions { display: flex; gap: 8px; justify-content: flex-end; }
+.pa-card-actions .btn { width: auto; }
+.pa-steps { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 8px; color: var(--text-2); font-size: 13.5px; }
+.pa-steps li { display: flex; align-items: center; gap: 10px; }
+.pa-steps b { color: var(--text); display: inline; font-size: inherit; }
+.pa-step-ic { flex: none; display: inline-grid; place-items: center; width: 30px; height: 30px; border-radius: 8px; background: var(--surface-3); color: var(--red-fg, #FF6B6E); }
+.pa-update { border-color: rgba(229,56,59,.4); }
+@media (min-width: 900px) {
+  .pa-card { left: auto; right: 24px; bottom: 24px; max-width: 400px; }
+}
+@media (prefers-reduced-motion: reduce) { .pa-card { transition: none; } }
+
+/* ---------- tela offline (aluno/offline.html) ---------- */
+.pa-offline-page { background: radial-gradient(120% 60% at 50% 0%, rgba(229,56,59,.16), transparent 60%), var(--bg); }
+.pa-offline { min-height: 100dvh; max-width: 440px; margin: 0 auto; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center;
+  padding: max(32px, env(safe-area-inset-top)) 24px max(32px, env(safe-area-inset-bottom)); }
+.pa-off-icon { position: relative; margin-bottom: 22px; }
+.pa-off-icon img { display: block; border-radius: 22px; box-shadow: 0 14px 40px rgba(200,25,31,.35); }
+.pa-off-dot { position: absolute; right: -6px; bottom: -6px; width: 28px; height: 28px; border-radius: 50%; background: var(--surface-3); border: 3px solid var(--bg);
+  display: grid; place-items: center; }
+.pa-off-dot::before { content: ''; width: 12px; height: 12px; border-radius: 50%; background: var(--warn, #E8B44C); animation: pa-pulse 1.8s ease-in-out infinite; }
+@keyframes pa-pulse { 50% { opacity: .35; } }
+.pa-off-kicker { margin: 0 0 6px; color: var(--red-fg); font-size: 12px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+.pa-offline h1 { margin: 0; font-size: 28px; line-height: 1.15; font-weight: 800; font-stretch: 85%; letter-spacing: -.02em; }
+.pa-off-text { margin: 12px 0 0; color: var(--text-2); font-size: 15px; line-height: 1.55; }
+.pa-off-tips { list-style: none; margin: 20px 0 26px; padding: 14px 16px; width: 100%; text-align: left; display: grid; gap: 8px;
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); color: var(--text-2); font-size: 14px; }
+.pa-off-tips li { display: flex; gap: 10px; }
+.pa-off-tips li::before { content: ''; flex: none; width: 6px; height: 6px; margin-top: 8px; border-radius: 50%; background: var(--red); }
+.pa-offline .btn { width: 100%; max-width: 320px; text-decoration: none; }
+.pa-off-status { min-height: 20px; margin: 14px 0 0; color: var(--good); font-size: 13.5px; }

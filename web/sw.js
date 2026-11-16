@@ -5,8 +5,9 @@
 //  2. Arquivos do app (HTML, CSS, JS, ícones): rede primeiro, cache como reserva. Depois de um deploy o aparelho
 //     recebe a versão nova na próxima abertura; o cache só é usado sem conexão.
 //  3. Sem conexão, uma navegação cai em /offline.html (o app depende da API para mostrar dados).
-// Mudou a lista de arquivos ou a lógica? Suba VERSION: os caches antigos são apagados na ativação.
-const VERSION = 'tatame-pwa-1';
+// Mudou a lista de arquivos ou a lógica? Suba VERSION: os caches antigos DA EQUIPE (tatame-pwa-*) são apagados na ativação;
+// os do portal (tatame-aluno-*) são do /aluno/sw.js e ficam.
+const VERSION = 'tatame-pwa-2';
 const SHELL = ['/', '/app.css', '/app.js', '/charts.js', '/agenda.css', '/agenda.js', '/pwa.css', '/pwa.js', '/offline.html', '/manifest.webmanifest',
   '/icon.svg', '/icons/icon-192.png', '/icons/icon-512.png', '/icons/apple-touch-icon.png'];
 
@@ -16,7 +17,7 @@ self.addEventListener('install', e => {
 
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys()
-    .then(keys => Promise.all(keys.filter(k => k.startsWith('tatame-') && k !== VERSION).map(k => caches.delete(k))))
+    .then(keys => Promise.all(keys.filter(k => k.startsWith('tatame-pwa-') && k !== VERSION).map(k => caches.delete(k))))
     .then(() => self.clients.claim()));
 });
 
@@ -30,6 +31,9 @@ self.addEventListener('fetch', e => {
   if (url.origin !== self.location.origin) return;          // fontes do Google etc.: o navegador cuida
   if (url.pathname.startsWith('/api/')) return;            // regra 1
   if (url.pathname === '/sw.js') return;
+  // Portal do Aluno: tem service worker próprio (/aluno/sw.js). Mesmo antes de ele ser registrado neste aparelho,
+  // este aqui não toca no portal (nem offline da equipe, nem cache).
+  if (url.pathname === '/aluno' || url.pathname.startsWith('/aluno/')) return;
 
   if (req.mode === 'navigate') {
     e.respondWith(fetch(req).catch(async () => (await caches.match('/offline.html')) || Response.error()));

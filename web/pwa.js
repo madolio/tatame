@@ -84,15 +84,18 @@
   online();
 
   // ---------- service worker e atualização ----------
+  let updating = false;
   const canSW = 'serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1');
   function offerUpdate(reg) {
     if (!reg.waiting || !navigator.serviceWorker.controller) return;   // primeira instalação: nada a atualizar
     bar('update', '<span><b>Nova versão do Tatame</b><small>Atualize para usar as últimas mudanças.</small></span>',
-      [['Atualizar', 'btn sm', () => { hide('update'); reg.waiting && reg.waiting.postMessage('skip-waiting'); }]]);
+      [['Atualizar', 'btn sm', () => { hide('update'); updating = true; reg.waiting && reg.waiting.postMessage('skip-waiting'); }]]);
   }
   if (canSW) {
+    // Recarrega UMA vez, e só quando o usuário pediu a atualização. A primeira instalação (clients.claim) também troca o
+    // controlador; recarregar ali derrubaria quem está digitando no login na primeira visita.
     let reloading = false;
-    navigator.serviceWorker.addEventListener('controllerchange', () => { if (reloading) return; reloading = true; location.reload(); });
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (!updating || reloading) return; reloading = true; location.reload(); });
     window.addEventListener('load', () => {
       navigator.serviceWorker.register('/sw.js').then(reg => {
         offerUpdate(reg);

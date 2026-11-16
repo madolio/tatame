@@ -1,0 +1,39 @@
+// Service worker do Portal do Aluno (P9). Escopo /aluno/ (o do arquivo): o navegador o escolhe para as páginas do portal
+// no lugar do /sw.js da equipe (vale o escopo mais longo). O /sw.js da equipe também ignora /aluno/.
+// Regras:
+//  1. Só trata GET da própria origem dentro de /aluno/. Tudo o mais (/api/portal/*, /api/status, fontes) vai direto ao
+//     servidor, sem passar por aqui: nenhuma resposta autenticada, sessão, presença ou progresso entra em cache.
+//  2. Navegação: rede primeiro; sem conexão, /aluno/offline.html (sem dado nenhum do aluno). A página do portal não é guardada.
+//  3. Arquivos do portal: rede primeiro. O cache só guarda o necessário para a tela offline (lista SHELL), nunca o que
+//     passa pela rede depois: o aparelho não acumula versões nem respostas.
+// Mudou a lista ou a lógica? Suba VERSION: os caches antigos do portal são apagados na ativação.
+const VERSION = 'tatame-aluno-1';
+const SHELL = ['/aluno/offline.html', '/aluno/portal.css', '/aluno/pwa-aluno.css', '/aluno/pwa-aluno.js', '/aluno/manifest.webmanifest',
+  '/aluno/icons/icon-192.png', '/aluno/icons/apple-touch-icon.png'];
+
+self.addEventListener('install', e => {
+  e.waitUntil(caches.open(VERSION).then(c => c.addAll(SHELL.map(u => new Request(u, { cache: 'reload' })))));
+});
+
+self.addEventListener('activate', e => {
+  e.waitUntil(caches.keys()
+    .then(keys => Promise.all(keys.filter(k => k.startsWith('tatame-aluno-') && k !== VERSION).map(k => caches.delete(k))))
+    .then(() => self.clients.claim()));
+});
+
+// O portal pede para ativar a versão nova (botão "Atualizar").
+self.addEventListener('message', e => { if (e.data === 'skip-waiting') self.skipWaiting(); });
+
+self.addEventListener('fetch', e => {
+  const req = e.request;
+  if (req.method !== 'GET') return;
+  const url = new URL(req.url);
+  if (url.origin !== self.location.origin || !url.pathname.startsWith('/aluno/')) return;   // regra 1
+  if (url.pathname === '/aluno/sw.js') return;
+
+  if (req.mode === 'navigate') {
+    e.respondWith(fetch(req).catch(async () => (await caches.match('/aluno/offline.html')) || Response.error()));
+    return;
+  }
+  e.respondWith(fetch(req).catch(async () => (await caches.match(req, { ignoreSearch: true })) || Response.error()));
+});

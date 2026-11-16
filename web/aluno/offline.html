@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Sem conexão · Portal do Aluno</title>
+<meta name="theme-color" content="#0A0A0B">
+<meta name="robots" content="noindex">
+<meta name="color-scheme" content="dark">
+<link rel="icon" href="/aluno/icons/icon-192.png" type="image/png">
+<link rel="manifest" href="/aluno/manifest.webmanifest">
+<link rel="stylesheet" href="/aluno/portal.css">
+<link rel="stylesheet" href="/aluno/pwa-aluno.css">
+<script src="/aluno/pwa-aluno.js" defer></script>
+</head>
+<body class="pa-offline-page">
+<main class="pa-offline" aria-labelledby="pa-off-t">
+  <div class="pa-off-icon" aria-hidden="true">
+    <img src="/aluno/icons/icon-192.png" width="88" height="88" alt="">
+    <span class="pa-off-dot"></span>
+  </div>
+  <p class="pa-off-kicker">Tatame · Portal do Aluno</p>
+  <h1 id="pa-off-t">Você está sem conexão</h1>
+  <p class="pa-off-text">Sua agenda, presença e progresso ficam guardados com segurança na academia, não neste aparelho. Para consultá-los, o Portal precisa de internet.</p>
+  <ul class="pa-off-tips">
+    <li>Confira o Wi-Fi ou os dados móveis.</li>
+    <li>Quando a conexão voltar, esta tela tenta de novo sozinha.</li>
+  </ul>
+  <a class="btn" href="/aluno/" id="pa-retry">Tentar de novo</a>
+  <p class="pa-off-status" id="pa-off-status" role="status" aria-live="polite"></p>
+</main>
+</body>
+</html>
