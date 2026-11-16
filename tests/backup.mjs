@@ -54,7 +54,7 @@ try {
   { const t2 = text.replace(/INSERT INTO "attendance"[^\n]*\n/, ''); const m2 = { ...manifest, sha256: buildManifest(t2, { source_env: 'x', source_database: 'x', wrangler: 'x' }).sha256 }; const r = resealed(t2, m2); ok(!r.ok && r.checks.hash && !r.checks.counts, 'SHA-256 recalculável não prova nada: com hash coerente, a contagem ainda reprova'); }
   { const t2 = text.replace('CREATE TABLE', 'CREATE TABEL'); const r = resealed(t2, { ...manifest, sha256: buildManifest(text, { source_env: 'x', source_database: 'x', wrangler: 'x' }).sha256 }); ok(!r.ok && r.checks.import === false, 'SQL inválido: reprovado na importação'); }
   { const r = resealed(text, { ...manifest, counts: { ...manifest.counts, students: manifest.counts.students + 1 } }); ok(!r.ok && !r.checks.counts, 'contagem divergente do manifesto: reprovado'); }
-  { const t2 = text.replace('  goals TEXT,\n', '  goals TEXT,\n  extra TEXT,\n'); assert.ok(t2 !== text);
+  { const t2 = text.replace(/(  goals TEXT,)(\r?\n)/, '$1$2  extra TEXT,$2'); assert.ok(t2 !== text);   // \r?\n: no Windows o schema.sql sai do checkout com CRLF
     const r = resealed(t2, buildManifest(t2, { source_env: 'production', source_database: 'x', wrangler: 'x' })); ok(!r.ok && r.checks.schema_manifest && !r.checks.schema_expected, 'schema divergente do esperado para as migrações registradas: reprovado mesmo com manifesto coerente'); }
   { const t2 = text + "INSERT INTO attendance (lesson_id, student_id) VALUES ('fantasma', 'fantasma');\n"; const r = resealed(t2, buildManifest(t2, { source_env: 'production', source_database: 'x', wrangler: 'x' })); ok(!r.ok && !r.checks.foreign_keys, 'violação de integridade referencial: reprovado'); }
 
