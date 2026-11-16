@@ -38,6 +38,10 @@ html.is-standalone .nav, html.is-standalone .tabs, html.is-standalone .btn { -we
 .pwa-bar-text small b { color: var(--text); }
 .pwa-bar-actions { display: flex; gap: 6px; flex: none; }
 .pwa-bar-actions:empty { display: none; }
+/* Com formulário (sheet) ou tela cheia aberta, convite e "Atualizar" esperam: não cobrem o formulário e não
+   recarregam a página no meio de uma edição. O aviso de sem conexão continua (é justamente quando importa). */
+body:has(.sheet-wrap, .full-screen) .pwa-bar:not(.pwa-offline) { display: none; }
+body:has(.sheet-wrap, .full-screen) .pwa-bar.pwa-offline { z-index: 95; top: max(12px, env(safe-area-inset-top)); bottom: auto; }
 .pwa-bar.pwa-offline { border-color: rgba(245,166,35,.35); }
 .pwa-bar.pwa-offline > .pwa-bar-text > span > b::before { content: ''; display: inline-block; width: 7px; height: 7px; margin-right: 7px; border-radius: 50%; background: #F5A623; vertical-align: 1px; }
 @media (max-width: 420px) {

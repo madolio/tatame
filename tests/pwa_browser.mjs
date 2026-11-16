@@ -83,7 +83,7 @@ await step('API continua indo ao servidor com o service worker ativo', async () 
   assert.ok(apiHits > before, 'nenhuma chamada /api/ chegou ao servidor');
 });
 
-for (const [tab, title] of [['painel', 'Academia Exemplo BJJ'], ['alunos', 'Alunos'], ['aulas', null], ['tecnicas', 'Técnicas'], ['ajustes', null]]) {
+for (const [tab, title] of [['painel', 'Academia Exemplo BJJ'], ['alunos', 'Alunos'], ['aulas', 'Agenda'], ['tecnicas', 'Técnicas'], ['ajustes', null]]) {
   await step(`tela ${tab}: barra inferior, sem rolagem lateral`, async () => {
     await page.click(`.nav a[data-tab=${tab}]`);
     await page.waitForFunction(t => document.querySelector(`.nav a[data-tab=${t}]`)?.classList.contains('on'), tab);
@@ -115,6 +115,18 @@ await step('convite de instalação (Android/Chrome) e instalação aceita', asy
   await page.click('.pwa-install button:has-text("Instalar")');
   assert.ok(await page.evaluate(() => window.__prompted), 'prompt nativo não foi chamado');
   await page.waitForSelector('.pwa-install', { state: 'detached' });
+});
+
+await step('Agenda: com o formulário "Nova aula" aberto o convite não aparece; volta ao fechar', async () => {
+  await page.click('.nav a[data-tab=aulas]'); await page.waitForSelector('#main h1:has-text("Agenda")');
+  await page.click('[data-act=ag-new]'); await page.waitForSelector('.sheet');
+  await noHScroll();
+  await page.evaluate(() => { localStorage.removeItem('tatame.pwa.install-dismissed'); const e = new Event('beforeinstallprompt'); e.prompt = () => {}; e.userChoice = Promise.resolve({ outcome: 'dismissed' }); window.dispatchEvent(e); });
+  await page.waitForSelector('.pwa-install', { state: 'attached', timeout: 8000 });
+  assert.ok(!(await page.locator('.pwa-install').isVisible()), 'convite sobre o formulário');
+  await page.click('.sheet-head button'); await page.waitForSelector('.sheet-wrap', { state: 'detached' });
+  assert.ok(await page.locator('.pwa-install').isVisible(), 'convite não voltou');
+  await page.click('.pwa-install button:has-text("Agora não")');
 });
 
 await step('"Agora não" guarda a recusa por 30 dias', async () => {

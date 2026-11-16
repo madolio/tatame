@@ -7,7 +7,7 @@
 //  3. Sem conexão, uma navegação cai em /offline.html (o app depende da API para mostrar dados).
 // Mudou a lista de arquivos ou a lógica? Suba VERSION: os caches antigos são apagados na ativação.
 const VERSION = 'tatame-pwa-1';
-const SHELL = ['/', '/app.css', '/app.js', '/charts.js', '/pwa.css', '/pwa.js', '/offline.html', '/manifest.webmanifest',
+const SHELL = ['/', '/app.css', '/app.js', '/charts.js', '/agenda.css', '/agenda.js', '/pwa.css', '/pwa.js', '/offline.html', '/manifest.webmanifest',
   '/icon.svg', '/icons/icon-192.png', '/icons/icon-512.png', '/icons/apple-touch-icon.png'];
 
 self.addEventListener('install', e => {
