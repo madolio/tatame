@@ -1,6 +1,7 @@
 # Diário de Aulas
 
-O professor registra o que foi trabalhado numa aula e publica para os alunos que estiveram nela. Branch `diario-aulas`.
+O professor registra o que foi trabalhado numa aula e publica para os alunos que estiveram nela. Branch `diario-aulas`; integrada à P9 em
+`diario-p9-integrado` (seção 9).
 Nada publicado: sem push, merge ou deploy; produção e staging não foram tocados.
 
 ## 1. Diagnóstico do modelo (antes de implementar)
@@ -45,6 +46,9 @@ decidir e criar a matrícula em turma; fica como pendência de produto.
 | Editar um registro existente | administrador, ou quem o escreveu há menos de 7 dias (mesma regra de editar chamada) |
 | Aula futura | não recebe diário (409) |
 
+O prazo de 7 dias conta da **criação** do registro, não da última edição. Edições do administrador não mudam a autoria: o autor
+continua sendo quem escreveu o primeiro registro, e o prazo dele não é reiniciado.
+
 Negação gravada como `action_denied` (`journal_save`, `autoria_ou_prazo`). Salvar grava `journal_saved` com contagens
 (técnicas, movimentos, publicado), **nunca o texto**.
 
@@ -64,24 +68,27 @@ equipe, autor, outros alunos, presentes, rascunhos.
 ## 6. Telas
 - **Equipe, aba Diário:** números do período (aulas, publicadas, rascunhos, sem registro), filtros, períodos de 30 dias, lista por
   dia com situação e ação ("Escrever", "Editar", "Ver"). Editor: cabeçalho da aula com quantos alunos presentes veem o registro,
-  conteúdo, objetivo, técnicas com busca no catálogo, movimentos em lista, orientações, "Salvar rascunho" e "Publicar". Aviso de que
-  tudo ali é escrito para os alunos.
+  conteúdo, objetivo, técnicas com busca no catálogo, movimentos em lista, orientações e os botões "Salvar rascunho" e, conforme o
+  estado, "Publicar" (registro novo ou em rascunho) ou "Salvar e manter publicado" (registro já publicado). Aviso de que tudo ali
+  é escrito para os alunos.
 - **Portal, Diário:** números (aulas com diário, técnicas trabalhadas, último registro), lista por mês, cartão por aula, blocos de
-  180 dias com "ver anteriores"; detalhe com objetivo em destaque, conteúdo, técnicas por categoria, movimentos numerados e a
+  180 dias com "ver anteriores", até 4 blocos (cerca de 2 anos; depois aparece "Mostrando os últimos 2 anos"); detalhe com objetivo em destaque, conteúdo, técnicas por categoria, movimentos numerados e a
   orientação do professor. Estados de carregamento, vazio, erro e não encontrado.
 
 ## 7. Testes
 - `tests/journal.mjs` (no `npm test`): restrições da 006, permissões, validação, auditoria sem texto, isolamento por presença,
-  rascunho, despublicar, presença retirada, período, cookies cruzados, cascata.
+  rascunho, despublicar, presença retirada, período, cookies cruzados, cascata; responsável com dois alunos (um presente, um
+  ausente), aluno não vinculado, detalhe não autorizado (404) e vínculo revogado bloqueando na hora.
 - `tests/permissions.mjs`: linhas das cinco rotas.
 - `npm run test:e2e:journal`: professor escreve e publica pela tela; aluna lê lista e detalhe; aula alheia; outro aluno; vazio; erro.
 
 ## 8. Limitações e pendências
-- Sem matrícula em turma (seção 2): o diário só alcança quem esteve na aula.
+- **Sem matrícula em turma (evolução futura):** hoje o diário só alcança quem esteve na aula (seção 2). A matrícula permitiria
+  liberar o diário também para os alunos da turma que faltaram; exige a nova relação aluno ↔ turma e uma decisão da academia. A
+  regra atual (só quem tem presença) não muda até lá.
 - Só aulas **gravadas** (com chamada feita) têm diário; aula prevista na grade sem chamada não aparece na lista.
+- No Portal, o aluno vê no máximo cerca de 2 anos de diário (4 blocos de 180 dias); registros mais antigos não aparecem.
 - Sem anexos (vídeo, foto) nesta versão.
-- **Matrícula em turma (evolução futura):** permitiria liberar o diário também para os alunos da turma que faltaram à aula.
-  Exige a nova relação aluno ↔ turma e uma decisão da academia; a regra atual (só quem tem presença) não muda até lá.
 - Nada rodou no D1 remoto (mesma limitação do `workerd` nesta máquina Windows); a migração 006 nunca foi aplicada em staging ou produção.
 
 ## 9. Integração com a P9 (branch `diario-p9-integrado`)
