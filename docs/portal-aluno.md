@@ -1,7 +1,22 @@
 # Portal do Aluno V1
 
-Estado: **P1** (migração 005), **P2** (autenticação), **P3** (administração pela equipe) e **P4** (leituras) prontas na branch
-`portal-p4-reads`. Telas do portal (P5 a P8), PWA do portal (P9) e abuso completo (P10) a seguir. Nada publicado.
+Estado: **P1** (migração 005), **P2** (autenticação), **P3** (administração pela equipe), **P4** (leituras) e **P5** (casca e
+entrada em `/aluno/`) prontas na branch `portal-p5-shell`. Telas de conteúdo (P6, P7), responsável (P8), PWA do portal (P9) e
+abuso completo (P10) a seguir. Nada publicado.
+
+## Interface (P5)
+`web/aluno/` (`index.html`, `portal.css`, `portal.js`): arquivos próprios, sem nada do app da equipe. `/aluno` → 308 → `/aluno/`.
+Rotas por hash: `#/entrar`, `#/ativar` (públicas) e `#/inicio`, `#/agenda`, `#/presenca`, `#/progresso`, `#/perfil`.
+- Celular: barra superior com o aluno (seletor só se houver mais de um vinculado) e navegação inferior; desktop (≥ 900 px): barra lateral.
+- `VIEWS` em `portal.js` é o ponto de encaixe da P6/P7: cada tela recebe `{ me, student, api }` e devolve HTML. Hoje, Início,
+  Agenda, Presença e Progresso mostram "em preparação"; Perfil já tem conta, sair e sair de todos os aparelhos.
+- Sessão: o JS não toca no cookie (`tatame_pid` é HttpOnly). Qualquer 401 encerra a sessão local e volta à entrada com aviso;
+  cada troca de tela reconfere `/api/portal/me` (sessão revogada cai; filho desvinculado some do seletor). 403 na entrada mostra
+  a mensagem de bloqueio do servidor (conta desativada, sem vínculo, política etária).
+- Senha e código: nunca guardados; o formulário é limpo após o envio e as senhas são apagadas após erro. Só o id do aluno
+  escolhido vai para `sessionStorage`, sempre conferido contra a lista do servidor.
+- Pendência coordenada com o Chat 1 (P9): o `sw.js` da raiz tem escopo `/` e hoje também atende `/aluno/` (rede primeiro, cache
+  dos arquivos). Precisa da guarda `if (url.pathname.startsWith('/aluno/')) return;` antes de publicar o portal.
 
 ## Decisões aprovadas
 - Não existe cadastro público. A conta do portal só nasce de um **convite emitido pela equipe** (P3).
@@ -90,5 +105,5 @@ graduação, ids/e-mails da equipe, lista ou contagem de presentes, "costumam vi
 
 ## Testes
 `tests/portal_schema.mjs` (P1), `tests/portal_auth.mjs` (P2), `tests/portal_staff.mjs` (P3) e `tests/portal_isolation.mjs`
-(P4), no `npm test`; linhas do portal em `tests/permissions.mjs`.
+(P4), no `npm test`; linhas do portal em `tests/permissions.mjs`. Navegador: `npm run test:e2e:portal` (`tests/e2e_portal.mjs`).
 Auditoria: `docs/auditoria.md`, seção do Portal do Aluno.
