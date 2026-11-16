@@ -455,6 +455,8 @@ VIEWS.aluno = id => {
       ${fav.length ? `<div class="card"><h3>Horários que mais frequenta</h3>${fav.slice(0, 4).map(([k, v]) => `<div class="macro"><span class="small">${esc(k)}</span><span class="small num">${v}</span><div class="bar thin"><i style="width:${pct(v, fav[0][1])}%"></i></div></div>`).join('')}</div>` : ''}
       <div class="section-title"><h2>Aulas</h2><span class="muted xs">${m.classes_total} no total</span></div>
       <div class="list">${lessons.map(l => `<button class="item" data-act="lesson-open" data-id="${l.id}"><div class="grow"><b class="small">${sd(l.date)} · ${l.start_time}</b><div class="muted xs">${esc(l.class_name || 'Aula avulsa')}${l.title ? ` · ${esc(l.title)}` : ''}</div></div>${I('right', 15)}</button>`).join('') || '<div class="empty">Nenhuma presença registrada.</div>'}</div>`;
+  } else if (tab === 'portal') {
+    body = portalPanel(s);
   } else {
     body = studentForm(s, historyOf(detail));
   }
@@ -470,7 +472,7 @@ VIEWS.aluno = id => {
       <div class="stat"><div class="stat-label">Frequência</div><div class="stat-value">${n1(m.weekly_avg)}<small>aulas/sem</small></div><div class="delta ${m.at_risk ? 'down' : ''}">${m.classes_last_30d} em 30 dias · última ${ago(m.last_attendance)}</div></div>
       <div class="stat"><div class="stat-label">No sistema</div><div class="stat-value">${m.classes_total}<small>aulas</small></div><div class="delta">${n1(m.mat_hours)} h de tatame${s.imported_classes_belt ? ` · +${s.imported_classes_belt} antes` : ''}</div></div>
     </div>
-    <div class="tabs" role="tablist">${[['graduacao', 'Graduação'], ['tecnicas', 'Técnicas'], ['presencas', 'Presenças'], ['dados', 'Dados']].map(([k, l]) => `<button data-act="detail-tab" data-id="${k}" class="${tab === k ? 'on' : ''}" role="tab" aria-selected="${tab === k}">${l}</button>`).join('')}</div>
+    <div class="tabs" role="tablist">${[['graduacao', 'Graduação'], ['tecnicas', 'Técnicas'], ['presencas', 'Presenças'], ['dados', 'Dados'], ['portal', 'Portal']].map(([k, l]) => `<button data-act="detail-tab" data-id="${k}" class="${tab === k ? 'on' : ''}" role="tab" aria-selected="${tab === k}">${l}</button>`).join('')}</div>
     <div class="tab-body">${body}</div>`,
     after() {
       if (tab === 'presencas') Charts.bars($('#ch-stu'), weekly.map(w => ({ label: sd(w.week), value: w.count, tip: `<b>${w.count} aula${w.count === 1 ? '' : 's'}</b> · semana de ${sd(w.week)}` })), { empty: 'Ainda sem presenças' });
@@ -833,6 +835,65 @@ function openStaff(id) {
   };
 }
 
+// ---------- Acesso ao portal (aba "Portal" da ficha) ----------
+// A situação vem do servidor a cada abertura da aba. O código do convite aparece UMA vez, na folha da emissão, e não fica
+// guardado em lugar nenhum do app (nem em S, nem no armazenamento do navegador): fechou a folha, só reemitindo.
+let portalInfo = null;   // { sid, data }
+const PORTAL_STATE = { sem_acesso: ['Sem acesso', ''], convite_pendente: ['Convite pendente', ''], ativo: ['Ativo', 'good'], bloqueado: ['Bloqueado', 'warn'] };
+const PORTAL_WHY = {
+  conta_inativa: 'conta desativada', sem_vinculo: 'sem aluno vinculado', aluno_inativo: 'aluno inativo',
+  idade_desconhecida: 'falta a data de nascimento do aluno', politica_etaria_pendente: 'conta própria de menor de 18 anos ainda não liberada'
+};
+const portalTag = st => { const [l, c] = PORTAL_STATE[st] || [st, '']; return `<span class="tag ${c}">${l}</span>`; };
+const portalWhen = iso => new Date(iso).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
+function loadPortal(sid) {
+  api('GET', `/api/students/${sid}/portal`).then(d => { portalInfo = { sid, data: d }; if (route()[1] === sid && S.ui.detailTab === 'portal') render(); })
+    .catch(e => { if (e.status !== 401) toast(e.message, 'error'); });
+}
+function portalPanel(s) {
+  if (!portalInfo || portalInfo.sid !== s.id) { loadPortal(s.id); return '<div class="skeleton" style="height:120px"></div>'; }
+  const d = portalInfo.data;
+  const acc = d.accounts.map(a => `<div class="item"><div class="grow"><b class="small">${esc(a.name)}</b> ${portalTag(a.state)}
+      <div class="muted xs">${a.relation === 'self' ? 'Conta do próprio aluno' : 'Responsável'} · ${esc(a.email)}</div>
+      <div class="muted xs">${a.state === 'convite_pendente' ? `Convite válido até ${portalWhen(a.invite_expires_at)}` : ''}${a.state === 'ativo' && a.last_login_at ? `Último acesso ${ld(a.last_login_at.slice(0, 10))}` : ''}${a.motivo ? `Motivo: ${esc(PORTAL_WHY[a.motivo] || a.motivo)}` : ''}</div>
+      <div class="row" style="margin-top:8px;flex-wrap:wrap;gap:6px">
+        <button class="btn ghost sm" data-act="portal-reissue" data-id="${a.account_id}">${a.activated_at ? 'Nova senha (novo convite)' : 'Reemitir convite'}</button>
+        ${a.can_revoke_link ? `<button class="btn ghost sm" data-act="portal-revoke-link" data-id="${a.link_id}">Desvincular</button>` : ''}
+        ${a.can_revoke_account ? `<button class="btn ghost sm" data-act="portal-revoke-account" data-id="${a.account_id}">Desativar conta</button>` : ''}</div></div></div>`).join('');
+  return `<div class="card"><div class="row between"><h3 style="margin:0">Acesso ao portal</h3>${portalTag(d.state)}</div>
+      <p class="muted xs" style="margin-bottom:0">O aluno ou o responsável ativa o acesso com o e-mail e o código do convite (uso único, válido por ${d.invite_hours} h). Não há cadastro público: o acesso só nasce aqui.</p></div>
+    <div class="list">${acc || '<div class="empty">Nenhuma conta do portal vinculada a este aluno.</div>'}</div>
+    <div class="row" style="margin-top:12px;flex-wrap:wrap;gap:8px">
+      ${d.self_invite.allowed ? '<button class="btn grow" data-act="portal-invite" data-kind="student">Convidar o aluno</button>' : ''}
+      ${d.guardian_invite.allowed ? '<button class="btn ghost grow" data-act="portal-invite" data-kind="guardian">Convidar responsável</button>' : ''}</div>
+    ${!d.self_invite.allowed && d.self_invite.motivo ? `<p class="muted xs">Conta própria indisponível: ${esc(PORTAL_WHY[d.self_invite.motivo] || d.self_invite.motivo)}.</p>` : ''}`;
+}
+// Mostra o código recém-emitido. Ele só existe nesta folha; ao fechar, some.
+function portalShowCode(issued, data) {
+  portalInfo = { sid: portalInfo.sid, data };
+  if (!issued.code) { toast('Responsável vinculado. Ele já tem senha e verá o aluno ao entrar.', 'success'); render(); return; }
+  const w = sheet(`${sheetHead(issued.recovery ? 'Convite para nova senha' : 'Convite do portal')}
+    <p class="muted small" style="margin-top:0">Entregue este código pessoalmente ou por um canal de confiança. Ele <b>não será mostrado de novo</b> e vale uma única vez, até ${portalWhen(issued.expires_at)}.</p>
+    <div class="card tight" style="text-align:center"><code style="font-size:16px;letter-spacing:.5px;user-select:all;white-space:nowrap">${esc(issued.code)}</code></div>
+    <div class="row" style="margin-top:12px"><button class="btn ghost grow" data-x="copy">Copiar</button><button class="btn grow" data-x="done">Pronto</button></div>`, { onClose: () => render() });
+  w.querySelector('[data-x=copy]').onclick = () => (navigator.clipboard ? navigator.clipboard.writeText(issued.code) : Promise.reject()).then(() => toast('Código copiado.', 'success'), () => toast('Selecione e copie o código.', 'error'));
+  w.querySelector('[data-x=done]').onclick = () => closeSheet();
+}
+function openPortalInvite(kind) {
+  const sid = portalInfo.sid;
+  const w = sheet(`${sheetHead(kind === 'student' ? 'Convidar o aluno' : 'Convidar responsável')}<form id="pf" class="form-grid" novalidate>
+    ${kind === 'guardian' ? '<label class="field full"><span>Nome do responsável</span><input class="input" name="name" maxlength="80" required autofocus></label>' : ''}
+    <label class="field full"><span>E-mail de acesso</span><input class="input" type="email" name="email" maxlength="120" required ${kind === 'student' ? 'autofocus' : ''}></label>
+    <div class="err full" id="pf-err"></div><button class="btn full">Gerar convite</button></form>`);
+  $('#pf', w).onsubmit = async e => {
+    e.preventDefault();
+    const b = { kind, ...formObj(e.target) };
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(b.email || '').trim())) return $('#pf-err', w).textContent = 'Informe um e-mail válido.';
+    const r = await busy(e.target.querySelector('button'), () => api('POST', `/api/students/${sid}/portal/invite`, b));
+    if (!r) return; const { issued, ...data } = r; closeSheet(); portalShowCode(issued, data);
+  };
+}
+
 // =====================================================================
 // Ações
 // =====================================================================
@@ -871,7 +932,21 @@ const ACT = {
     if (!(await confirmBox('Inativar aluno?', 'O aluno sai das listas de ativos e das novas chamadas. Presenças, graduações e avaliações continuam guardadas, e dá para reativar depois em Situação.', 'Inativar', false))) return;
     await inactivateStudent(el.dataset.id);
   },
-  'detail-tab': el => { S.ui.detailTab = el.dataset.id; render(); },
+  'detail-tab': el => { S.ui.detailTab = el.dataset.id; if (el.dataset.id === 'portal') portalInfo = null; render(); },
+  'portal-invite': el => openPortalInvite(el.dataset.kind),
+  'portal-reissue': async el => {
+    if (!(await confirmBox('Emitir novo convite?', 'O convite anterior deixa de valer. Se a conta já tem senha, o novo código serve para criar outra senha e, quando usado, encerra as sessões abertas.', 'Emitir', false))) return;
+    const r = await busy(null, () => api('POST', `/api/students/${portalInfo.sid}/portal/invite`, { account_id: el.dataset.id }));
+    if (r) { const { issued, ...data } = r; portalShowCode(issued, data); }
+  },
+  'portal-revoke-link': async el => {
+    if (!(await confirmBox('Desvincular do portal?', 'Esta conta deixa de ver este aluno na hora. Se não sobrar nenhum aluno vinculado, as sessões da conta são encerradas.', 'Desvincular'))) return;
+    if (await busy(null, () => api('POST', `/api/portal/links/${el.dataset.id}/revoke`), 'Vínculo revogado.')) loadPortal(portalInfo.sid);
+  },
+  'portal-revoke-account': async el => {
+    if (!(await confirmBox('Desativar conta do portal?', 'A conta perde o acesso a todos os alunos, as sessões são encerradas e o convite pendente deixa de valer.', 'Desativar'))) return;
+    if (await busy(null, () => api('POST', `/api/portal/accounts/${el.dataset.id}/revoke`), 'Conta do portal desativada.')) loadPortal(portalInfo.sid);
+  },
   'skill-filter': el => { S.ui.skillFilter = el.dataset.id; render(); },
   'skill-set': async el => {
     const tid = +el.dataset.tid, level = +el.dataset.l, sid = detail.student.id;
