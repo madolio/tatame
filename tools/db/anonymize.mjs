@@ -45,6 +45,13 @@ export const RULES = {
   // 004: o motivo do cancelamento é texto livre (pode citar uma pessoa): sempre substituído. O resto são ids, datas e tipos fechados.
   agenda_exceptions: { columns: { id: 'keep', kind: 'keep', date: 'keep', class_id: 'keep', lesson_id: 'keep', reason: REDACTED, created_by: 'keep', created_at: 'keep',
     restored_by: 'keep', restored_at: 'keep', makeup_lesson_id: 'keep' } },
+  // 005 (Portal do Aluno): nome e e-mail da conta são pessoais (pseudonimizados); senha, sessões e convites nunca saem de produção.
+  portal_accounts: { columns: { id: 'keep', kind: 'keep', name: `'Conta ' || ${ord('portal_accounts')}`, email: `'conta-' || ${ord('portal_accounts')} || '@exemplo.invalid'`,
+    pass_hash: ifSet('pass_hash', "'anonimizado'"), pass_salt: ifSet('pass_salt', "'anonimizado'"), active: 'keep', created_by: 'keep', created_at: dayOnly('created_at'), activated_at: dayOnly('activated_at'), last_login_at: 'NULL' } },
+  portal_links: { columns: { id: 'keep', account_id: 'keep', student_id: 'keep', relation: 'keep', created_by: 'keep', created_at: 'keep', revoked_by: 'keep', revoked_at: 'keep' } },
+  portal_invites: { drop: true },
+  portal_sessions: { drop: true },
+  student_instructors: { columns: { id: 'keep', student_id: 'keep', staff_id: 'keep', since: 'keep', ended_at: 'keep', created_by: 'keep', created_at: 'keep' } },
   attendance: { columns: { lesson_id: 'keep', student_id: 'keep' } },
   techniques: { columns: { id: 'keep', name: 'scan', category: 'keep', min_belt: 'keep', difficulty: 'keep', description: 'scan', active: 'keep' } },
   lesson_techniques: { columns: { lesson_id: 'keep', technique_id: 'keep' } },
