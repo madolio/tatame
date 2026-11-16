@@ -183,6 +183,20 @@
     if (pick) pick.onchange = () => { if (S.me.students.some(s => s.id === pick.value)) { S.sid = pick.value; store.set('tp-sid', S.sid); render(); } };
     Promise.resolve().then(() => v.render(ctx)).then(html => { const b = $('#view-body'); if (b && route() === r) b.innerHTML = html; })
       .catch(e => { const b = $('#view-body'); if (b && e.status !== 401) b.innerHTML = `<div class="card soon"><h2>Não foi possível carregar</h2><p>${esc(e.message)}</p><p style="margin-top:14px"><button class="btn ghost sm" data-act="retry">Tentar de novo</button></p></div>`; });
+    revalidate();
+  }
+  // A cada troca de tela, a conta é reconferida no servidor: sessão encerrada ou revogada = volta para a entrada; vínculo
+  // revogado = o aluno some da lista (e, se era o escolhido, passa para o primeiro que restou).
+  let checking = null;
+  function revalidate() {
+    if (checking) return;
+    checking = authed('GET', '/api/portal/me').then(me => {
+      if (JSON.stringify(me) === JSON.stringify(S.me)) return;
+      S.me = me;
+      if (!me.students.some(s => s.id === S.sid)) { S.sid = (me.students[0] || {}).id || null; store.set('tp-sid', S.sid); }
+      if (!S.sid) return endSession('Nenhum aluno está liberado para esta conta. Fale com a academia.');
+      render();
+    }).catch(() => {}).finally(() => { checking = null; });
   }
 
   // ---------- ações ----------
