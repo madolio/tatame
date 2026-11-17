@@ -30,10 +30,10 @@ const env = { DB, ASSETS: { fetch: async req => {
   return new Response(body, { headers: { 'content-type': TYPES[path.extname(f)] || 'application/octet-stream', 'cache-control': 'no-cache' } });
 } } };
 
-const hits = [];
+const hits = [], posts = [];
 const server = http.createServer(async (req, res) => {
   const chunks = []; for await (const c of req) chunks.push(c);
-  hits.push(req.url);
+  hits.push(req.url); if (req.method !== 'GET') posts.push(req.method + ' ' + req.url);
   const r = await W.fetch(new Request('http://127.0.0.1' + req.url, { method: req.method, headers: req.headers, body: ['GET', 'HEAD'].includes(req.method) ? undefined : Buffer.concat(chunks) }), env);
   const h = {}; r.headers.forEach((v, k) => { if (k !== 'set-cookie') h[k] = v; });
   const sc = r.headers.getSetCookie().map(c => c.replace(/;\s*Secure/i, '')); if (sc.length) h['set-cookie'] = sc;   // http local
@@ -53,6 +53,19 @@ await api('POST', '/api/setup', { academy_name: 'Academia Leão', name: 'Prof. R
 const NAME = 'Ana Beatriz Souza';
 const sid = (await api('POST', '/api/students', { name: NAME, birth_date: '1995-03-10', start_date: '2024-01-01' })).student.id;
 const code = (await api('POST', `/api/students/${sid}/portal/invite`, { kind: 'student', email: 'ana@x.test' })).issued.code;
+// Check-in (tela do Chat 2, checkin-aluno): duas aulas de hoje com o check-in aberto agora (horário de São Paulo). Perto da
+// meia-noite não dá para abrir uma aula: os passos que pedem check-in de verdade ficam marcados como pendentes.
+const SP = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit', weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date()).map(x => [x.type, x.value]));
+const TODAY = `${SP.year}-${SP.month}-${SP.day}`, NOW_MIN = +SP.hour * 60 + +SP.minute, WD = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(SP.weekday);
+const hm = m => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+const CHECKIN_OPEN = NOW_MIN <= 23 * 60 + 40;
+if (CHECKIN_OPEN) for (const name of ['Treino da manhã', 'Treino livre']) {
+  const st = Math.max(0, NOW_MIN - 10), en = Math.min(23 * 60 + 59, NOW_MIN + 50);
+  const c = await api('POST', '/api/classes', { name, weekday: WD, start_time: hm(st), end_time: hm(en), level: 'todos' });
+  const id = c.id || (c.class && c.class.id) || DB.raw.prepare('SELECT id FROM classes WHERE name = ?').get(name).id;
+  DB.raw.prepare('UPDATE classes SET created_at = ? WHERE id = ?').run(TODAY + 'T03:00:00.000Z', id);
+}
+const pend = [];
 
 const browser = await chromium.launch({ executablePath: process.env.TATAME_CHROME });
 const IPHONE_UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1';
@@ -60,7 +73,9 @@ const newCtx = (o = {}) => browser.newContext({ viewport: { width: 390, height: 
 const errors = [];
 const watch = page => {
   page.on('pageerror', e => errors.push('pageerror: ' + e.message));
-  page.on('console', m => { if (m.type() === 'error' && !/fonts\.g|status of 40[019]|ERR_INTERNET_DISCONNECTED/.test(m.text())) errors.push('console: ' + m.text()); });
+  // Falhas de rede esperadas nos passos sem conexão (inclusive as tentativas da tela offline, que passam pelo SW e
+  // terminam em ERR_FAILED) não são erro de JavaScript nem de CSP.
+  page.on('console', m => { if (m.type() === 'error' && !/fonts\.g|status of 40[019]|ERR_INTERNET_DISCONNECTED|^Failed to load resource: net::ERR_FAILED$/.test(m.text())) errors.push('console: ' + m.text()); });
 };
 let fails = 0, page;
 const shot = n => page.screenshot({ path: path.join(SHOTS, n + '.png') });
@@ -106,7 +121,7 @@ await step('separação: app da equipe usa /sw.js; portal continua com /aluno/sw
   assert.ok((await page.evaluate(() => navigator.serviceWorker.controller.scriptURL)).endsWith('/aluno/sw.js'));
 });
 
-for (const [tab, title] of [['agenda', 'Agenda'], ['diario', null], ['presenca', null], ['progresso', null], ['perfil', null], ['inicio', null]]) {
+for (const [tab, title] of [['checkin', 'Check-in'], ['agenda', 'Agenda'], ['diario', null], ['presenca', null], ['progresso', null], ['perfil', null], ['inicio', null]]) {
   await step(`navegação do portal: ${tab}, barra inferior e sem rolagem lateral`, async () => {
     const before = hits.length;
     await page.click(`.nav a[href="#/${tab}"]`);
@@ -186,22 +201,30 @@ await step('atualização: aviso espera enquanto o aluno digita no Perfil; depoi
   alunoSwVersion = null;
 });
 
-await step('atualização: aviso espera enquanto um pedido está em andamento (ex.: check-in); depois atualiza uma vez, na mesma tela', async () => {
-  await page.click('.nav a[href="#/progresso"]'); await page.waitForSelector('.nav a[href="#/progresso"][aria-current=page]');
-  // o mesmo sinal do portal durante um envio: botão "Aguarde" com .spin
-  await page.evaluate(() => { const s = document.createElement('span'); s.className = 'spin'; s.id = 'fake-busy'; document.querySelector('#root .app main').appendChild(s); });
+await step('atualização durante um check-in de verdade: aviso espera a resposta do servidor; depois atualiza uma vez e volta ao Check-in, com a sessão', async () => {
+  if (!CHECKIN_OPEN) { pend.push('check-in real (perto da meia-noite)'); return; }
+  await page.click('.nav a[href="#/checkin"]'); await page.waitForSelector('.ci-hero.is-open .ci-ask', { timeout: 8000 });
+  // pedido lento: o servidor só responde quando o teste liberar
+  let release; const gate = new Promise(r => { release = r; });
+  await page.route('**/api/portal/students/*/checkin', async r => { if (r.request().method() === 'POST') await gate; r.continue(); });
+  await page.click('.ci-ask'); await page.waitForSelector('.ci-ask .spin');
+  assert.equal(await page.locator('#view-body[aria-busy="true"]').count(), 1, 'tela sem aria-busy durante o pedido');
   alunoSwVersion = NEXT2;
   await page.evaluate(() => navigator.serviceWorker.getRegistration('/aluno/').then(r => r.update()));
   await page.waitForSelector('.pa-update', { state: 'attached', timeout: 10000 }); await page.waitForTimeout(400);
-  assert.ok(!(await page.locator('.pa-update').isVisible()), 'aviso apareceu com pedido em andamento');
-  await page.evaluate(() => document.getElementById('fake-busy').remove());
+  assert.ok(!(await page.locator('.pa-update').isVisible()), 'aviso de atualização apareceu com o check-in em andamento');
+  assert.equal(await page.locator('.ci-flash.ok').count(), 0, '"enviado" antes da resposta do servidor');
+  release();
+  await page.waitForSelector('.ci-flash.ok'); await page.unroute('**/api/portal/students/*/checkin');
   await page.waitForSelector('.pa-update.on:not(.pa-wait)', { timeout: 5000 });
+  await shot('09-checkin-enviado-aviso-atualizacao');
   let loads = 0; page.on('load', () => loads++);
   await page.click('.pa-update button:has-text("Atualizar")'); await page.waitForSelector('#root .app'); await page.waitForTimeout(2500);
   assert.equal(loads, 1, 'recargas: ' + loads);
   assert.ok((await page.evaluate(() => caches.keys())).includes(NEXT2));
-  assert.ok(page.url().endsWith('/aluno/#/progresso'), 'voltou para outro lugar: ' + page.url());
-  assert.ok(await page.isVisible('.nav a[href="#/progresso"][aria-current=page]'), 'perdeu a sessão na atualização');
+  assert.ok(page.url().endsWith('/aluno/#/checkin'), 'voltou para outro lugar: ' + page.url());
+  await page.waitForSelector('.ci-hero.is-pending', { timeout: 8000 });   // sessão mantida e pedido visto pelo servidor
+  assert.equal(posts.filter(p => /\/checkin$/.test(p)).length, 1, 'pedidos de check-in: ' + posts.join());
   alunoSwVersion = null;
 });
 
@@ -214,8 +237,16 @@ await step('offline: tela própria do portal, sem dados do aluno e sem levar à 
   assert.ok(!text.includes(NAME) && !text.includes('Academia Leão'), 'dado privado na tela offline');
   assert.equal(await page.getAttribute('#pa-retry', 'href'), '/aluno/');
   await noHScroll(); await page.waitForTimeout(300); await shot('04-offline');
-  await ctx.setOffline(false);
-  await page.waitForSelector('#root .app', { timeout: 15000 });
+  // falha na tentativa: "Tentar de novo" e as tentativas automáticas (4 s, 8 s) não recarregam enquanto o portal não responde
+  let loads = 0; const onLoad = () => loads++; page.on('load', onLoad);
+  try {
+    await page.click('#pa-retry');
+    await page.waitForFunction(() => /Ainda sem conexão/.test(document.getElementById('pa-off-status').textContent), null, { timeout: 5000 });
+    await page.waitForTimeout(9000);
+    assert.equal(loads, 0, 'recarregou sem conexão (laço): ' + loads);
+    assert.ok(await page.isVisible('main.pa-offline'), 'saiu da tela offline sem conexão');
+  } finally { await ctx.setOffline(false); page.off('load', onLoad); }
+  await page.waitForSelector('#root .app', { timeout: 20000 });
   assert.ok(page.url().endsWith('/aluno/#/agenda'), 'voltou para outro lugar: ' + page.url());
 });
 
@@ -240,36 +271,72 @@ await step('sem conexão dentro do portal: faixa avisa, pedido falha de verdade 
   assert.ok(await page.isVisible('#root .app'), 'sessão perdida');
 });
 
-await step('?abrir=checkin antes de existir a área no portal: fica no Início e descarta o pedido (sem tela paralela)', async () => {
-  await page.goto(BASE + '/aluno/?abrir=checkin'); await page.waitForSelector('#root .app');
+await step('check-in sem conexão: botão indisponível, pedido falha na tela, nada chega ao servidor e nada fica no aparelho', async () => {
+  if (!CHECKIN_OPEN) { pend.push('check-in sem conexão (perto da meia-noite)'); return; }
+  await page.goto(BASE + '/aluno/#/checkin'); await page.waitForSelector('.ci-list .ci-mini', { timeout: 8000 });
+  const before = posts.length;
+  await ctx.setOffline(true);
+  try {
+  await page.waitForSelector('#pa-net.on.off', { timeout: 5000 });
+  assert.equal(await page.$eval('.ci-mini', b => getComputedStyle(b).pointerEvents), 'none', 'botão "Estou aqui" continua tocável sem conexão');
+  await page.waitForTimeout(300); await shot('10-checkin-sem-conexao');
+  // mesmo forçando o envio (o navegador pode achar que tem rede), só a resposta do servidor confirma
+  await page.$eval('.ci-mini', b => b.click());
+  await page.waitForSelector('#ci-flash .alert.error', { timeout: 8000 });
+  assert.match(await page.textContent('#ci-flash'), /Sem conexão/);
+  assert.equal(await page.locator('.ci-flash.ok').count(), 0, '"Pedido enviado" sem resposta do servidor');
+  assert.equal(posts.length, before, 'pedido chegou ao servidor sem conexão: ' + posts.slice(before).join());
+  // caches do portal (tatame-aluno-*): só a tela offline; nenhum cache (nem o da equipe) com resposta de API
+  const stored = await page.evaluate(async () => {
+    const all = {}; for (const n of await caches.keys()) all[n] = (await (await caches.open(n)).keys()).map(r => new URL(r.url).pathname);
+    return { local: Object.keys(localStorage), session: Object.keys(sessionStorage), all };
+  });
+  assert.ok(stored.local.every(k => k === 'tatame.aluno.install-dismissed'), 'localStorage: ' + stored.local);
+  assert.ok(stored.session.every(k => k === 'tp-sid'), 'sessionStorage: ' + stored.session);
+  assert.ok(!Object.values(stored.all).flat().some(u => u.startsWith('/api/')), 'resposta de API em cache');
+  const portal = Object.entries(stored.all).filter(([n]) => n.startsWith('tatame-aluno-')).flatMap(([, u]) => u);
+  assert.ok(!portal.some(u => /checkin/.test(u)), 'cache do portal com check-in: ' + portal);
+  } finally { await ctx.setOffline(false); }
+  await page.waitForSelector('#pa-net.on.back', { timeout: 5000 });
+  assert.equal(await page.$eval('.ci-mini', b => getComputedStyle(b).pointerEvents), 'auto', 'botão não voltou com a conexão');
+});
+
+await step('?abrir=checkin com sessão: abre direto a tela real de Check-in e limpa o endereço', async () => {
+  await page.goto(BASE + '/aluno/?abrir=checkin');
+  await page.waitForSelector('.nav a[href="#/checkin"][aria-current=page]', { timeout: 8000 });
+  await page.waitForSelector('.ci-hero, .ci-empty', { timeout: 8000 });
   assert.equal(new URL(page.url()).search, '', 'parâmetro ficou no endereço');
+  assert.equal(await page.evaluate(() => sessionStorage.getItem('tatame.aluno.abrir')), null, 'pedido não foi consumido');
+  await shot('08-abrir-checkin');
+});
+
+await step('atalhos do ícone (manifest): cada um abre a sua área, o de Check-in primeiro', async () => {
+  const m = await (await page.request.get(BASE + '/aluno/manifest.webmanifest')).json();
+  assert.equal(m.shortcuts[0].url, '/aluno/?abrir=checkin');
+  for (const s of m.shortcuts) {
+    const area = new URL(s.url, BASE).searchParams.get('abrir');
+    await page.goto(BASE + s.url);
+    await page.waitForSelector(`.nav a[href="#/${area}"][aria-current=page]`, { timeout: 8000 });
+  }
+});
+
+await step('?abrir=checkin passa pela tela de entrada: depois do login, chega no Check-in', async () => {
+  const c = await newCtx(); const p = await c.newPage(); watch(p);
+  await p.goto(BASE + '/aluno/?abrir=checkin'); await p.waitForSelector('#f-login');
+  assert.equal(new URL(p.url()).search, '', 'parâmetro ficou no endereço da tela de entrada');
+  await p.fill('#f-login input[name=email]', 'ana@x.test'); await p.fill('#f-login input[name=password]', 'kimono-preto-26');
+  await p.click('#f-login button[type=submit]');
+  await p.waitForSelector('.nav a[href="#/checkin"][aria-current=page]', { timeout: 10000 });
+  await p.waitForSelector('.ci-hero, .ci-empty', { timeout: 8000 });
+  assert.equal(await p.evaluate(() => sessionStorage.getItem('tatame.aluno.abrir')), null);
+  await c.close();
+});
+
+await step('?abrir= com área que não existe: fica no Início e descarta o pedido', async () => {
+  await page.goto(BASE + '/aluno/?abrir=inexistente'); await page.waitForSelector('#root .app');
   await page.waitForTimeout(9500);
   assert.ok(page.url().endsWith('/aluno/#/inicio'), 'foi para: ' + page.url());
   assert.equal(await page.evaluate(() => sessionStorage.getItem('tatame.aluno.abrir')), null, 'pedido não foi descartado');
-});
-
-await step('?abrir=área do portal: abre direto nela; check-in abre assim que o portal mostrar o link', async () => {
-  await page.goto(BASE + '/aluno/?abrir=progresso');
-  await page.waitForSelector('.nav a[href="#/progresso"][aria-current=page]', { timeout: 8000 });
-  assert.equal(new URL(page.url()).search, '');
-  await shot('08-atalho-progresso');
-  // simula o link que a tela do Chat 2 vai mostrar: o mesmo caminho leva até ele
-  await page.evaluate(() => { window.__h = []; addEventListener('hashchange', e => window.__h.push(new URL(e.newURL).hash)); window.TatameAluno.openArea('checkin'); });
-  await page.waitForTimeout(600);
-  assert.deepEqual(await page.evaluate(() => window.__h), [], 'navegou antes de o link existir');
-  await page.evaluate(() => { const a = document.createElement('a'); a.href = '#/checkin'; a.textContent = 'Check-in'; document.querySelector('#root .app main').appendChild(a); });
-  await page.waitForFunction(() => window.__h.includes('#/checkin'), null, { timeout: 3000 });
-  assert.equal(await page.evaluate(() => sessionStorage.getItem('tatame.aluno.abrir')), null, 'pedido não foi consumido');
-});
-
-await step('?abrir= passa pela tela de entrada: depois de entrar, abre a área pedida', async () => {
-  const c = await newCtx(); const p = await c.newPage(); watch(p);
-  await p.goto(BASE + '/aluno/?abrir=agenda'); await p.waitForSelector('#f-login');
-  await p.fill('#f-login input[name=email]', 'ana@x.test'); await p.fill('#f-login input[name=password]', 'kimono-preto-26');
-  await p.click('#f-login button[type=submit]');
-  await p.waitForSelector('.nav a[href="#/agenda"][aria-current=page]', { timeout: 10000 });
-  assert.equal(await p.evaluate(() => sessionStorage.getItem('tatame.aluno.abrir')), null);
-  await c.close();
 });
 
 await step('desktop (1366x800): portal sem rolagem lateral', async () => {
@@ -303,9 +370,10 @@ await step('iPhone: instrução "Compartilhar → Adicionar à Tela de Início" 
   await c.close();
 });
 
-await step('nenhum erro de JavaScript ou de CSP no console', async () => assert.deepEqual(errors, []));
+await step('nenhum erro de JavaScript ou de CSP no console', async () => assert.deepEqual(errors, [], errors.join(' || ')));
 
 await browser.close(); server.close();
 console.log(`\nprints em ${SHOTS}`);
+if (pend.length) console.log(`\nPENDENTE (não testado agora): ${pend.join('; ')}`);
 if (fails) { console.log(`\n${fails} FALHA(S)`); process.exit(1); }
 console.log('\nPWA DO PORTAL NO NAVEGADOR OK');
