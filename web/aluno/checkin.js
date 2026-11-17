@@ -66,8 +66,8 @@
   function chip(s) {
     const st = stateOf(s);
     return {
-      open: `<button class="btn sm ci-mini" data-ci="ask" data-slot="${esc(s.slot)}" ${CI.busy ? 'disabled' : ''}>${CI.busy === s.slot ? '<span class="spin" aria-hidden="true"></span>Aguarde' : `${IC.nav}Estou aqui`}</button>`,
-      'rejected-open': `<button class="btn sm ghost ci-mini" data-ci="ask" data-slot="${esc(s.slot)}" ${CI.busy ? 'disabled' : ''}>Pedir de novo</button>`,
+      open: `<button class="btn sm ci-mini" data-ci="ask" data-slot="${esc(s.slot)}" ${CI.busy ? 'disabled' : ''}>${CI.busy === s.slot ? '<span class="spin" aria-hidden="true"></span>Aguarde' : `${IC.nav}<span class="ci-on">Estou aqui</span><span class="ci-off">Sem conexão</span>`}</button>`,
+      'rejected-open': `<button class="btn sm ghost ci-mini" data-ci="ask" data-slot="${esc(s.slot)}" ${CI.busy ? 'disabled' : ''}><span class="ci-on">Pedir de novo</span><span class="ci-off">Sem conexão</span></button>`,
       pending: '<span class="pill warn">Aguardando</span>', confirmed: '<span class="pill good">Confirmada</span>',
       rejected: '<span class="pill red">Recusada</span>', cancelled: '<span class="pill st-off">Cancelada</span>',
       soon: `<span class="pill">Abre ${esc(s.opens_at)}</span>`, ended: '<span class="pill st-off">Encerrada</span>'

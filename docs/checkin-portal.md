@@ -1,15 +1,19 @@
 # Check-in pelo Portal do Aluno
 
-Branch `checkin-aluno` (a partir de `checkin-tela`, `c6f90ce`). O aluno, ou o responsável pelos filhos vinculados, avisa pelo Portal
+Branch `checkin-aluno` (a partir de `checkin-tela`, `c6f90ce`), integrada com a PWA do portal (`pwa-checkin-prep`) na branch local
+`integracao-checkin-pwa`. O aluno, ou o responsável pelos filhos vinculados, avisa pelo Portal
 que está na aula; a equipe confirma ou recusa na tela de Check-in. **A solicitação não é presença**: a presença oficial continua só
 em `attendance` e só nasce da confirmação (ou da chamada, como antes).
 
-## Elegibilidade: regra provisória, pendente de aprovação comercial
-Escolhida em 16/11/2026 como regra técnica de trabalho; **a regra comercial ainda não foi definida**. Comportamento atual (não ampliar
-nem restringir sem aprovação):
-- Qualquer aula **não cancelada** da grade de **hoje**, de **30 min antes do início até o fim**. Não existe matrícula em turma: o
+## Elegibilidade: DECISÃO APROVADA (16/11/2026)
+**Origem:** aprovada pelo responsável pelo produto em 16/11/2026, na conversa de trabalho do Check-in (Chat 2), ao autorizar a
+integração local. Antes disso era regra provisória de trabalho (escolhida no mesmo dia). Registro geral: `Decisões.md`, D-001.
+- O aluno pode solicitar check-in em qualquer aula **não cancelada** da grade do **dia**. Não existe matrícula em turma: o
   controle é a decisão do professor.
-- Responsável pode pedir pelos filhos vinculados e liberados na sessão do Portal. A política de menores não mudou.
+- A solicitação fica disponível de **30 minutos antes do início** da aula **até o seu encerramento**.
+- O responsável pode solicitar pelo dependente vinculado (e liberado na sessão do Portal). A política de menores não mudou.
+- A presença oficial só é registrada após a **confirmação do professor**.
+Mudar qualquer item exige nova decisão registrada em `Decisões.md`.
 
 Onde a decisão entra no código (trocar a regra = mexer só aqui):
 | Ponto | O quê |
@@ -43,12 +47,12 @@ Auditoria: `checkin_requested`, `checkin_cancelled`, `checkin_confirmed`, `check
 ## Contrato com a PWA do portal (`pwa-checkin-prep`)
 Rota `#/checkin` com link no menu; "Aguarde" + `aria-busy` durante o pedido; "enviado" só com 2xx; nada guardado offline.
 A tela fica em `web/aluno/checkin.js` e `web/aluno/checkin.css` (fora da lista offline): `portal.css` e os arquivos da PWA não mudaram.
-Na integração, dois passos de `tests/portal_pwa_browser.mjs` (que supõem a tela ausente) precisam ser atualizados pelo dono da PWA.
+Sem conexão (`html.pa-net-off`): "Estou aqui", "Pedir de novo" e "Cancelar pedido" ficam indisponíveis e o rótulo vira "Sem conexão".
+Na integração (`baa1f68`), o dono da PWA atualizou `tests/portal_pwa_browser.mjs` para a tela real de Check-in.
 
 ## Testes
 `tests/checkin_requests.mjs` (no `npm test`), linhas na matriz de `tests/permissions.mjs`, `tests/e2e_checkin_portal.mjs`
 (dois perfis, Chrome real, contra `node tools/dev-checkin.mjs`).
 
 ## Pendências
-- Início do Portal: nome de aula longo na lista "Próximas aulas" estoura a largura em 360px (preexistente, fora deste escopo).
 - Notificação push ao aluno quando o professor decide: planejada pela PWA, não implementada.

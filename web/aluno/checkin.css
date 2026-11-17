@@ -86,6 +86,6 @@
 
 /* Sem conexão (classe da PWA do portal, html.pa-net-off): o botão de pedido fica indisponível. Só informa: quem decide é o servidor. */
 .ci-off { display: none; }
-html.pa-net-off .ci-ask:not([disabled]), html.pa-net-off .ci-mini { pointer-events: none; opacity: .5; }
-html.pa-net-off .ci-ask .ci-on { display: none; }
-html.pa-net-off .ci-ask .ci-off { display: inline; }
+html.pa-net-off .ci-ask:not([disabled]), html.pa-net-off .ci-mini, html.pa-net-off .ci-cancel { pointer-events: none; opacity: .5; }
+html.pa-net-off :is(.ci-ask, .ci-mini) .ci-on { display: none; }
+html.pa-net-off :is(.ci-ask, .ci-mini) .ci-off { display: inline; }
