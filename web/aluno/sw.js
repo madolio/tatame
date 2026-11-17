@@ -6,9 +6,13 @@
 //  2. Navegação: rede primeiro; sem conexão, /aluno/offline.html (sem dado nenhum do aluno). A página do portal não é guardada.
 //  3. Arquivos do portal: rede primeiro. O cache só guarda o necessário para a tela offline (lista SHELL), nunca o que
 //     passa pela rede depois: o aparelho não acumula versões nem respostas.
+//  4. Nenhum pedido é guardado para depois (sem fila nem Background Sync): um check-in ou qualquer POST feito sem conexão
+//     falha na hora, na tela que o fez. Só a resposta do servidor confirma uma ação; aqui nada simula sucesso.
 // Mudou a lista ou a lógica? Suba VERSION: os caches antigos do portal são apagados na ativação.
 // 2: portal.css mudou com o Diário de Aulas; a tela offline precisa do CSS novo.
-const VERSION = 'tatame-aluno-2';
+// 3: preparação do check-in: tela offline confere a volta pelo portal, faixa de conexão, abertura direta (?abrir=),
+//    manifest com atalho de check-in e launch_handler (pwa-aluno.js, pwa-aluno.css, offline.html e manifest mudaram).
+const VERSION = 'tatame-aluno-3';
 const SHELL = ['/aluno/offline.html', '/aluno/portal.css', '/aluno/pwa-aluno.css', '/aluno/pwa-aluno.js', '/aluno/manifest.webmanifest',
   '/aluno/icons/icon-192.png', '/aluno/icons/apple-touch-icon.png'];
 

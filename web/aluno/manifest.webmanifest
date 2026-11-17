@@ -7,6 +7,8 @@
   "dir": "ltr",
   "start_url": "/aluno/",
   "scope": "/aluno/",
+  "launch_handler": { "client_mode": ["navigate-existing", "auto"] },
+  "prefer_related_applications": false,
   "display": "standalone",
   "display_override": ["standalone", "minimal-ui"],
   "orientation": "portrait",
@@ -20,8 +22,9 @@
     { "src": "/aluno/icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
   ],
   "shortcuts": [
-    { "name": "Agenda", "url": "/aluno/#/agenda", "icons": [{ "src": "/aluno/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }] },
-    { "name": "Presença", "url": "/aluno/#/presenca", "icons": [{ "src": "/aluno/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }] },
-    { "name": "Progresso", "url": "/aluno/#/progresso", "icons": [{ "src": "/aluno/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }] }
+    { "name": "Check-in", "short_name": "Check-in", "description": "Avisar a academia que você está no treino", "url": "/aluno/?abrir=checkin", "icons": [{ "src": "/aluno/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }] },
+    { "name": "Agenda", "url": "/aluno/?abrir=agenda", "icons": [{ "src": "/aluno/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }] },
+    { "name": "Presença", "url": "/aluno/?abrir=presenca", "icons": [{ "src": "/aluno/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }] },
+    { "name": "Progresso", "url": "/aluno/?abrir=progresso", "icons": [{ "src": "/aluno/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }] }
   ]
 }
