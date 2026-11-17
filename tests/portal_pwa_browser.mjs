@@ -21,7 +21,7 @@ const SETUP = generateCode(); DB.raw.exec(buildSetupSql(SETUP));
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
 let alunoSwVersion = null;   // simula um deploy novo do portal
 const CUR = fs.readFileSync(path.join(WEB, 'aluno/sw.js'), 'utf8').match(/const VERSION = '([^']+)'/)[1];
-const NEXT = CUR.replace(/\d+$/, n => String(Number(n) + 1));
+const NEXT = CUR.replace(/\d+$/, n => String(Number(n) + 1)), NEXT2 = CUR.replace(/\d+$/, n => String(Number(n) + 2));
 const env = { DB, ASSETS: { fetch: async req => {
   const u = new URL(req.url); let p = u.pathname; if (p.endsWith('/')) p += 'index.html';
   const f = path.join(WEB, p);
@@ -186,6 +186,25 @@ await step('atualização: aviso espera enquanto o aluno digita no Perfil; depoi
   alunoSwVersion = null;
 });
 
+await step('atualização: aviso espera enquanto um pedido está em andamento (ex.: check-in); depois atualiza uma vez, na mesma tela', async () => {
+  await page.click('.nav a[href="#/progresso"]'); await page.waitForSelector('.nav a[href="#/progresso"][aria-current=page]');
+  // o mesmo sinal do portal durante um envio: botão "Aguarde" com .spin
+  await page.evaluate(() => { const s = document.createElement('span'); s.className = 'spin'; s.id = 'fake-busy'; document.querySelector('#root .app main').appendChild(s); });
+  alunoSwVersion = NEXT2;
+  await page.evaluate(() => navigator.serviceWorker.getRegistration('/aluno/').then(r => r.update()));
+  await page.waitForSelector('.pa-update', { state: 'attached', timeout: 10000 }); await page.waitForTimeout(400);
+  assert.ok(!(await page.locator('.pa-update').isVisible()), 'aviso apareceu com pedido em andamento');
+  await page.evaluate(() => document.getElementById('fake-busy').remove());
+  await page.waitForSelector('.pa-update.on:not(.pa-wait)', { timeout: 5000 });
+  let loads = 0; page.on('load', () => loads++);
+  await page.click('.pa-update button:has-text("Atualizar")'); await page.waitForSelector('#root .app'); await page.waitForTimeout(2500);
+  assert.equal(loads, 1, 'recargas: ' + loads);
+  assert.ok((await page.evaluate(() => caches.keys())).includes(NEXT2));
+  assert.ok(page.url().endsWith('/aluno/#/progresso'), 'voltou para outro lugar: ' + page.url());
+  assert.ok(await page.isVisible('.nav a[href="#/progresso"][aria-current=page]'), 'perdeu a sessão na atualização');
+  alunoSwVersion = null;
+});
+
 await step('offline: tela própria do portal, sem dados do aluno e sem levar à equipe; volta sozinha', async () => {
   await page.goto(BASE + '/aluno/#/agenda'); await page.waitForSelector('#root .app');
   await ctx.setOffline(true);
@@ -198,6 +217,59 @@ await step('offline: tela própria do portal, sem dados do aluno e sem levar à 
   await ctx.setOffline(false);
   await page.waitForSelector('#root .app', { timeout: 15000 });
   assert.ok(page.url().endsWith('/aluno/#/agenda'), 'voltou para outro lugar: ' + page.url());
+});
+
+await step('sem conexão dentro do portal: faixa avisa, pedido falha de verdade (nada simulado nem na fila); avisa a volta', async () => {
+  await page.goto(BASE + '/aluno/#/inicio'); await page.waitForSelector('#root .app');
+  await ctx.setOffline(true);
+  await page.waitForSelector('#pa-net.on.off', { timeout: 5000 });
+  assert.match(await page.textContent('#pa-net'), /Sem conexão\. Nada é enviado/);
+  assert.ok(await page.evaluate(() => document.documentElement.classList.contains('pa-net-off') && window.TatameAluno.isOnline() === false));
+  const r = await page.evaluate(() => fetch('/api/portal/login', { method: 'POST', headers: { 'x-tatame': '1' } }).then(x => 'resposta ' + x.status, () => 'falhou'));
+  assert.equal(r, 'falhou', 'um POST sem conexão recebeu resposta');
+  await page.waitForTimeout(400);
+  const nav = await page.locator('.nav').boundingBox(), bar = await page.locator('#pa-net').boundingBox(), top = await page.locator('.topbar').boundingBox();
+  assert.ok(bar.y + bar.height < nav.y, 'faixa cobre a barra inferior');
+  assert.ok(bar.y >= top.y + top.height, 'faixa cobre o topo (academia e aluno)');
+  if (await page.locator('.pa-update').count()) assert.ok(!(await page.locator('.pa-update').isVisible()), 'aviso de atualização visível sem conexão');
+  await noHScroll(); await page.waitForTimeout(300); await shot('07-sem-conexao-no-portal');
+  await ctx.setOffline(false);
+  await page.waitForSelector('#pa-net.on.back', { timeout: 5000 });
+  assert.ok(!(await page.evaluate(() => document.documentElement.classList.contains('pa-net-off'))));
+  await page.waitForSelector('#pa-net:not(.on)', { state: 'attached', timeout: 6000 });
+  assert.ok(await page.isVisible('#root .app'), 'sessão perdida');
+});
+
+await step('?abrir=checkin antes de existir a área no portal: fica no Início e descarta o pedido (sem tela paralela)', async () => {
+  await page.goto(BASE + '/aluno/?abrir=checkin'); await page.waitForSelector('#root .app');
+  assert.equal(new URL(page.url()).search, '', 'parâmetro ficou no endereço');
+  await page.waitForTimeout(9500);
+  assert.ok(page.url().endsWith('/aluno/#/inicio'), 'foi para: ' + page.url());
+  assert.equal(await page.evaluate(() => sessionStorage.getItem('tatame.aluno.abrir')), null, 'pedido não foi descartado');
+});
+
+await step('?abrir=área do portal: abre direto nela; check-in abre assim que o portal mostrar o link', async () => {
+  await page.goto(BASE + '/aluno/?abrir=progresso');
+  await page.waitForSelector('.nav a[href="#/progresso"][aria-current=page]', { timeout: 8000 });
+  assert.equal(new URL(page.url()).search, '');
+  await shot('08-atalho-progresso');
+  // simula o link que a tela do Chat 2 vai mostrar: o mesmo caminho leva até ele
+  await page.evaluate(() => { window.__h = []; addEventListener('hashchange', e => window.__h.push(new URL(e.newURL).hash)); window.TatameAluno.openArea('checkin'); });
+  await page.waitForTimeout(600);
+  assert.deepEqual(await page.evaluate(() => window.__h), [], 'navegou antes de o link existir');
+  await page.evaluate(() => { const a = document.createElement('a'); a.href = '#/checkin'; a.textContent = 'Check-in'; document.querySelector('#root .app main').appendChild(a); });
+  await page.waitForFunction(() => window.__h.includes('#/checkin'), null, { timeout: 3000 });
+  assert.equal(await page.evaluate(() => sessionStorage.getItem('tatame.aluno.abrir')), null, 'pedido não foi consumido');
+});
+
+await step('?abrir= passa pela tela de entrada: depois de entrar, abre a área pedida', async () => {
+  const c = await newCtx(); const p = await c.newPage(); watch(p);
+  await p.goto(BASE + '/aluno/?abrir=agenda'); await p.waitForSelector('#f-login');
+  await p.fill('#f-login input[name=email]', 'ana@x.test'); await p.fill('#f-login input[name=password]', 'kimono-preto-26');
+  await p.click('#f-login button[type=submit]');
+  await p.waitForSelector('.nav a[href="#/agenda"][aria-current=page]', { timeout: 10000 });
+  assert.equal(await p.evaluate(() => sessionStorage.getItem('tatame.aluno.abrir')), null);
+  await c.close();
 });
 
 await step('desktop (1366x800): portal sem rolagem lateral', async () => {
