@@ -20,7 +20,9 @@ for (const i of [...m.icons, ...m.shortcuts.flatMap(s => s.icons)]) {
   ok(i.src.startsWith('/aluno/icons/') && png(i.src.slice(1)) === i.sizes, `ícone ${i.src}: próprio do portal e com ${i.sizes}`);
 }
 ok(['192x192', '512x512'].every(s => m.icons.some(i => i.sizes === s && i.purpose === 'any')) && m.icons.some(i => i.purpose === 'maskable' && i.sizes === '512x512'), 'instalável: PNG 192/512 e maskable 512');
-ok(m.shortcuts.every(s => s.url.startsWith('/aluno/#/')), 'atalhos dentro do portal');
+ok(m.shortcuts.every(s => /^\/aluno\/\?abrir=[a-z]+$/.test(s.url)), 'atalhos dentro do portal, pela abertura direta (?abrir=área), que sobrevive à tela de entrada');
+ok(m.shortcuts[0].name === 'Check-in' && m.shortcuts[0].url === '/aluno/?abrir=checkin', 'check-in é o primeiro atalho do ícone');
+ok(JSON.stringify(m.launch_handler) === JSON.stringify({ client_mode: ['navigate-existing', 'auto'] }), 'atalho reaproveita a janela do app já aberta (launch_handler)');
 ok(readFileSync(join(WEB, 'aluno/icons/icon-512.png')).compare(readFileSync(join(WEB, 'icons/icon-512.png'))) !== 0, 'ícone do portal é diferente do da equipe');
 
 // ---------- página do portal ----------
@@ -39,6 +41,11 @@ const shell = JSON.parse(sw.match(/const SHELL = (\[[^\]]+\])/)[1].replace(/'/g,
 for (const u of shell) ok(u.startsWith('/aluno/') && existsSync(join(WEB, u.slice(1))), `pré-cache do portal: ${u} existe`);
 ok(!shell.some(u => /api|portal\.js/.test(u)), 'pré-cache do portal sem API e sem portal.js');
 ok(/!url\.pathname\.startsWith\('\/aluno\/'\)\) return;/.test(sw), 'SW do portal só trata /aluno/: /api/portal/* e /api/status passam direto');
+ok(!/addEventListener\('(sync|periodicsync|push)'/.test(sw) && !/backgroundFetch|indexedDB/.test(sw), 'SW do portal sem fila: nenhum pedido (check-in, POST) é guardado para reenviar depois');
+const pa = read('aluno/pwa-aluno.js');
+ok(!/method:\s*'(POST|PUT|PATCH|DELETE)'/i.test(pa) && !/\/api\//.test(pa), 'pwa-aluno.js não chama a API nem envia nada (só confere se /aluno/ responde)');
+ok(/fetch\('\/aluno\/\?pa-probe=1', \{ cache: 'no-store', credentials: 'omit' \}\)/.test(pa), 'tela offline confere a volta pelo portal, sem cookie e sem cache');
+ok(/hasArea\(it\.area\)/.test(pa) && /\^\[a-z\]\{2,24\}\$/.test(pa), 'abertura direta: só nome de área simples e só se o portal mostrar o link (sem tela paralela)');
 ok(/req\.method !== 'GET'\) return;/.test(sw), 'SW do portal ignora POST (entrar, ativar, senha)');
 ok(!/cache\.put|\.put\(/.test(sw), 'SW do portal nunca guarda o que passa pela rede (só o pré-cache da tela offline)');
 ok(/register\('\/aluno\/sw\.js', \{ scope: '\/aluno\/' \}\)/.test(read('aluno/pwa-aluno.js')), 'registro com escopo /aluno/');
