@@ -142,6 +142,20 @@ await portalLogin(bp, 'bruno@tatame.local');
 await bp.goto(BASE + '/aluno/#/checkin'); await bp.waitForSelector('.ci-hero');
 assert(await bp.locator('.ci-status.bad').count() === 1 && (await bp.locator('.ci-status.bad').innerText()).includes('Solicitação recusada'), 'Bruno vê "Solicitação recusada" e pode pedir de novo');
 await shot(bp, '09-aluno-celular-recusada');
+// Novo pedido depois da recusa, e cancelamento do pedido pendente (dois toques: o primeiro só arma).
+await bp.click('.ci-hero .ci-ask');
+await bp.waitForSelector('.ci-hero.is-pending');
+assert(await bp.locator('.ci-flash.ok').count() === 1, 'depois da recusa: novo pedido enviado e aguardando o professor');
+await bp.click('.ci-cancel');
+assert((await bp.locator('.ci-cancel').innerText()).includes('Toque de novo'), 'cancelar: o primeiro toque pede confirmação');
+assert(await bp.locator('.ci-hero.is-pending').count() === 1, 'um toque só não cancela');
+await bp.click('.ci-cancel');
+await bp.waitForSelector('#ci-flash .alert.info');
+assert(await bp.locator('.ci-hero.is-pending').count() === 0 && await bp.locator('.ci-hist .pill', { hasText: 'Cancelada' }).count() >= 1, 'segundo toque cancela; histórico mostra "Cancelada"');
+await shot(bp, '09b-aluno-celular-cancelado');
+{ // O professor não vê mais o pedido cancelado; a recusa anterior continua registrada.
+  await tp.reload(); await tp.waitForSelector('.ck-rq-panel');
+  assert(await tp.locator('.ck-rq', { hasText: 'Bruno Alves' }).count() === 0, 'professor: pedido cancelado não aparece entre os pendentes'); }
 
 // ================= aluno no desktop =================
 const D = await ctxOf({ viewport: { width: 1366, height: 860 } }), dp = D.page;

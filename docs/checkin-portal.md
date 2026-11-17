@@ -4,10 +4,22 @@ Branch `checkin-aluno` (a partir de `checkin-tela`, `c6f90ce`). O aluno, ou o re
 que está na aula; a equipe confirma ou recusa na tela de Check-in. **A solicitação não é presença**: a presença oficial continua só
 em `attendance` e só nasce da confirmação (ou da chamada, como antes).
 
-## Regra aprovada (16/11/2026)
-- Qualquer aula **não cancelada** da grade de **hoje**, de **30 min antes do início até o fim** (`checkinWindow` em `web/_worker.js`,
-  ponto único). Não existe matrícula em turma: o controle é a decisão do professor. Quando houver matrícula, troca-se só essa função.
+## Elegibilidade: regra provisória, pendente de aprovação comercial
+Escolhida em 16/11/2026 como regra técnica de trabalho; **a regra comercial ainda não foi definida**. Comportamento atual (não ampliar
+nem restringir sem aprovação):
+- Qualquer aula **não cancelada** da grade de **hoje**, de **30 min antes do início até o fim**. Não existe matrícula em turma: o
+  controle é a decisão do professor.
 - Responsável pode pedir pelos filhos vinculados e liberados na sessão do Portal. A política de menores não mudou.
+
+Onde a decisão entra no código (trocar a regra = mexer só aqui):
+| Ponto | O quê |
+|---|---|
+| `checkinSlots` (`web/_worker.js`) | **quais aulas** o aluno pode pedir: hoje, todas as da grade (`agenda()`). Matrícula ou outro critério filtra aqui. |
+| `checkinWindow` + `CHECKIN_BEFORE_MIN` | **quando**: 30 min antes até o fim. |
+| `checkinRequest` | confere de novo no servidor na hora do pedido (a tela nunca decide). |
+| `web/aluno/checkin.js` | só exibe o que o servidor devolve (`open`, `phase`, `opens_at`); o texto "a partir de N minutos" vem da API. |
+| `tests/checkin_requests.mjs` | bloco "janela" fixa a regra atual. |
+A migração 007 **não** depende da regra (a solicitação guarda turma + data ou a aula). Uma matrícula seria uma tabela nova, à parte.
 - Quem decide: a mesma regra de alterar a chamada (autor da chamada há menos de 7 dias, ou administrador). Aula ainda sem chamada:
   qualquer pessoa da equipe; a confirmação abre a chamada pela regra existente (`saveLesson`) e quem confirmou passa a ser o autor.
 

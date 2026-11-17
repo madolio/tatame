@@ -32,7 +32,7 @@ const shot = async (page, name, full = false) => { await page.waitForTimeout(500
 {
   const { ctx, page } = await session({ viewport: { width: 1440, height: 900 } }, 'professor@tatame.local', 'tatame-local-123');
   assert(await page.locator('.nav a[data-tab=checkin].on').count() === 1, 'aba Check-in ativa na navegação');
-  assert(await page.locator('.ck-class').count() === 4 + await page.locator('.ck-class:has-text("Treino demo")').count(), 'aulas de hoje listadas (as quatro da grade e a de demonstração do portal)');
+  assert(await page.locator('.ck-class').count() === 4 + await page.locator('.ck-class:has-text("(demonstração)")').count(), 'aulas de hoje listadas (as quatro da grade e a de demonstração do portal)');
   const selName = await page.locator('.ck-class.on .ck-cinfo b').innerText();
   log('     aula sugerida:', selName);
   await shot(page, '01-desktop-inicial');

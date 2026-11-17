@@ -137,8 +137,8 @@ DB.raw.prepare('UPDATE classes SET created_at = ?').run(addDays(today, -84) + 'T
 const nowMin = (() => { const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date()).map(x => [x.type, x.value])); return +p.hour * 60 + +p.minute; })();
 const hm = m => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
 const demoStart = Math.max(0, Math.floor((nowMin - 10) / 5) * 5), demoEnd = Math.min(23 * 60 + 59, demoStart + 90);
-const demo = (await api('POST', '/api/classes', { name: 'Treino demo', weekday: wd, start_time: hm(demoStart), end_time: hm(demoEnd), modality: 'livre', level: 'todos', instructor_id: carlos })).id
-  || DB.raw.prepare("SELECT id FROM classes WHERE name = 'Treino demo'").get().id;
+const demo = (await api('POST', '/api/classes', { name: 'Treino livre e revisão de técnicas de guarda (demonstração)', weekday: wd, start_time: hm(demoStart), end_time: hm(demoEnd), modality: 'livre', level: 'todos', instructor_id: carlos })).id
+  || DB.raw.prepare("SELECT id FROM classes WHERE name = 'Treino livre e revisão de técnicas de guarda (demonstração)'").get().id;
 DB.raw.prepare('UPDATE classes SET created_at = ? WHERE id = ?').run(today + 'T03:00:00.000Z', demo);
 
 // Contas do portal (senha fictícia, só deste servidor local).

@@ -89,13 +89,3 @@
 html.pa-net-off .ci-ask:not([disabled]), html.pa-net-off .ci-mini { pointer-events: none; opacity: .5; }
 html.pa-net-off .ci-ask .ci-on { display: none; }
 html.pa-net-off .ci-ask .ci-off { display: inline; }
-
-/* Menu inferior com 7 ou 8 abas (Check-in + Família): as colunas podem encolher abaixo da largura do rótulo. Sem isto, 7 x 54px = 378px
-   passava dos 360px e o celular reduzia a página inteira (já acontecia com a conta de responsável, que tinha 7 abas). Fica aqui, e não
-   em portal.css, para não mexer na lista offline da PWA do portal. */
-@media (max-width: 899px) {
-  .nav.many a { min-width: 0; padding: 0 1px; }
-  .nav.many a span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .nav.many:has(> a:nth-of-type(8)) a { font-size: 9.5px; letter-spacing: -.2px; }
-  .nav.many:has(> a:nth-of-type(8)) a svg { width: 19px; height: 19px; }
-}
