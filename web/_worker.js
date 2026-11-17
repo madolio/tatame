@@ -299,7 +299,7 @@ const CLASS_EDIT_FIELDS = ['name', 'weekday', 'start_time', 'end_time', 'level',
 const TECH_EDIT_FIELDS = ['name', 'category', 'min_belt', 'difficulty', 'description', 'active'];
 const DENY_ACTIONS = ['student_delete', 'student_graduation_fix', 'promotion_undo', 'lesson_update', 'lesson_delete', 'class_delete',
   'technique_create', 'technique_update', 'technique_delete', 'rules_update', 'settings_update', 'staff_create', 'staff_update', 'students_export',
-  'lesson_cancel', 'agenda_holiday', 'portal_link_revoke', 'portal_account_revoke', 'journal_save'];
+  'lesson_cancel', 'agenda_holiday', 'portal_link_revoke', 'portal_account_revoke', 'journal_save', 'checkin_decide'];
 const TARGET_ID = { staff: AUD_ID, student: AUD_ID, lesson: AUD_ID, promotion: AUD_ID, class: AUD_ID, technique: v => typeof v === 'string' && /^\d{1,10}$/.test(v),
   rules: v => v === null, settings: AUD_ONE('academy_name'), export: AUD_ONE('alunos.csv') };
 const PROMO = { aluno: AUD_ID, tipo: AUD_ONE('grau', 'faixa'), de_faixa: AUD_ONE(...BELTS), de_graus: AUD_INT(0, 6), para_faixa: AUD_ONE(...BELTS), para_graus: AUD_INT(0, 6) };
@@ -368,7 +368,13 @@ const AUDIT_EVENTS = {
   portal_account_revoked: { target: [null], outcomes: ['ok'], detail: { conta: AUD_ID, tipo: AUD_ONE('student', 'guardian'), vinculos_revogados: AUD_INT(0, 1000),
     sessoes_encerradas: AUD_BOOL, convites_invalidados: AUD_BOOL } },
   // ----- Diário de Aulas (migração 006). SEM o texto do diário (conteúdo, objetivo, orientações, movimentos): só contagens. -----
-  journal_saved: { target: ['lesson'], outcomes: ['ok'], detail: { aula: AUD_ID, novo: AUD_BOOL, publicado: AUD_BOOL, tecnicas: AUD_INT(0, 40), movimentos: AUD_INT(0, 20) } }
+  journal_saved: { target: ['lesson'], outcomes: ['ok'], detail: { aula: AUD_ID, novo: AUD_BOOL, publicado: AUD_BOOL, tecnicas: AUD_INT(0, 40), movimentos: AUD_INT(0, 20) } },
+  // ----- Check-in pelo Portal (migração 007). Pedido e cancelamento: conta do portal em detail.conta (actor_id NULL, como no P2).
+  //       Confirmação e recusa: actor_id = quem da equipe decidiu; alvo = o aluno. Só ids. -----
+  checkin_requested: { target: ['student'], outcomes: ['ok'], anon: true, detail: { conta: AUD_ID, solicitacao: AUD_ID } },
+  checkin_cancelled: { target: ['student'], outcomes: ['ok'], anon: true, detail: { conta: AUD_ID, solicitacao: AUD_ID } },
+  checkin_confirmed: { target: ['student'], outcomes: ['ok'], detail: { solicitacao: AUD_ID, aula: AUD_ID } },
+  checkin_rejected: { target: ['student'], outcomes: ['ok'], detail: { solicitacao: AUD_ID, aula: AUD_NULL(AUD_ID) } }
 };
 // Valores da linha, já conferidos. target = [tipo, id] ou null. targetSql: id do alvo calculado no banco (técnica recém-criada).
 function auditValues(event, { actor = null, target = null, outcome = 'ok', detail = null } = {}, targetSql = false) {
@@ -676,6 +682,30 @@ async function portalRoute(req, db, path, method, body, ctx) {
     return portalJson({ ok: true }, 200, portalCookie('', 0));
   }
 
+  // ----- Check-in (migração 007): o aluno SOLICITA; a presença só existe depois que a equipe confirma. -----
+  // O aluno da URL é conferido contra a lista da sessão (conta própria ou responsável com vínculo ativo); outro aluno = 404.
+  if ((m = path.match(/^\/api\/portal\/students\/([^/]+)\/checkin(?:\/([0-9a-f-]{36})\/cancel)?$/))) {
+    const sid = me.students.some(s => s.id === m[1]) ? m[1] : null;
+    if (!sid) throw new HttpError(404, 'Aluno não encontrado.');
+    if (!(await hasCheckin(db))) throw new HttpError(501, 'O check-in pelo portal ainda não está disponível nesta academia.');
+    if (!m[2] && method === 'GET') return json(await checkinPortalView(db, sid));
+    if (!m[2] && method === 'POST') return checkinRequest(db, me, sid, await body());
+    if (m[2] && method === 'POST') {
+      const r = await first(db, 'SELECT id, status FROM checkin_requests WHERE id = ? AND student_id = ?', m[2], sid);
+      if (!r) throw new HttpError(404, 'Solicitação não encontrada.');
+      if (r.status !== 'pending') throw new HttpError(409, r.status === 'confirmed' ? 'O professor já confirmou esta presença.' : 'Esta solicitação não está mais pendente.');
+      const at = checkinStamp();
+      const res = await db.batch([
+        db.prepare("UPDATE checkin_requests SET status = 'cancelled', decided_at = ? WHERE id = ? AND status = 'pending'").bind(at, r.id),
+        audit(db, 'checkin_cancelled', { target: ['student', sid], detail: { conta: me.id, solicitacao: r.id } },
+          { where: "EXISTS (SELECT 1 FROM checkin_requests WHERE id = ? AND status = 'cancelled' AND decided_at = ?)", params: [r.id, at] })
+      ]);
+      if (!res[0].meta.changes) throw new HttpError(409, 'O professor acabou de decidir esta solicitação. Atualize a tela.');
+      return json(await checkinPortalView(db, sid));
+    }
+    throw new HttpError(405, 'Método não permitido.');
+  }
+
   // ----- Diário de Aulas: só registros PUBLICADOS de aulas em que ESTE aluno tem presença registrada -----
   if ((m = path.match(/^\/api\/portal\/students\/([^/]+)\/journal(?:\/([^/]+))?$/)) && method === 'GET') {
     const sid = me.students.some(s => s.id === m[1]) ? m[1] : null;
@@ -709,6 +739,83 @@ async function portalRoute(req, db, path, method, body, ctx) {
   }
 
   throw new HttpError(404, 'Rota não encontrada.');
+}
+
+// ---------- Check-in pelo Portal (migração 007) ----------
+// Regra aprovada (16/11/2026): o aluno pode SOLICITAR qualquer aula não cancelada da grade de HOJE, de 30 min antes do início até o
+// fim. Não existe matrícula em turma; o controle é a decisão do professor. Ponto único: checkinWindow (trocar aqui quando houver matrícula).
+const CHECKIN_BEFORE_MIN = 30, CHECKIN_DAY_MAX = 20;
+const checkinSeen = new WeakSet();
+async function hasCheckin(db) {
+  if (checkinSeen.has(db)) return true;
+  const r = await first(db, "SELECT 1 x FROM sqlite_master WHERE type = 'table' AND name = 'checkin_requests'");
+  if (r) checkinSeen.add(db);
+  return !!r;
+}
+// Hora atual no fuso da academia, em minutos (o mesmo relógio de todayStr).
+function nowMinutes() {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: TZ, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date()).map(x => [x.type, x.value]));
+  return Number(p.hour) * 60 + Number(p.minute);
+}
+// Carimbo único da decisão: a escrita principal e a auditoria do mesmo batch se reconhecem por ele.
+const checkinStamp = () => new Date().toISOString().replace('Z', '') + String(Math.floor(Math.random() * 1e3)).padStart(3, '0') + 'Z';
+const checkinSlotOf = it => it.class_id ? 'c:' + it.class_id : 'l:' + it.id;
+const hhmm = m => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+function checkinWindow(it, now = nowMinutes()) {
+  const s = minutes(it.start_time), e = minutes(it.end_time);
+  if (it.status === 'cancelled') return { open: false, phase: 'cancelada' };
+  if (now < s - CHECKIN_BEFORE_MIN) return { open: false, phase: 'em_breve', opens_at: hhmm(Math.max(0, s - CHECKIN_BEFORE_MIN)) };
+  if (now > e) return { open: false, phase: 'encerrada' };
+  return { open: true, phase: now < s ? 'aberta' : 'em_andamento' };
+}
+// Aulas de hoje do ponto de vista do aluno. Mesma projeção fechada do Portal: sem lista de alunos, contagem, tema ou motivo de cancelamento.
+async function checkinSlots(db, sid) {
+  const today = todayStr(), A = await agenda(db, today, today), now = nowMinutes();
+  const [attended, reqs] = await Promise.all([portalAttendedSet(db, sid, today, today),
+    all(db, 'SELECT * FROM checkin_requests WHERE student_id = ? AND date = ? ORDER BY requested_at', sid, today)]);
+  const names = new Map((await all(db, 'SELECT id, name FROM classes')).map(c => [c.id, c.name]));
+  return A.items.filter(it => it.date === today).map(it => {
+    const slot = checkinSlotOf(it), w = checkinWindow(it, now);
+    const mine = reqs.filter(r => r.slot === slot), last = mine[mine.length - 1] || null;
+    return { slot, class_id: it.class_id || null, lesson_id: it.id || null, name: (it.class_id && names.get(it.class_id)) || 'Aula avulsa',
+      start_time: it.start_time, end_time: it.end_time, modality: it.modality ?? null, instructor: it.instructor_name ?? null,
+      cancelled: it.status === 'cancelled', ...w, attended: !!(it.id && attended.has(it.id)), request: last };
+  });
+}
+const checkinPick = r => r && portalPick(r, ['id', 'date', 'name', 'start_time', 'end_time', 'status', 'requested_at', 'decided_at']);
+async function checkinPortalView(db, sid) {
+  const today = todayStr(), slots = await checkinSlots(db, sid);
+  const hist = await all(db, `SELECT * FROM checkin_requests WHERE student_id = ? AND date >= ? ORDER BY requested_at DESC LIMIT 20`, sid, addDays(today, -30));
+  return {
+    today, now: hhmm(nowMinutes()), window_before_min: CHECKIN_BEFORE_MIN,
+    slots: slots.map(s => ({ ...portalPick(s, ['slot', 'name', 'start_time', 'end_time', 'modality', 'instructor', 'cancelled', 'open', 'phase', 'opens_at', 'attended']), request: checkinPick(s.request) })),
+    // Pendente de um dia que já passou: aparece como "expirada" (nenhum dado muda; o professor ainda pode decidir pela equipe).
+    history: hist.map(r => ({ ...checkinPick(r), status: r.status === 'pending' && r.date < today ? 'expired' : r.status }))
+  };
+}
+async function checkinRequest(db, me, sid, b) {
+  const slotIn = typeof b.slot === 'string' && b.slot.length <= 80 ? b.slot : bad('Aula inválida.');
+  const s = (await checkinSlots(db, sid)).find(x => x.slot === slotIn);
+  if (!s) throw new HttpError(404, 'Aula não encontrada na agenda de hoje.');
+  if (s.cancelled) throw new HttpError(409, 'Esta aula foi cancelada.');
+  if (s.attended) throw new HttpError(409, 'Sua presença nesta aula já está registrada.');
+  if (s.request && ['pending', 'confirmed'].includes(s.request.status)) return json(await checkinPortalView(db, sid));   // pedir de novo não duplica
+  if (s.phase === 'em_breve') throw new HttpError(409, `O check-in desta aula abre às ${s.opens_at}.`);
+  if (!s.open) throw new HttpError(409, 'Esta aula já terminou. Fale com o professor para registrar a presença.');
+  const n = (await first(db, 'SELECT count(*) n FROM checkin_requests WHERE student_id = ? AND date = ?', sid, todayStr())).n;
+  if (n >= CHECKIN_DAY_MAX) throw new HttpError(429, 'Muitas solicitações hoje. Fale com o professor.');
+  const id = uuid();
+  try {
+    await db.batch([
+      db.prepare(`INSERT INTO checkin_requests (id, student_id, account_id, date, class_id, lesson_id, slot, name, start_time, end_time) VALUES (?,?,?,?,?,?,?,?,?,?)`)
+        .bind(id, sid, me.id, todayStr(), s.class_id, s.lesson_id, s.slot, s.name, s.start_time, s.end_time),
+      audit(db, 'checkin_requested', { target: ['student', sid], detail: { conta: me.id, solicitacao: id } })
+    ]);
+  } catch (e) {
+    // Outra aba ou outro toque criou a mesma solicitação no mesmo instante: o índice único segurou; devolve a que existe.
+    if (!/UNIQUE/.test(String(e && e.message))) throw e;
+  }
+  return json(await checkinPortalView(db, sid), 201);
 }
 
 // ---------- Portal do Aluno: projeções de leitura (P4) ----------
@@ -1491,6 +1598,11 @@ async function route(req, env, url, ctx) {
       throw new HttpError(403, `Só o administrador altera ou exclui ${what} de outra pessoa ou com ${OWN_DAYS} dias ou mais.`);
     }
   };
+  // Check-in pelo portal: confirmar ou recusar altera a chamada daquela aula, então segue a mesma regra (mensagem própria).
+  const ownRecentGuard = async (L, acao) => {
+    try { await ownRecent(L.created_by, L.created_at, 'chamadas', acao, ['lesson', L.id]); }
+    catch (e) { if (e instanceof HttpError && e.status === 403) throw new HttpError(403, 'A chamada desta aula foi aberta por outra pessoa da equipe. Só o administrador ou quem a abriu decide as solicitações dela.'); throw e; }
+  };
   let m;
 
   if (path === '/api/me' && method === 'GET') return json({ me, settings: await getSettings(db) });
@@ -1928,6 +2040,72 @@ async function route(req, env, url, ctx) {
         db.prepare('DELETE FROM lessons WHERE id = ?').bind(m[1])]);
       return json({ ok: true });
     }
+  }
+
+  // ---------- check-in pelo portal (migração 007): a equipe confirma ou recusa ----------
+  // Quem decide: a MESMA regra de alterar a chamada (autor da chamada há menos de OWN_DAYS dias, ou administrador). Aula ainda sem
+  // chamada: qualquer pessoa da equipe, que passa a ser a autora da chamada aberta pela confirmação (como na tela de Check-in).
+  if (path === '/api/checkin/requests' || /^\/api\/checkin\/requests\/[0-9a-f-]{36}\/(confirm|reject)$/.test(path)) {
+    if (!(await hasCheckin(db))) throw new HttpError(501, 'O check-in pelo portal ainda não está disponível nesta instalação.');
+    const lessonOfReq = async r => r.lesson_id ? first(db, 'SELECT id, class_id, date, created_by, created_at, roll_called FROM lessons WHERE id = ?', r.lesson_id)
+      : r.class_id ? first(db, 'SELECT id, class_id, date, created_by, created_at, roll_called FROM lessons WHERE class_id = ? AND date = ?', r.class_id, r.date) : null;
+    const canDecide = L => me.role === 'admin' || !L || (L.created_by === me.id && Date.now() - Date.parse(L.created_at) < OWN_DAYS * 864e5);
+    if (path === '/api/checkin/requests') {
+      if (method !== 'GET') throw new HttpError(405, 'Método não permitido.');
+      const day = url.searchParams.get('date') || todayStr();
+      if (!isDate(day)) bad('Data inválida.');
+      const rows = await all(db, `SELECT r.id, r.student_id, r.date, r.class_id, r.lesson_id, r.slot, r.name, r.start_time, r.end_time, r.status, r.requested_at, r.decided_at,
+        s.name student_name, s.nickname, s.belt, s.degrees, st.name decided_by_name, a.kind account_kind
+        FROM checkin_requests r JOIN students s ON s.id = r.student_id LEFT JOIN staff st ON st.id = r.decided_by LEFT JOIN portal_accounts a ON a.id = r.account_id
+        WHERE r.date = ? AND r.status IN ('pending', 'confirmed', 'rejected') ORDER BY r.requested_at LIMIT 300`, day);
+      const lessons = new Map();
+      for (const r of rows) { const k = r.lesson_id || r.slot; if (!lessons.has(k)) lessons.set(k, await lessonOfReq(r)); r.can_decide = r.status === 'pending' && canDecide(lessons.get(k)); r.lesson_id = r.lesson_id || (lessons.get(k) || {}).id || null; }
+      return json({ date: day, items: rows });
+    }
+    if (method !== 'POST') throw new HttpError(405, 'Método não permitido.');
+    const [, rid, action] = path.match(/^\/api\/checkin\/requests\/([0-9a-f-]{36})\/(confirm|reject)$/);
+    const r = await first(db, 'SELECT * FROM checkin_requests WHERE id = ?', rid);
+    if (!r) throw new HttpError(404, 'Solicitação não encontrada.');
+    const done = { confirmed: 'Esta presença já foi confirmada.', rejected: 'Esta solicitação já foi recusada.', cancelled: 'O aluno cancelou esta solicitação.' };
+    if (r.status !== 'pending') throw new HttpError(409, done[r.status]);
+    if (r.date > todayStr()) bad('Aula futura não pode ter presença.');
+    let L = await lessonOfReq(r);
+    if (r.lesson_id && !L) throw new HttpError(409, 'A aula desta solicitação foi excluída.');
+    if (L) await ownRecentGuard(L, 'checkin_decide');
+    const at = checkinStamp(), won = { where: 'EXISTS (SELECT 1 FROM checkin_requests WHERE id = ? AND status = ? AND decided_by = ? AND decided_at = ?)' };
+    if (action === 'reject') {
+      const res = await db.batch([
+        db.prepare("UPDATE checkin_requests SET status = 'rejected', decided_by = ?, decided_at = ? WHERE id = ? AND status = 'pending'").bind(me.id, at, rid),
+        audit(db, 'checkin_rejected', { actor: me.id, target: ['student', r.student_id], detail: { solicitacao: rid, aula: L ? L.id : null } }, { ...won, params: [rid, 'rejected', me.id, at] })
+      ]);
+      if (!res[0].meta.changes) throw new HttpError(409, 'Outra pessoa decidiu esta solicitação agora há pouco. A tela foi atualizada.');
+      return json({ ok: true, status: 'rejected' });
+    }
+    // Confirmar. Aula cancelada não recebe presença (mesma regra da chamada; presença já registrada nunca é apagada por isso).
+    const realized = !!L && (L.roll_called === 1 || (await first(db, 'SELECT 1 x FROM attendance WHERE lesson_id = ? LIMIT 1', L.id)));
+    if (!realized && await hasAgendaExt(db) && await activeException(db, L ? L.id : null, r.class_id, r.date)) throw new HttpError(409, 'Esta aula está cancelada. Restaure a aula na Agenda antes de confirmar.');
+    if (!L) {
+      // Aula prevista sem chamada: a confirmação abre a chamada pela regra existente (saveLesson). Outra confirmação simultânea pode ter
+      // aberto a mesma chamada: o 409 de duplicidade da turma no dia leva a usar a que já existe.
+      try { await saveLesson(db, me, { class_id: r.class_id, date: r.date, student_ids: [], technique_ids: [], roll_called: false }, null); }
+      catch (e) { if (!(e instanceof HttpError && e.status === 409 && /chamada desta turma/.test(e.message))) throw e; }
+      L = await lessonOfReq(r);
+      if (!L) throw new HttpError(409, 'Não foi possível abrir a chamada desta aula. Tente de novo.');
+      await ownRecentGuard(L, 'checkin_decide');
+    }
+    const p = [rid, 'confirmed', me.id, at], wonSql = won.where;
+    // Tudo num batch (transação): a solicitação muda de pendente para confirmada UMA vez; só quem fez essa mudança grava a presença,
+    // o marcador de chamada e "vista em aula" das técnicas. A chave (aula, aluno) de attendance segura qualquer sobra.
+    const res = await db.batch([
+      db.prepare("UPDATE checkin_requests SET status = 'confirmed', decided_by = ?, decided_at = ?, lesson_id = ? WHERE id = ? AND status = 'pending'").bind(me.id, at, L.id, rid),
+      db.prepare(`INSERT OR IGNORE INTO attendance (lesson_id, student_id) SELECT ?, ? WHERE ${wonSql}`).bind(L.id, r.student_id, ...p),
+      db.prepare(`UPDATE lessons SET roll_called = 1 WHERE id = ? AND ${wonSql}`).bind(L.id, ...p),
+      db.prepare(`INSERT INTO skills (student_id, technique_id, level, updated_by) SELECT ?, t.technique_id, 1, ? FROM lesson_techniques t WHERE t.lesson_id = ? AND ${wonSql}
+        ON CONFLICT (student_id, technique_id) DO UPDATE SET level = 1, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), updated_by = excluded.updated_by WHERE skills.level < 1`).bind(r.student_id, me.id, L.id, ...p),
+      audit(db, 'checkin_confirmed', { actor: me.id, target: ['student', r.student_id], detail: { solicitacao: rid, aula: L.id } }, { where: wonSql, params: p })
+    ]);
+    if (!res[0].meta.changes) throw new HttpError(409, 'Outra pessoa decidiu esta solicitação agora há pouco. A tela foi atualizada.');
+    return json({ ok: true, status: 'confirmed', lesson: await lessonOut(db, L.id) });
   }
 
   // ---------- técnicas ----------

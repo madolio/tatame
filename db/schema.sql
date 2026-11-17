@@ -397,4 +397,29 @@ CREATE TABLE IF NOT EXISTS lesson_journal_techniques (
   PRIMARY KEY (lesson_id, technique_id)
 );
 
+-- ---------- Check-in pelo Portal do Aluno (migração 007) ----------
+--
+-- Uma solicitação NÃO é presença: a presença oficial continua só em attendance, gravada pela equipe (chamada ou confirmação).
+-- A aula é identificada pela turma da grade + data (aula prevista) ou pela aula gravada; `slot` é essa chave.
+CREATE TABLE IF NOT EXISTS checkin_requests (
+  id TEXT PRIMARY KEY,
+  student_id TEXT NOT NULL REFERENCES students (id) ON DELETE CASCADE,
+  account_id TEXT REFERENCES portal_accounts (id) ON DELETE SET NULL,
+  date TEXT NOT NULL CHECK (date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
+  class_id TEXT REFERENCES classes (id) ON DELETE SET NULL,
+  lesson_id TEXT REFERENCES lessons (id) ON DELETE SET NULL,
+  slot TEXT NOT NULL CHECK (length(slot) BETWEEN 1 AND 80),
+  name TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 120),
+  start_time TEXT NOT NULL CHECK (start_time GLOB '[0-2][0-9]:[0-5][0-9]'),
+  end_time TEXT NOT NULL CHECK (end_time GLOB '[0-2][0-9]:[0-5][0-9]'),
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'confirmed', 'rejected', 'cancelled')),
+  requested_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  decided_by TEXT REFERENCES staff (id) ON DELETE SET NULL,
+  decided_at TEXT,
+  CHECK (status = 'pending' OR decided_at IS NOT NULL)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS checkin_requests_open ON checkin_requests (student_id, slot) WHERE status IN ('pending', 'confirmed');
+CREATE INDEX IF NOT EXISTS checkin_requests_day ON checkin_requests (date, status);
+CREATE INDEX IF NOT EXISTS checkin_requests_student ON checkin_requests (student_id, requested_at);
+
 INSERT OR IGNORE INTO settings (key, value) VALUES ('academy_name', NULL), ('setup_done', '0');

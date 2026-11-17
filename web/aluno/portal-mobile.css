@@ -1,0 +1,22 @@
+/* Portal do Aluno: ajustes de celular que não são do Check-in. Arquivo próprio porque portal.css está na lista offline da PWA do
+   portal (mudá-lo exige subir a versão do cache, decisão do dono da PWA). Na integração, estas regras podem ir para portal.css. */
+
+/* ---------- Menu inferior com 7 abas (aluno) ou 8 (responsável) ----------
+   Todas as abas continuam visíveis, com o rótulo inteiro: em vez de diminuir a letra ou cortar a palavra, usa a largura condensada
+   da própria Archivo (eixo wdth, já carregado e usado nos títulos do portal). Em 360px: 7 abas = 51px e 8 abas = 45px cada. */
+@media (max-width: 899px) {
+  .nav.many a { min-width: 0; padding: 0; }
+  .nav.many a span { display: block; max-width: 100%; font-size: 11px; font-stretch: 75%; letter-spacing: 0; white-space: nowrap; overflow: hidden; }
+  .nav.many a svg { width: 21px; height: 21px; }
+  /* Foco do teclado: anel por dentro da aba (a barra encosta nas bordas da tela e cortaria o anel de fora). */
+  .nav a:focus-visible { outline: 2px solid var(--red); outline-offset: -4px; border-radius: 10px; }
+}
+@media (max-width: 340px) { .nav.many a span { font-size: 10.5px; font-stretch: 62.5%; } }
+
+/* ---------- Listas de aulas (Início "Próximas aulas", Diário) ----------
+   Nome e horário dividem a linha quando cabem. Nome mais longo: o horário desce para a linha de baixo e o nome usa a largura toda,
+   quebrando em até três linhas (o nome da turma tem no máximo 60 caracteres: cabe inteiro mesmo em 320px), sem nunca empurrar a largura da tela. O horário nunca é cortado. */
+.lesson > .grow, .j-card > .grow { flex: 1; min-width: 0; }
+.l-top { flex-wrap: wrap; align-items: baseline; column-gap: 10px; row-gap: 0; min-width: 0; }
+.l-top b { flex: 1 1 auto; min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
+.l-top .time { flex: none; }

@@ -55,6 +55,9 @@ export const RULES = {
   lesson_journal: { columns: { lesson_id: 'keep', content: REDACTED, objective: ifSet('objective', REDACTED), guidance: ifSet('guidance', REDACTED), movements: "'[]'",
     published: 'keep', published_at: 'keep', created_by: 'keep', created_at: 'keep', updated_by: 'keep', updated_at: 'keep' } },
   lesson_journal_techniques: { columns: { lesson_id: 'keep', technique_id: 'keep' } },
+  // 007 (Check-in pelo Portal): ids, datas, horários e situação. O nome é a cópia do nome da turma (mesmo tratamento de classes.name).
+  checkin_requests: { columns: { id: 'keep', student_id: 'keep', account_id: 'keep', date: 'keep', class_id: 'keep', lesson_id: 'keep', slot: 'keep', name: 'scan',
+    start_time: 'keep', end_time: 'keep', status: 'keep', requested_at: 'keep', decided_by: 'keep', decided_at: 'keep' } },
   student_instructors: { columns: { id: 'keep', student_id: 'keep', staff_id: 'keep', since: 'keep', ended_at: 'keep', created_by: 'keep', created_at: 'keep' } },
   attendance: { columns: { lesson_id: 'keep', student_id: 'keep' } },
   techniques: { columns: { id: 'keep', name: 'scan', category: 'keep', min_belt: 'keep', difficulty: 'keep', description: 'scan', active: 'keep' } },

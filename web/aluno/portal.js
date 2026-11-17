@@ -166,6 +166,12 @@
     sub: c => routeArg() ? 'O que o professor registrou desta aula.' : c.me.students.length > 1 ? `Aulas em que ${esc(c.student.name.split(' ')[0])} esteve, com o que foi trabalhado.` : 'O que foi trabalhado nas aulas em que você esteve.',
     render: c => routeArg() ? journalDetail(c, routeArg()) : journalView(c) };
   const NAV = ['inicio', 'agenda', 'diario', 'presenca', 'progresso', 'perfil'];
+  // Telas em arquivos próprios (ex.: aluno/checkin.js, carregado logo depois deste) se registram aqui: tela, ícone e posição na
+  // navegação. Recebem o mesmo contexto das outras telas ({ student, me, api }); toda regra de acesso continua no servidor.
+  window.TatamePortal = Object.freeze({
+    addView(key, view, icon, after) { if (VIEWS[key]) return; VIEWS[key] = view; ICON[key] = icon; NAV.splice(NAV.indexOf(after) + 1, 0, key); },
+    isCurrent: (c, key) => route() === key && !stale(c)
+  });
 
   // ---------- Diário de aulas (Portal) ----------
   // O servidor só devolve registros PUBLICADOS de aulas em que este aluno tem presença. Blocos de 180 dias, do mais recente.
