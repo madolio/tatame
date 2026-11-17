@@ -139,6 +139,7 @@ VIEWS.checkin = () => ({
         <div id="ck-classes" class="ck-classes" role="listbox" aria-label="Aulas de hoje"></div>
       </section>
       <section class="ck-col-main" aria-labelledby="ck-h-search">
+        <div id="ck-reqs" aria-live="polite"></div>
         <div class="ck-panel">
           <div id="ck-head" class="ck-head"></div>
           <div id="ck-flash" aria-live="polite"></div>
@@ -167,12 +168,13 @@ VIEWS.checkin = () => ({
     };
     ckPaint();
     if (!CK.data || Date.now() - CK.loadedAt > 60000) ckLoad(true); else ckLoadLesson();
+    ckLoadReqs();
     if (matchMedia('(min-width: 900px)').matches) setTimeout(() => q.focus(), 30);
   }
 });
 const ckOn = () => route()[0] === 'checkin' && $('#ck-classes');
 function ckFocus() { const q = $('#ck-q'); if (q && matchMedia('(min-width: 900px)').matches) q.focus(); }
-function ckPaint() { if (!ckOn()) return; ckPaintNow(); ckPaintClasses(); ckPaintHead(); ckPaintFlash(); ckPaintResults(); ckPaintPresent(); }
+function ckPaint() { if (!ckOn()) return; ckPaintNow(); ckPaintReqs(); ckPaintClasses(); ckPaintHead(); ckPaintFlash(); ckPaintResults(); ckPaintPresent(); }
 function ckPaintNow() {
   const el = $('#ck-now'); if (!el) return;
   const p = Object.fromEntries(TZ_FMT.formatToParts(new Date()).map(x => [x.type, x.value]));
@@ -186,9 +188,10 @@ function ckPaintClasses() {
   const items = ckItems();
   if (!items.length) { box.innerHTML = `<div class="ck-msg">${I('calendar', 18)}<div><b>Nenhuma aula hoje</b><span>A grade não tem horário para hoje. Crie uma aula na Agenda para registrar presença.</span></div><a class="btn ghost sm" href="#aulas">Abrir Agenda</a></div>`; return; }
   box.innerHTML = items.map(it => {
-    const st = ckState(it), on = ckKey(it) === CK.sel, n = ckCount(it);
+    const st = ckState(it), on = ckKey(it) === CK.sel, n = ckCount(it), pend = ckPendingOf(it).length;
     const meta = [MOD[it.modality], it.instructor_name && esc(it.instructor_name)].filter(Boolean).join(' · ');
     return `<button class="ck-class ${on ? 'on' : ''} s-${st.k}" data-act="ck-pick" data-key="${esc(ckKey(it))}" role="option" aria-selected="${on}">
+      ${pend ? `<span class="ck-pend" title="${pend} solicitaç${pend === 1 ? 'ão pendente' : 'ões pendentes'} do portal">${pend}</span>` : ''}
       <span class="ck-time"><b>${it.start_time}</b><span>${it.end_time}</span></span>
       <span class="ck-cinfo"><b class="ellipsis">${esc(it.name)}</b><span class="ck-cmeta ellipsis">${meta}</span>
         <span class="ck-status s-${st.k}" data-ck-clock="${esc(ckKey(it))}">${st.t}</span></span>
@@ -321,3 +324,77 @@ setInterval(() => {
   ckPaintNow();
   for (const el of $$('[data-ck-clock]')) { const it = ckItems().find(x => ckKey(x) === el.dataset.ckClock); if (it) { const st = ckState(it); el.textContent = st.t; el.className = `ck-status s-${st.k}`; } }
 }, 30000);
+
+// =====================================================================
+// Solicitações do Portal do Aluno (migração 007): o aluno avisa que chegou; a equipe confirma ou recusa.
+// A tela só mostra e envia: quem pode decidir (can_decide), duplicidade e concorrência são do servidor
+// (GET /api/checkin/requests, POST /api/checkin/requests/:id/confirm|reject). Sem a migração (501), o painel não aparece.
+// =====================================================================
+const CKR = { items: null, off: false, err: '', busy: '', note: null, timer: null };
+const ckPendingOf = it => (CKR.items || []).filter(r => r.status === 'pending' && (it.class_id ? r.slot === 'c:' + it.class_id : r.slot === 'l:' + it.id));
+const ckWhen = iso => { try { return new Intl.DateTimeFormat('pt-BR', { timeZone: TZ, hour: '2-digit', minute: '2-digit' }).format(new Date(iso)); } catch { return ''; } };
+const ckAgo = iso => { const m = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60000)); return m < 1 ? 'agora' : m < 60 ? `há ${m} min` : `às ${ckWhen(iso)}`; };
+
+async function ckLoadReqs() {
+  if (CKR.off) return;
+  try { const r = await api('GET', '/api/checkin/requests'); CKR.items = r.items; CKR.err = ''; }
+  catch (e) { if (e.status === 401) return; if (e.status === 501) { CKR.off = true; CKR.items = null; } else CKR.err = e.message; }
+  ckBadge();
+  if (ckOn()) { ckPaintReqs(); ckPaintClasses(); }
+}
+function ckBadge() {
+  const n = (CKR.items || []).filter(r => r.status === 'pending').length, el = $('[data-count=checkin]');
+  if (el) { el.textContent = n || ''; el.classList.toggle('due', n > 0); el.title = n ? `${n} solicitaç${n === 1 ? 'ão pendente' : 'ões pendentes'} do portal` : ''; }
+}
+function ckPaintReqs() {
+  const box = $('#ck-reqs'); if (!box) return;
+  if (CKR.off || !CKR.items) { box.innerHTML = CKR.err ? `<div class="ck-note bad">${I('alert', 15)} Solicitações do portal: ${esc(CKR.err)}</div>` : ''; return; }
+  const pend = CKR.items.filter(r => r.status === 'pending'), done = CKR.items.filter(r => r.status !== 'pending').sort((a, b) => String(b.decided_at).localeCompare(String(a.decided_at))).slice(0, 6);
+  const note = CKR.note && Date.now() - CKR.note.at < 8000 ? `<div class="ck-rq-note ${CKR.note.kind}" role="status">${I(CKR.note.kind === 'bad' ? 'alert' : 'check', 15)} ${esc(CKR.note.text)}</div>` : '';
+  const row = r => {
+    const busy = CKR.busy === r.id;
+    return `<div class="ck-rq ${busy ? 'busy' : ''}"><span class="avatar ck-av">${esc(initials(r.student_name))}</span>
+      <div class="ck-rq-info"><b class="ellipsis">${esc(r.student_name)}${r.nickname ? ` <span class="muted">“${esc(r.nickname)}”</span>` : ''}</b>
+        <span class="ck-rq-meta">${belt(r.belt, r.degrees)}<span class="ellipsis">${esc(r.name)} · ${r.start_time} · pediu ${ckAgo(r.requested_at)}${r.account_kind === 'guardian' ? ' · pelo responsável' : ''}</span></span></div>
+      ${r.can_decide ? `<div class="ck-rq-act"><button class="btn ghost sm ck-no" data-act="ck-req-no" data-id="${r.id}" ${CKR.busy ? 'disabled' : ''} aria-label="Recusar a solicitação de ${esc(r.student_name)}">${I('x', 15)}<span>Recusar</span></button>
+        <button class="btn sm ck-ok ${busy ? 'loading' : ''}" data-act="ck-req-ok" data-id="${r.id}" ${CKR.busy ? 'disabled' : ''} aria-label="Confirmar a presença de ${esc(r.student_name)}">${busy ? '' : I('check', 15)}<span>Confirmar</span></button></div>`
+        : '<span class="ck-rq-lock" title="Chamada aberta por outra pessoa da equipe">Só quem abriu a chamada</span>'}</div>`;
+  };
+  box.innerHTML = `<div class="ck-panel ck-rq-panel ${pend.length ? 'has' : ''}">
+      <div class="ck-label ck-label-row" style="margin-top:0"><span class="ck-rq-title">${pend.length ? '<span class="ck-rq-dot" aria-hidden="true"></span>' : ''}Solicitações do portal</span>
+        <span class="tag ${pend.length ? 'warn' : ''} num">${pend.length} pendente${pend.length === 1 ? '' : 's'}</span></div>
+      ${note}
+      ${pend.length ? `<div class="ck-rq-list">${pend.map(row).join('')}</div>` : '<div class="ck-empty sm"><span>Nenhum aluno aguardando. Quando alguém avisar pelo portal que chegou, aparece aqui para você confirmar.</span></div>'}
+      ${done.length ? `<details class="ck-rq-done"><summary>Decididas hoje (${CKR.items.length - pend.length})</summary>${done.map(r => `<div class="ck-rq-d"><span class="ellipsis"><b>${esc(r.student_name)}</b> · ${esc(r.name)} ${r.start_time}</span>
+        <span class="tag ${r.status === 'confirmed' ? 'good' : ''}">${r.status === 'confirmed' ? 'Confirmada' : 'Recusada'}${r.decided_by_name ? ` por ${esc(r.decided_by_name)}` : ''} às ${ckWhen(r.decided_at)}</span></div>`).join('')}</details>` : ''}
+    </div>`;
+}
+async function ckDecide(id, action) {
+  const r = (CKR.items || []).find(x => x.id === id); if (!r || CKR.busy) return;
+  if (action === 'reject' && !(await confirmBox('Recusar a solicitação?', `${r.student_name} verá no portal que a presença em ${r.name} (${r.start_time}) não foi confirmada.`, 'Recusar'))) return;
+  CKR.busy = id; ckPaintReqs();
+  try {
+    await api('POST', `/api/checkin/requests/${id}/${action}`);
+    CKR.note = { kind: action === 'confirm' ? 'good' : 'info', text: action === 'confirm' ? `Presença de ${r.student_name} confirmada em ${r.name}.` : `Solicitação de ${r.student_name} recusada.`, at: Date.now() };
+    if (action === 'confirm') { refresh().catch(() => {}); }
+  } catch (e) {
+    if (e.status === 401) return;
+    CKR.note = { kind: 'bad', text: e.message, at: Date.now() };
+  } finally {
+    CKR.busy = '';
+    await ckLoadReqs();
+    // A confirmação mexe na chamada: a lista de aulas e os presentes da aula escolhida são relidos do servidor.
+    if (ckOn()) await ckLoad(true);
+  }
+}
+Object.assign(ACT, {
+  'ck-req-ok': el => ckDecide(el.dataset.id, 'confirm'),
+  'ck-req-no': el => ckDecide(el.dataset.id, 'reject')
+});
+// Novas solicitações chegam sozinhas: a cada 15 s com a tela de Check-in aberta (e o contador da navegação a cada 60 s fora dela).
+let ckReqTick = 0;
+setInterval(() => {
+  if (!S.loaded || CKR.off || CKR.busy || document.visibilityState !== 'visible') return;
+  ckReqTick++;
+  if (ckOn() || ckReqTick % 4 === 1) ckLoadReqs();
+}, 15000);

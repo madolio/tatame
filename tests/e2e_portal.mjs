@@ -381,7 +381,7 @@ const homeOf = async id => (await portalGet(`/api/portal/students/${id}`, await 
 await step('família: responsável com dois filhos vê a tela Família; cards com os dados de cada um, separados', async () => {
   await page.click('.nav a[href="#/familia"]'); await page.waitForSelector('.kid h3');
   assert.match(await page.textContent('main.view h1'), /Minha família/);
-  assert.equal(await page.locator('.nav a').count(), 7, 'Família entra na navegação (com o Diário, 7 itens)');
+  assert.equal(await page.locator('.nav a').count(), 8, 'Família entra na navegação (com o Diário e o Check-in, 8 itens)');
   assert.equal(await page.locator('.kid').count(), 2);
   for (const id of [TEO, LU]) {
     const d = await homeOf(id), card = page.locator('.kid:has([data-id="' + id + '"])');
@@ -444,7 +444,7 @@ await step('família: responsável com um só filho não vê a tela Família', a
   await X.page.fill('#f-act [name=email]', 'pai@x.test'); await X.page.fill('#f-act [name=code]', inv.code);
   await X.page.fill('#f-act [name=password]', PW); await X.page.fill('#f-act [name=confirm]', PW); await X.page.click('#f-act button[type=submit]');
   await X.page.waitForSelector('.hero'); assert.equal(await X.page.locator('.nav a[href="#/familia"]').count(), 0);
-  assert.equal(await X.page.locator('.nav a').count(), 6);   // cinco seções da P5 + Diário
+  assert.equal(await X.page.locator('.nav a').count(), 7);   // cinco seções da P5 + Diário + Check-in
   await X.page.evaluate(() => { location.hash = '#/familia'; }); await X.page.waitForFunction(() => location.hash === '#/inicio');
   await X.ctx.close();
 });

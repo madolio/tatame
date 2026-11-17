@@ -137,7 +137,7 @@ console.log('\n-- 003 auditoria estruturada e último admin --');
   ok(NEW.every(c => acols().includes(c)) && trig().sort().join() === 'staff_keep_active_admin,staff_keep_active_admin_on_delete' && /ultimo_admin_ativo/.test(fails("UPDATE staff SET active = 0 WHERE id = 'adm1'") || '') && /ultimo_admin_ativo/.test(fails("DELETE FROM staff WHERE id = 'adm1'") || ''), 'a migração pode ser reaplicada depois da reversão (colunas e as duas travas de volta)');
 }
 
-// ---------- Cadeia 000 + 001 + 002 + 003 + 004 + 005 + 006 = db/schema.sql ----------
+// ---------- Cadeia 000 + 001 + 002 + 003 + 004 + 005 + 006 + 007 = db/schema.sql ----------
 console.log('\n-- cadeia de migrações --');
 {
   const fs = await import('node:fs');
@@ -165,7 +165,7 @@ console.log('\n-- cadeia de migrações --');
   for (const t of Object.keys(b)) assert.deepStrictEqual(a[t], b[t], 'diferença na tabela ' + t);
   assert.deepStrictEqual(a.$triggers, b.$triggers);
   ok(a.$triggers.map(t => t.name).join() === 'agenda_exc_restore_no_overlap,lessons_no_instructor_overlap_ins,lessons_no_instructor_overlap_upd,portal_links_immutable,portal_links_kind_ins,portal_links_no_unrevoke,staff_keep_active_admin,staff_keep_active_admin_on_delete', 'cadeia e schema.sql têm os mesmos oito triggers (2 do último admin da 003, 3 da agenda na 004 e 3 dos vínculos do portal na 005, texto idêntico)');
-  ok(true, 'cadeia 000..006 é idêntica a db/schema.sql (colunas, tipos, NOT NULL, defaults, CHECK, FKs, índices, triggers, dados-semente)');
+  ok(true, 'cadeia 000..007 é idêntica a db/schema.sql (colunas, tipos, NOT NULL, defaults, CHECK, FKs, índices, triggers, dados-semente)');
   ok(fs.readdirSync(root + 'db/migrations').every(f => !f.includes('.down.')), 'nenhum arquivo de reversão em db/migrations/');
   const base = makeD1(); base.load(root + 'db/migrations/000_base.sql');
   const hist = makeD1(); hist.raw.exec((await import('node:child_process')).execSync('git show 17f1fbd:db/schema.sql', { cwd: root, encoding: 'utf8' }));

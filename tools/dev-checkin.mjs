@@ -45,13 +45,28 @@ const marina = (await api('POST', '/api/staff', { name: 'Prof. Marina', email: P
 const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
 const wd = new Date(today + 'T00:00:00Z').getUTCDay();
 const addDays = (s, n) => { const d = new Date(s + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+const wdOf = s => new Date(s + 'T00:00:00Z').getUTCDay();
+const carlos = DB.raw.prepare('SELECT id FROM staff WHERE email = ?').get(ADMIN.email).id;
 
-const cls = async (name, st, en, modality, level, instructor_id) => (await api('POST', '/api/classes', { name, weekday: wd, start_time: st, end_time: en, modality, level, instructor_id })).id
-  || DB.raw.prepare('SELECT id FROM classes WHERE name = ? AND start_time = ?').get(name, st).id;
-const cManha = await cls('Fundamentos manhã', '07:00', '08:00', 'gi', 'iniciante');
-const cAlmoco = await cls('No-gi almoço', '12:15', '13:15', 'nogi', 'todos', marina);
-const cNoite = await cls('Fundamentos', '19:00', '20:00', 'gi', 'todos');
-const cAvanc = await cls('Avançado', '20:15', '21:30', 'gi', 'avancado', marina);
+// Grade da semana inteira (segunda a sábado). Nenhum professor tem duas turmas no mesmo horário.
+// [nome, dias da semana (0 = domingo), início, fim, modalidade, nível, professor, categorias de técnica da aula]
+const GRADE = [
+  ['Fundamentos manhã', [1, 2, 3, 4, 5], '07:00', '08:00', 'gi', 'iniciante', carlos, ['Fundamentos', 'Quedas', 'Defesas e saídas']],
+  ['No-gi almoço', [1, 3, 5], '12:15', '13:15', 'nogi', 'todos', marina, ['Controle', 'Finalizações']],
+  ['Kids', [2, 4], '18:00', '19:00', 'gi', 'kids', marina, ['Fundamentos']],
+  ['Fundamentos', [1, 3, 5], '19:00', '20:00', 'gi', 'todos', carlos, ['Fundamentos', 'Controle', 'Defesas e saídas']],
+  ['Guarda e raspagens', [2, 4], '19:30', '21:00', 'gi', 'todos', carlos, ['Guarda', 'Raspagens']],
+  ['Avançado', [1, 3, 5], '20:15', '21:30', 'gi', 'avancado', marina, ['Passagens', 'Costas', 'Finalizações']],
+  ['Open mat', [6], '10:00', '12:00', 'livre', 'todos', carlos, []]
+];
+const TURMAS = [];   // uma entrada por (turma, dia da semana)
+for (const [name, days, st, en, modality, level, instructor_id, cats] of GRADE)
+  for (const weekday of days) {
+    const id = (await api('POST', '/api/classes', { name, weekday, start_time: st, end_time: en, modality, level, instructor_id })).id
+      || DB.raw.prepare('SELECT id FROM classes WHERE name = ? AND weekday = ? AND start_time = ?').get(name, weekday, st).id;
+    TURMAS.push({ id, name, weekday, start: st, cats });
+  }
+const TECHS = DB.raw.prepare('SELECT id, name, category, min_belt FROM techniques WHERE active = 1 ORDER BY id').all();
 
 const PEOPLE = [
   ['Ana Souza', 'Aninha', '1995-03-10', 'azul', 2], ['Bruno Alves', '', '1990-07-15', 'roxa', 1], ['Camila Rocha', 'Cami', '1998-11-02', 'branca', 3],
@@ -72,17 +87,86 @@ for (const [name, nickname, birth_date, belt, degrees] of PEOPLE) {
 const tr = (await api('POST', '/api/students', { name: 'Renata Prado', birth_date: '1993-02-02', start_date: '2024-02-01' })).student.id;
 await api('PUT', `/api/students/${tr}`, { name: 'Renata Prado', birth_date: '1993-02-02', start_date: '2024-02-01', status: 'trancado' }).catch(() => {});
 
-// Oito semanas de histórico nas turmas de hoje (cada aluno com um "jeito" de frequentar).
-const pick = (arr, f) => arr.filter((_, i) => f(i));
-for (let w = 8; w >= 1; w--) {
-  const d = addDays(today, -7 * w);
-  await api('POST', '/api/lessons', { class_id: cManha, date: d, student_ids: pick(ids, i => i % 3 === 0 && (i + w) % 4 !== 0), technique_ids: [] });
-  await api('POST', '/api/lessons', { class_id: cNoite, date: d, student_ids: pick(ids, i => i % 2 === 1 && (i + w) % 5 !== 0), technique_ids: [] });
-  await api('POST', '/api/lessons', { class_id: cAvanc, date: d, instructor_id: marina, student_ids: pick(ids, i => [1, 3, 7, 8, 13].includes(i) && (i + w) % 3 !== 0), technique_ids: [] });
+// Crianças da turma Kids.
+const KIDS = [];
+for (const [name, nickname, birth_date, belt, degrees] of [['Teo Lima', '', '2015-05-02', 'cinza', 2], ['Luísa Lima', 'Lu', '2017-08-20', 'branca', 3], ['Pedro Henrique Dias', 'PH', '2016-03-14', 'amarela', 1]]) {
+  const id = (await api('POST', '/api/students', { name, nickname, birth_date, start_date: '2024-02-01' })).student.id;
+  DB.raw.prepare('UPDATE students SET belt = ?, degrees = ? WHERE id = ?').run(belt, degrees, id);
+  KIDS.push(id);
 }
-// Hoje: a aula da manhã já aconteceu, com presenças; a do almoço foi cancelada; as da noite estão por fazer.
-await api('POST', '/api/lessons', { class_id: cManha, date: today, student_ids: [ids[0], ids[3], ids[6], ids[9], ids[12]], technique_ids: [] });
-await api('POST', '/api/agenda/exceptions', { kind: 'cancel', class_id: cAlmoco, date: today, reason: 'Professora em competição' }).catch(e => console.warn('cancelamento de exemplo não criado:', e.message));
+
+// Henrique Madolio: 5 anos de jiu-jitsu, guardeiro, faixa branca com 4 graus, perto da azul.
+// Tempo e aulas na faixa já cumpridos; falta só o currículo (regra da branca: 70% das técnicas no nível 3 ou mais).
+const inicioHenrique = addDays(today, -365 * 5 - 1);
+const henrique = (await api('POST', '/api/students', { name: 'Henrique Madolio', nickname: 'Guardeiro', birth_date: '1985-06-15', start_date: inicioHenrique,
+  goals: 'Guardeiro master. Objetivo: faixa azul.' })).student.id;
+DB.raw.prepare('UPDATE students SET belt = ?, degrees = 4, belt_since = ?, degree_since = ?, imported_classes_belt = 480, imported_classes_degree = 40 WHERE id = ?')
+  .run('branca', inicioHenrique, addDays(today, -200), henrique);
+
+// Doze semanas de histórico em TODAS as turmas da grade. Cada aluno tem as turmas que frequenta e uma assiduidade.
+let seed = 20261116;
+const rnd = () => { seed = (seed * 1664525 + 1013904223) % 4294967296; return seed / 4294967296; };
+const adults = ids.map((id, i) => ({ id, p: 0.35 + (i % 5) * 0.1, likes: new Set(i % 3 === 0 ? ['Fundamentos manhã', 'Open mat'] : i % 3 === 1 ? ['Fundamentos', 'Avançado', 'No-gi almoço'] : ['Fundamentos', 'Guarda e raspagens', 'No-gi almoço', 'Open mat']) }));
+const goers = t => t.name === 'Kids'
+  ? KIDS.filter(() => rnd() < 0.8)
+  : [...adults.filter(a => a.likes.has(t.name) && rnd() < a.p).map(a => a.id),
+     ...(['Fundamentos', 'Guarda e raspagens', 'Open mat'].includes(t.name) && rnd() < 0.85 ? [henrique] : [])];
+const techsFor = t => { const pool = TECHS.filter(x => t.cats.includes(x.category)); return pool.length ? [...new Set([0, 1].map(() => pool[Math.floor(rnd() * pool.length)].id))] : []; };
+for (let d = addDays(today, -84); d < today; d = addDays(d, 1))
+  for (const t of TURMAS.filter(x => x.weekday === wdOf(d)))
+    await api('POST', '/api/lessons', { class_id: t.id, date: d, student_ids: goers(t), technique_ids: techsFor(t) });
+
+// Currículo do Henrique: guarda e raspagens no topo (nível 5), finalizações e controle bons; o resto ainda em evolução.
+const curr = TECHS.filter(t => t.min_belt === 'branca');
+const PRIO = ['Guarda', 'Raspagens', 'Finalizações', 'Controle'], prio = t => PRIO.includes(t.category) ? PRIO.indexOf(t.category) : PRIO.length;
+const ordem = [...curr].sort((a, b) => prio(a) - prio(b) || a.id - b.id);
+const dominadas = Math.round(curr.length * 0.62);
+const avaliacoes = ordem.map((t, i) => ({ technique_id: t.id, level: i >= dominadas ? 2 : ['Guarda', 'Raspagens'].includes(t.category) ? 5 : 3 }));
+for (let i = 0; i < avaliacoes.length; i += 20) await api('PUT', `/api/students/${henrique}/skills`, { items: avaliacoes.slice(i, i + 20) });
+
+// Hoje: a primeira aula do dia já aconteceu, com presenças; a segunda foi cancelada; as outras estão por fazer.
+const hoje = TURMAS.filter(t => t.weekday === wd).sort((a, b) => a.start.localeCompare(b.start));
+if (hoje[0]) await api('POST', '/api/lessons', { class_id: hoje[0].id, date: today, student_ids: [ids[0], ids[3], ids[6], ids[9], ids[12]], technique_ids: [] });
+if (hoje[1]) await api('POST', '/api/agenda/exceptions', { kind: 'cancel', class_id: hoje[1].id, date: today, reason: 'Professora em competição' }).catch(e => console.warn('cancelamento de exemplo não criado:', e.message));
+
+// A grade "existe" desde o início do histórico (data no fuso da academia: depois das 21h o UTC já é amanhã e a aula de hoje sumiria).
+DB.raw.prepare('UPDATE classes SET created_at = ?').run(addDays(today, -84) + 'T03:00:00.000Z');
+
+// ---------- Check-in pelo Portal (migração 007) ----------
+// Aula de demonstração que começa agora: a janela de check-in (30 min antes até o fim) está aberta a qualquer hora em que o servidor sobe.
+const nowMin = (() => { const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date()).map(x => [x.type, x.value])); return +p.hour * 60 + +p.minute; })();
+const hm = m => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+const demoStart = Math.max(0, Math.floor((nowMin - 10) / 5) * 5), demoEnd = Math.min(23 * 60 + 59, demoStart + 90);
+const demo = (await api('POST', '/api/classes', { name: 'Treino demo', weekday: wd, start_time: hm(demoStart), end_time: hm(demoEnd), modality: 'livre', level: 'todos', instructor_id: carlos })).id
+  || DB.raw.prepare("SELECT id FROM classes WHERE name = 'Treino demo'").get().id;
+DB.raw.prepare('UPDATE classes SET created_at = ? WHERE id = ?').run(today + 'T03:00:00.000Z', demo);
+
+// Contas do portal (senha fictícia, só deste servidor local).
+const PORTAL_PASS = 'aluno-local-123';
+const portalCall = async (m, p, b, cookie = '') => {
+  const r = await W.fetch(new Request(`http://localhost:${PORT}${p}`, { method: m, headers: { 'content-type': 'application/json', 'x-tatame': '1', cookie }, body: b ? JSON.stringify(b) : undefined }), env);
+  const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(`${p}: ${JSON.stringify(j)}`);
+  return { j, cookie: (r.headers.get('set-cookie') || '').split(';')[0] };
+};
+const conta = async (sid, kind, email, name) => {
+  const code = (await api('POST', `/api/students/${sid}/portal/invite`, { kind, email, name })).issued.code;
+  await portalCall('POST', '/api/portal/activate', { email, code, password: PORTAL_PASS, password_confirm: PORTAL_PASS }).catch(() => {});
+};
+await conta(henrique, 'student', 'henrique@tatame.local');
+await conta(ids[0], 'student', 'ana@tatame.local');
+await conta(ids[1], 'student', 'bruno@tatame.local');
+await api('POST', `/api/students/${KIDS[0]}/portal/invite`, { kind: 'guardian', email: 'familia@tatame.local', name: 'Carla Lima' });
+await conta(KIDS[1], 'guardian', 'familia@tatame.local', 'Carla Lima');
+// Dois alunos e uma responsável já avisaram que chegaram na aula de demonstração: o professor tem o que confirmar.
+for (const [email, sid] of [['ana@tatame.local', ids[0]], ['bruno@tatame.local', ids[1]], ['familia@tatame.local', KIDS[0]]]) {
+  const { cookie } = await portalCall('POST', '/api/portal/login', { email, password: PORTAL_PASS });
+  await portalCall('POST', `/api/portal/students/${sid}/checkin`, { slot: 'c:' + demo }, cookie).catch(e => console.warn('solicitação de exemplo não criada:', e.message));
+}
+
+const st = await api('GET', '/api/state');
+const h = st.students.find(s => s.id === henrique);
+console.log(`Henrique Madolio: faixa ${h.belt} ${h.degrees} graus · próximo: ${h.metrics.next && (h.metrics.next.to_belt || 'a definir')} · ${h.metrics.progress}% dos critérios · apto: ${h.metrics.ready ? 'sim' : 'não'}`);
+for (const c of h.metrics.criteria || []) console.log(`  ${c.met ? '✓' : '·'} ${c.label}: ${c.current} de ${c.target} ${c.unit}`);
 
 // ---------- servidor ----------
 const server = http.createServer(async (req, res) => {
@@ -100,6 +184,13 @@ Tatame LOCAL rodando (banco em memória; nada é enviado a produção ou staging
   Check-in .......... http://localhost:${PORT}/#checkin
     administrador: ${ADMIN.email}   senha: ${ADMIN.password}
     professora:    ${PROF2.email}     senha: ${PROF2.password}
+
+  Portal do Aluno ... http://localhost:${PORT}/aluno/#/checkin
+    Henrique:      henrique@tatame.local   senha: ${PORTAL_PASS}
+    Ana:           ana@tatame.local        senha: ${PORTAL_PASS}
+    responsável:   familia@tatame.local    senha: ${PORTAL_PASS}   (Teo e Luísa)
+
+  Aula de demonstração de hoje: ${hm(demoStart)}–${hm(demoEnd)} (check-in aberto agora)
 
 Para parar: Ctrl+C (os dados de exemplo são recriados na próxima vez).
 `));

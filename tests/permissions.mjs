@@ -103,6 +103,11 @@ const T = [
   ['GET', '/api/journal', null, [401, 'ok', 'ok']],
   ['GET', `/api/lessons/${lessonJournal.id}/journal`, null, [401, 'ok', 'ok']],
   ['PUT', `/api/lessons/${lessonJournal.id}/journal`, { content: 'Conteúdo da aula de teste.' }, [401, 403, 'ok']],
+  // Check-in pelo portal (007): lista e decisão são da equipe; regras de autoria, duplicidade e concorrência em tests/checkin_requests.mjs.
+  ['GET', '/api/checkin/requests', null, [401, 'ok', 'ok']],
+  ['POST', '/api/checkin/requests/00000000-0000-4000-8000-000000000000/confirm', null, [401, 404, 404]],
+  ['POST', '/api/checkin/requests/00000000-0000-4000-8000-000000000000/reject', null, [401, 404, 404]],
+  ['GET', `/api/portal/students/${stu.id}/checkin`, null, [401, 401, 401]],   // só a sessão do portal (cookie da equipe não serve)
   // Portal do Aluno (P3): administração pela equipe (sessão da equipe; o cookie do portal não serve aqui).
   ['GET', `/api/students/${stu.id}/portal`, null, [401, 'ok', 'ok']],
   ['POST', `/api/students/${stu.id}/portal/invite`, { kind: 'outro' }, [401, 400, 400]],
