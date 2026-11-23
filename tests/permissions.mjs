@@ -40,6 +40,14 @@ const promoByProf = (await call(prof, 'POST', `/api/students/${stuProf.id}/promo
 const tech = (await call(admin, 'POST', '/api/techniques', { name: 'Técnica da matriz', category: 'Guarda' })).body;
 const lead = (await call(admin, 'POST', '/api/crm/leads', { name: 'Lead Base', phone: '11 97777-0000', source: 'whatsapp' })).body.lead;   // CRM-02
 const leadDel = (await call(admin, 'POST', '/api/crm/leads', { name: 'Lead Para Excluir', email: 'excluir@x.com', source: 'site' })).body.lead;
+// CRM-04: funil e interações. NOW = data e hora locais da academia (como o campo datetime-local da tela).
+const NOW = (p => `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}`)(Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', hourCycle: 'h23',
+  year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }).formatToParts(new Date(Date.now() - 60e3)).map(x => [x.type, x.value])));
+const STG = n => `0c7a0000-0000-4000-8000-00000000000${n}`;
+const leadMove = (await call(admin, 'POST', '/api/crm/leads', { name: 'Lead Funil', phone: '11 97777-1111', source: 'site' })).body.lead;
+const leadLose = (await call(admin, 'POST', '/api/crm/leads', { name: 'Lead Perda', phone: '11 97777-2222', source: 'site' })).body.lead;
+const noteByAdmin = n => call(admin, 'POST', `/api/crm/leads/${leadMove.id}/interactions`, { kind: 'nota', body: `nota da matriz ${n}`, occurred_at: NOW }).then(r => r.body.interaction);
+const intAdmin = await noteByAdmin(1), intAdmin2 = await noteByAdmin(2);
 
 // ---------- tabela ----------
 // esperado: 'ok' = 2xx; número = status exato. Ordem: anônimo, professor, administrador.
@@ -122,6 +130,21 @@ const T = [
   ['POST', `/api/crm/leads/${lead.id}/archive`, { archived: false }, [401, 'skip', 'ok']],
   ['DELETE', '/api/crm/leads/00000000-0000-4000-8000-000000000000', null, [401, 403, 404]],
   ['DELETE', `/api/crm/leads/${leadDel.id}`, null, [401, 403, 'ok']],
+  // CRM-04: funil, perda e interações no dia a dia dos dois perfis. Interação de outra pessoa: o professor recebe 403 (autoria
+  // e prazo de 7 dias), o administrador altera. Movimentações automáticas ('sistema') não têm rota de edição.
+  ['GET', '/api/crm/funnel', null, [401, 'ok', 'ok']],
+  ['GET', '/api/crm/funnel?owner=x', null, [401, 400, 400]],
+  ['POST', `/api/crm/leads/${leadMove.id}/stage`, { stage_id: STG(2) }, [401, 'ok', 'skip']],
+  ['POST', `/api/crm/leads/${leadMove.id}/stage`, { stage_id: STG(3) }, [401, 'skip', 'ok']],
+  ['POST', `/api/crm/leads/${leadMove.id}/stage`, { stage_id: STG(6) }, [401, 400, 400]],
+  ['POST', `/api/crm/leads/${leadLose.id}/lose`, { category: 'preco' }, [401, 'ok', 'skip']],
+  ['POST', `/api/crm/leads/${leadLose.id}/lose`, { category: 'preco' }, [401, 'skip', 409]],
+  ['GET', `/api/crm/leads/${leadMove.id}/interactions`, null, [401, 'ok', 'ok']],
+  ['POST', `/api/crm/leads/${leadMove.id}/interactions`, { kind: 'ligacao', body: 'ligação da matriz', occurred_at: NOW }, [401, 'ok', 'ok']],
+  ['POST', `/api/crm/leads/${leadMove.id}/interactions`, { kind: 'sistema', body: 'x', occurred_at: NOW }, [401, 400, 400]],
+  ['PUT', `/api/crm/interactions/${intAdmin.id}`, { kind: 'nota', body: 'editada na matriz', occurred_at: NOW }, [401, 403, 'ok']],
+  ['DELETE', `/api/crm/interactions/${intAdmin2.id}`, null, [401, 403, 'ok']],
+  ['DELETE', '/api/crm/interactions/00000000-0000-4000-8000-000000000000', null, [401, 404, 404]],
   ['GET', '/api/nao-existe', null, [401, 404, 404]]
 ];
 const who = [['anônimo', ''], ['professor', prof], ['administrador', admin]];

@@ -388,6 +388,19 @@ const AFTER_KEYS = 'class_id,date,start_time,end_time,modality,instructor_id,rol
   ok(throws(() => V('crm_lead_updated', { actor: id, detail: { lead: id2, campos: ['phone', 'telefone_novo'] } }), /campos/), 'crm_lead_updated: só nomes de campo conhecidos');
   ok(throws(() => V('crm_lead_deleted', { detail: { lead: id2, interacoes: 0, tarefas: 0 } }), /ator/), 'crm_lead_deleted: exige ator');
   ok(!throws(() => V('action_denied', { actor: id, outcome: 'denied', detail: { acao: 'crm_lead_delete', motivo: 'requer_admin' } }), /./), 'action_denied aceita crm_lead_delete');
+  // CRM-04: funil, perda e interações (ids e domínios fechados; nunca o texto da interação nem o detalhe da perda)
+  ok(!throws(() => V('crm_lead_stage_moved', { actor: id, detail: { lead: id2, de: id, para: id2, reaberto: false } }), /./), 'crm_lead_stage_moved: lead, de, para e reaberto');
+  ok(throws(() => V('crm_lead_stage_moved', { actor: id, detail: { lead: id2, de: 'Novo', para: id2, reaberto: false } }), /de/), 'crm_lead_stage_moved: etapa só por id');
+  ok(!throws(() => V('crm_lead_lost', { actor: id, detail: { lead: id2, motivo: 'horario', etapa: id } }), /./), 'crm_lead_lost: motivo da lista e etapa anterior');
+  ok(throws(() => V('crm_lead_lost', { actor: id, detail: { lead: id2, motivo: 'mudou de cidade', etapa: id } }), /motivo/), 'crm_lead_lost: motivo livre recusado');
+  ok(throws(() => V('crm_lead_lost', { actor: id, detail: { lead: id2, motivo: 'preco', etapa: id, detalhe: 'caro' } }), /detalhe/), 'crm_lead_lost: detalhe livre recusado');
+  ok(!throws(() => V('crm_interaction_created', { actor: id, detail: { lead: id2, interacao: id, tipo: 'aula_experimental', aula: true } }), /./), 'crm_interaction_created: tipo e se tem aula');
+  ok(throws(() => V('crm_interaction_created', { actor: id, detail: { lead: id2, interacao: id, tipo: 'sistema', aula: false } }), /tipo/), 'crm_interaction_created: "sistema" não é tipo registrado pela equipe');
+  ok(throws(() => V('crm_interaction_created', { actor: id, detail: { lead: id2, interacao: id, tipo: 'nota', aula: false, texto: 'oi' } }), /texto/), 'crm_interaction_created: texto recusado');
+  ok(throws(() => V('crm_interaction_updated', { actor: id, detail: { lead: id2, interacao: id, campos: ['body', 'staff_id'] } }), /campos/), 'crm_interaction_updated: só campos editáveis');
+  ok(throws(() => V('crm_interaction_deleted', { detail: { lead: id2, interacao: id, tipo: 'nota' } }), /ator/), 'crm_interaction_deleted: exige ator');
+  ok(!throws(() => V('action_denied', { actor: id, outcome: 'denied', detail: { acao: 'crm_interaction_update', motivo: 'autoria_ou_prazo' } }), /./)
+    && !throws(() => V('action_denied', { actor: id, outcome: 'denied', detail: { acao: 'crm_interaction_delete', motivo: 'autoria_ou_prazo' } }), /./), 'action_denied aceita a edição e a exclusão de interação');
   const used = [...readFileSync(WORKER, 'utf8').matchAll(/audit\(db, '([a-z_]+)'/g)].map(m => m[1]);
   ok(used.length >= 30 && used.every(e => e in H.__EVENTS), `todo evento gravado pelo Worker está no catálogo (${new Set(used).size} eventos distintos nas chamadas)`);
   ok(!/INSERT INTO audit_log/.test(readFileSync(WORKER, 'utf8').replace(/const cols = 'INSERT INTO audit_log[^']*'/, '')), 'nenhum INSERT em audit_log fora do helper'); }

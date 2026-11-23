@@ -123,14 +123,16 @@ await step('busca no servidor (nome, trecho do telefone, e-mail), sem tirar o fo
   await p.fill('#crm-q', ''); await until(p, s => s.names.length === 50, 'busca limpa');
 });
 await step('filtros da API: etapa, responsável (comigo / sem responsável), origem e situação; Limpar filtros', async () => {
-  await p.selectOption('#crm-stage', { label: 'Aula experimental agendada' }); await until(p, onlyName('Carla Mendes'), 'etapa');
-  await p.selectOption('#crm-stage', ''); await p.selectOption('#crm-owner', 'eu'); await until(p, onlyName('Carla Mendes'), 'responsável: comigo');
+  // CRM-04: a etapa é filtrada pelas etapas com contadores (o seletor de etapa saiu).
+  await p.click('#crm-stages [data-act=crm-stage]:has-text("Aula experimental agendada")'); await until(p, onlyName('Carla Mendes'), 'etapa');
+  await p.click('#crm-stages [data-act=crm-stage][data-id=""]'); await p.selectOption('#crm-owner', 'eu'); await until(p, onlyName('Carla Mendes'), 'responsável: comigo');
   await p.selectOption('#crm-owner', 'nenhum'); await until(p, onlyName('Diego Rocha'), 'sem responsável');
   await p.selectOption('#crm-owner', ''); await p.selectOption('#crm-source', 'passou_na_porta'); await until(p, onlyName('Diego Rocha'), 'origem');
   await p.selectOption('#crm-source', ''); await p.selectOption('#crm-view', 'arquivados'); await until(p, s => s.empty === 'Nenhum interessado arquivado', 'arquivados');
   await p.selectOption('#crm-view', 'aberto'); await p.selectOption('#crm-source', 'indicacao'); await until(p, onlyName('Carla Mendes'), 'origem indicação');
   await p.click('#crm-results [data-act=crm-clear]'); await until(p, s => s.names.length === 50, 'filtros limpos');
-  assert.deepEqual(await p.$$eval('.crm-filters select', ss => ss.map(s => s.value)), ['aberto', '', '', ''], 'filtros não voltaram ao padrão');
+  assert.deepEqual(await p.$$eval('.crm-filters select', ss => ss.map(s => s.value)), ['aberto', '', ''], 'filtros não voltaram ao padrão');
+  assert.equal(await p.getAttribute('#crm-stages [data-act=crm-stage][data-id=""]', 'aria-pressed'), 'true', 'etapa não voltou para "Todas"');
 });
 await step('cadastro: validação clara, aviso de possível duplicidade (interessado e aluno) que não bloqueia', async () => {
   await p.click('.top [data-act=crm-new]'); await p.waitForSelector('#crm-form');
