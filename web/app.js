@@ -198,6 +198,11 @@ function renderReset(msg = '') {
 // =====================================================================
 const TABS = [['painel', 'Painel', 'home'], ['alunos', 'Alunos', 'users'], ['aulas', 'Agenda', 'calendar'], ['diario', 'Diário', 'edit'], ['tecnicas', 'Técnicas', 'book'], ['ajustes', 'Ajustes', 'gear']];
 const route = () => (location.hash.replace('#', '') || 'painel').split('/');
+// Alunos tem subabas (CRM, decisão D2 em docs/crm.md), cada uma com o próprio endereço: #alunos, #interessados e
+// #acompanhamento. As telas do CRM estão em web/crm.js; a barra inferior continua com 6 itens.
+const ALUNOS_TABS = [['alunos', 'Alunos'], ['interessados', 'Interessados'], ['acompanhamento', 'Acompanhamento']];
+const ALUNOS_ROUTES = ['aluno', 'interessados', 'interessado', 'acompanhamento'];
+const alunosTabs = cur => `<div class="tabs" role="tablist" aria-label="Alunos e interessados">${ALUNOS_TABS.map(([k, l]) => `<button data-act="alunos-tab" data-id="${k}" class="${cur === k ? 'on' : ''}" role="tab" aria-selected="${cur === k}">${l}</button>`).join('')}</div>`;
 // Desktop: sidebar com marca, navegação e conta. Mobile: só a navegação, como barra inferior.
 function renderShell() {
   $('#root').innerHTML = `<div class="shell"><aside class="side">
@@ -208,7 +213,7 @@ function renderShell() {
 }
 let lastRoute = '';
 function renderSide(r) {
-  $$('.nav a').forEach(a => { const on = a.dataset.tab === r || (r === 'aluno' && a.dataset.tab === 'alunos'); a.classList.toggle('on', on); if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+  $$('.nav a').forEach(a => { const on = a.dataset.tab === r || (ALUNOS_ROUTES.includes(r) && a.dataset.tab === 'alunos'); a.classList.toggle('on', on); if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
   const due = S.dashboard.todays.filter(c => !c.lesson).length;
   $('[data-count=alunos]').textContent = S.students.filter(s => s.status === 'ativo').length;
   const dc = $('[data-count=aulas]'); dc.textContent = due || ''; dc.classList.toggle('due', due > 0); dc.title = due ? `${due} chamada${due > 1 ? 's' : ''} pendente${due > 1 ? 's' : ''} hoje` : '';
@@ -388,13 +393,14 @@ VIEWS.alunos = () => {
   return {
     html: `<div class="top"><div><h1>Alunos</h1><div class="sub">${counts.ativos} ativos · ${counts.todos} cadastrados</div></div>
       <div class="row">${isAdmin() ? `<a class="icon-btn" href="/api/export/alunos.csv" download aria-label="Exportar planilha" title="Exportar CSV">${I('download', 18)}</a>` : ''}<button class="btn ghost sm" data-act="student-new">${I('plus', 15)} Novo aluno</button></div></div>
+    ${alunosTabs('alunos')}<div class="tab-body">
     <div class="toolbar">
       <div class="chips">${[['ativos', 'Ativos'], ['aptos', 'Aptos a graduar'], ['risco', 'Sem treinar 14+ dias'], ['inativos', 'Trancados/inativos'], ['todos', 'Todos']].map(([k, l]) => `<button class="chip ${f === k ? 'on' : ''}" data-act="stu-filter" data-id="${k}">${l} <span class="muted">${counts[k]}</span></button>`).join('')}</div>
       <div class="toolbar-r"><label class="search">${I('search', 15)}<input class="input" id="stu-q" placeholder="Buscar por nome ou apelido" value="${esc(S.ui.q)}" aria-label="Buscar aluno"></label>
         <select class="input" id="stu-belt" aria-label="Filtrar por faixa"><option value="">Todas as faixas</option>${BELTS.map(b => `<option value="${b}" ${S.ui.stuBelt === b ? 'selected' : ''}>${cap(b)}</option>`).join('')}</select></div>
     </div>
     <div class="thead"><span>Aluno</span><span>Faixa</span><span>Frequência</span><span>Última aula</span><span>Próxima graduação</span></div>
-    <div class="list" id="stu-list">${list.map(stuTableRow).join('') || `<div class="empty"><b>${S.students.length ? 'Nenhum aluno nesse filtro' : 'Nenhum aluno cadastrado'}</b>${S.students.length ? '' : 'Cadastre os alunos com faixa, graus e data da última graduação.'}</div>`}</div>`,
+    <div class="list" id="stu-list">${list.map(stuTableRow).join('') || `<div class="empty"><b>${S.students.length ? 'Nenhum aluno nesse filtro' : 'Nenhum aluno cadastrado'}</b>${S.students.length ? '' : 'Cadastre os alunos com faixa, graus e data da última graduação.'}</div>`}</div></div>`,
     after() {
       const qi = $('#stu-q');
       qi.oninput = () => { S.ui.q = qi.value; const pos = qi.selectionStart; render(); const n = $('#stu-q'); n.focus(); n.setSelectionRange(pos, pos); };
@@ -1017,6 +1023,7 @@ const ACT = {
   'filter-ready': () => { S.ui.stuFilter = 'aptos'; },
   'filter-risk': () => { S.ui.stuFilter = 'risco'; },
   'stu-filter': el => { S.ui.stuFilter = el.dataset.id; render(); },
+  'alunos-tab': el => { location.hash = el.dataset.id; },
   'student-new': () => { const w = sheet(`${sheetHead('Novo aluno')}${studentForm(null)}`); w.querySelector('#stu-form').classList.remove('card'); bindStudentForm(null); },
   'student-delete': async el => {
     const id = el.dataset.id;

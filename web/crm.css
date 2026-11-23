@@ -1,0 +1,80 @@
+/* TATAME — CRM (CRM-03): subabas Interessados e Acompanhamento em Alunos e a ficha do interessado.
+   Usa os tokens e componentes de app.css (lista em linhas, tag, card, abas, formulário). Aqui fica só o que é do CRM. */
+
+/* ---------- Busca e filtros: busca em cima e filtros embaixo (duas colunas no celular, lado a lado no desktop) ----------
+   Um seletor nativo tem a largura da opção mais longa ("Aula experimental agendada"): os quatro juntos não deixam espaço
+   para a busca na mesma linha, então ela fica sempre na própria linha. */
+.crm-toolbar { display: flex; flex-direction: column; gap: 10px; margin-bottom: 14px; }
+.crm-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+@media (min-width: 900px) {
+  .crm-toolbar .search { max-width: 420px; }
+  .crm-filters { display: flex; flex-wrap: wrap; gap: 8px; }
+  .crm-filters select.input { width: auto; max-width: 260px; }
+}
+
+/* ---------- Resultados ---------- */
+.crm-status { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 28px; margin-bottom: 4px; }
+#crm-results[aria-busy="true"] .crm-list, #crm-results[aria-busy="true"] .crm-status { opacity: .55; transition: opacity .2s; }
+.crm-skel .skeleton { height: 58px; margin-bottom: 8px; }
+.crm-empty-act { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 14px; }
+.crm-more { display: flex; justify-content: center; padding: 8px 0 4px; }
+.crm-more .btn { min-width: 180px; }
+
+/* Linha do interessado. Celular: um cartão com o nome em cima e duas linhas de dados (etapa, contato e origem; responsável e
+   atualização), sem tabela espremida. Desktop: uma coluna para cada, com cabeçalho (.crm-meta e .crm-l somem do layout). */
+.crm-thead { display: none; }
+.crm-row { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
+.crm-c-name { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.crm-c-name .grow { display: flex; flex-direction: column; min-width: 0; }
+.crm-c-name b { font-weight: 500; }
+.crm-meta { display: flex; flex-direction: column; gap: 4px; min-width: 0; padding-left: 46px; color: var(--muted); font-size: 12px; }
+.crm-l { display: flex; flex-wrap: wrap; align-items: center; min-width: 0; }
+.crm-l > span { max-width: 100%; }
+.crm-l > span + span::before { content: '·'; margin: 0 6px; color: var(--faint); }
+.crm-c-stage { display: inline-flex; flex-wrap: wrap; gap: 4px; margin-right: 8px; }
+.crm-l > .crm-c-stage + span::before { content: none; }
+@media (min-width: 900px) {
+  .crm-thead, .crm-row { grid-template-columns: minmax(0, 2fr) minmax(0, 1.5fr) minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1.1fr) minmax(0, .8fr); gap: 16px; align-items: center; }
+  .crm-thead { display: grid; margin: 0 -10px; padding: 0 10px 10px; border-bottom: 1px solid var(--line); font-size: 12px; font-weight: 500; color: var(--muted); }
+  .crm-thead + .list .item:first-child::before { display: none; }
+  .crm-row { padding-block: 10px; }
+  .crm-meta, .crm-l { display: contents; }
+  .crm-l > span + span::before { content: none; }   /* mesma especificidade da regra do celular, declarada depois */
+  .crm-m-l { display: none; }
+  .crm-row > *, .crm-l > * { grid-row: 1; }
+  .crm-c-name { grid-column: 1; } .crm-c-contact { grid-column: 2; } .crm-c-stage { grid-column: 3; margin: 0; }
+  .crm-c-source { grid-column: 4; } .crm-c-owner { grid-column: 5; } .crm-c-upd { grid-column: 6; }
+  .crm-c-contact, .crm-c-source, .crm-c-owner { font-size: 13px; color: var(--text-2); }
+  .crm-c-upd { font-size: 12px; color: var(--muted); }
+}
+
+/* ---------- Ficha ---------- */
+.crm-sub { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.crm-note { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 12px 14px; margin-bottom: 12px; border: 1px solid rgba(232,180,76,.35); background: var(--warn-soft); border-radius: var(--r-lg); }
+.crm-note.good { border-color: rgba(60,192,142,.35); background: var(--good-soft); }
+.crm-note b { display: block; font-size: 13.5px; font-weight: 600; }
+.crm-note span { color: var(--text-2); font-size: 13px; }
+.crm-note a, .crm-dl a, .crm-dups a { color: var(--accent-fg); text-decoration: none; }
+.crm-dl { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 16px 24px; margin: 0; }
+.crm-dl dt { margin-bottom: 3px; color: var(--muted); font-size: 12px; font-weight: 500; }
+.crm-dl dd { margin: 0; font-size: 14px; overflow-wrap: anywhere; }
+@media (min-width: 900px) { .crm-dl { grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); } }
+.crm-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+@media (max-width: 899px) { .crm-acts .btn { flex: 1 1 140px; } }
+
+/* ---------- Possível duplicidade: aviso, nunca bloqueio ---------- */
+.crm-dups { margin-bottom: 12px; padding: 10px 12px; border: 1px solid rgba(232,180,76,.35); background: var(--warn-soft); border-radius: var(--r); font-size: 13px; }
+.crm-dups-h { display: flex; align-items: center; gap: 6px; color: var(--warn); }
+.crm-dups-h b { font-weight: 600; }
+.crm-dups p { margin: 4px 0 6px; color: var(--text-2); font-size: 12.5px; }
+.crm-dups ul { margin: 0; padding: 0; list-style: none; }
+.crm-dups li { padding: 3px 0; overflow-wrap: anywhere; }
+.crm-dups li .muted { font-size: 12px; }
+#crm-dups:empty { display: none; }
+#crm-dups .crm-dups { margin-bottom: 0; }
+
+/* ---------- Formulário ---------- */
+#crm-form [hidden] { display: none; }
+/* No telefone, uma coluna: em meia largura os seletores cortam etapas e nomes ("Aula experimental agendada"). */
+@media (max-width: 520px) { #crm-form.form-grid { grid-template-columns: minmax(0, 1fr); } }
+.crm-hint { margin: -8px 0 0; }
