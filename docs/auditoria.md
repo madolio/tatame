@@ -99,6 +99,21 @@ hash fica em `portal_invites`), e-mail ou nome.
 Negações (`action_denied`, motivo `autoria_ou_prazo`): `portal_link_revoke` e `portal_account_revoke` (professor tentando
 revogar o que outra pessoa criou, ou o que ele criou há 7 dias ou mais).
 
+### CRM: interessados (CRM-02, migração 007 provisória)
+
+O interessado não é um tipo de alvo do `audit_log`: o `CHECK` de `target_type` (migração 003) é fechado e só se amplia
+reconstruindo a tabela. Por isso (decisão D1) os eventos do CRM têm **alvo nulo** e o UUID do interessado vai em `lead`,
+validado como UUID pelo catálogo. Nunca entram nome, telefone, e-mail, contato ou texto livre.
+
+| Evento | Alvo | `detail` |
+|---|---|---|
+| `crm_lead_created` | — | `lead`, `origem` (lista fechada), `duplicatas` (quantas possíveis duplicatas foram apontadas, até 100) |
+| `crm_lead_updated` | — | `lead`, `campos` (só os NOMES dos campos alterados, de uma lista fechada; nunca os valores) |
+| `crm_lead_archived` | — | `lead`, `arquivado` (`true` ao arquivar, `false` ao restaurar) |
+| `crm_lead_deleted` | — | `lead`, `interacoes`, `tarefas` (quantas foram apagadas junto) |
+
+Negação (`action_denied`, motivo `requer_admin`): `crm_lead_delete` (professor tentando excluir um interessado).
+
 ## O que nunca é registrado
 
 Senha, hash, sal, token ou cookie de sessão, cookie de aparelho, código de recuperação ou de ativação; nome, apelido, e-mail,
