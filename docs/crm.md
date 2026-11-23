@@ -1,7 +1,8 @@
 # CRM do Tatame
 
-Estado: **CRM-02 implementado** (banco e API de interessados) na branch `crm-02-nucleo`. Telas (CRM-03), funil e histórico
-(CRM-04), tarefas (CRM-05), conversão (CRM-06), retenção (CRM-07) e indicadores (CRM-08) a seguir. Nada publicado.
+Estado: **CRM-02** (banco e API de interessados) e **CRM-03** (telas de interessados, seção 9) implementados na branch
+`crm-02-nucleo`. Funil e histórico (CRM-04), tarefas (CRM-05), conversão (CRM-06), retenção (CRM-07) e indicadores (CRM-08)
+a seguir. Nada publicado.
 Especificação de origem: relatório CRM-01 (auditoria arquitetural), com as decisões D1 a D7 abaixo.
 
 ## 1. Numeração PROVISÓRIA da migração
@@ -128,10 +129,13 @@ A sessão do Portal (`tatame_pid`) nunca abre rotas da equipe. Matriz em `tests/
 - **Cadeia de migração atualizada:** `migration.mjs`, `schema_check.mjs`, `db_migrate.mjs`, `db_synthetic.mjs`, `backup.mjs`,
   `backup_key.mjs` e `portal_schema.mjs`.
 - **`audit.mjs` e `permissions.mjs`** incluem o CRM.
+- **`tests/e2e_crm.mjs`** (CRM-03, `npm run test:e2e:crm`): as telas no navegador, como professor no celular (390x844) e como
+  administrador no desktop (1280x800). Detalhes na seção 9.
+- **PWA:** `tests/pwa.mjs` confere que todo CSS e JS do `index.html` está no pré-cache. `tests/pwa_browser.mjs` instala
+  uma versão nova do service worker e confere: "Atualizar" recarrega uma vez, o cache antigo sai e Interessados abre.
 
 ## 8. Pendências
 
-- **CRM-03 (telas):** subabas em Alunos (D2), lista com "carregar mais", formulário com aviso de duplicata e a ficha do interessado.
 - **CRM-04:** rotas de interações; mover de etapa; marcar como perdido (`lost_reason`); configurar as etapas (admin).
 - **CRM-05:** rotas de tarefas.
 - **CRM-06 (conversão transacional):** a exclusão de aluno (`DELETE /api/students/:id`) ainda não conhece o CRM. Um aluno
@@ -139,3 +143,55 @@ A sessão do Portal (`tatame_pid`) nunca abre rotas da equipe. Matriz em `tests/
   em vez do 409 "tem histórico". Ajustar junto com a conversão, que é quando esse vínculo passa a existir.
 - **Integração com a base de casa:** renumerar a migração (seção 1) e reconciliar a matriz de permissões com as regras de
   equipe de casa. O CRM não toca em `attendance`, `lessons`, `staff` nem senhas.
+- **Telas, fora da CRM-03:**
+  - a exclusão definitiva (só administrador) existe na API e não está na tela; arquivar cobre o uso do dia a dia;
+  - histórico de interações, tarefas e conversão ficam para as próximas etapas (a ficha ainda não os mostra);
+  - a subaba Acompanhamento só aponta para o filtro de ausência.
+
+## 9. Telas (CRM-03)
+
+Arquivos: `web/crm.js` e `web/crm.css`, carregados depois de `app.js` e no mesmo escopo, como a Agenda. No `app.js`
+mudaram só a barra de subabas de Alunos, a marcação da barra de navegação e a ação de trocar de subaba.
+
+**Endereços.** Cada subaba tem o próprio endereço: `#alunos`, `#interessados` e `#acompanhamento`. A ficha fica em
+`#interessado/<id>`. A barra inferior continua com 6 itens e marca Alunos em todas essas telas. Os atalhos do Painel para
+`#alunos` continuam caindo na lista de alunos.
+
+**Lista** (`GET /api/crm/leads`):
+- busca no servidor com espera de digitação (350 ms); só a área de resultados é redesenhada, e a busca não perde o foco;
+- filtros da API:
+  - situação: em aberto, convertidos, perdidos, todas ou arquivados;
+  - etapa, que vem da própria resposta;
+  - responsável: toda a equipe, comigo, sem responsável ou uma pessoa;
+  - origem;
+- 50 por página, "Carregar mais" pelo cursor; respostas de uma consulta já substituída são descartadas;
+- estados de carregamento, lista vazia (com e sem filtro) e erro com "Tentar de novo";
+- a lista é recarregada sempre que a subaba é aberta, então reflete criações, edições, arquivamentos e restaurações.
+
+Na lista: nome, contato (telefone ou e-mail), etapa, origem, responsável e data de atualização. No celular, cada linha
+vira um cartão (nome em cima e duas linhas de dados); no desktop, uma tabela com cabeçalho.
+
+**Cadastro e edição** (`POST` e `PUT /api/crm/leads/:id`):
+- os campos do contrato da API, com validação na tela igual à do servidor; a palavra final é sempre a do servidor, e a
+  mensagem dele aparece no formulário;
+- o aluno relacionado só aparece para indicação ou ex-aluno; o nome do contato, só quando não é a própria pessoa (D3);
+- possível duplicidade: consulta `/api/crm/duplicates` enquanto se digita (400 ms) e mostra os parecidos (interessados e
+  alunos, com o motivo); é só um aviso, nunca bloqueia;
+- na edição, a consulta exclui o próprio interessado; etapa e responsável só vão no `PUT` se mudaram (assim um responsável
+  desativado depois não impede editar o resto);
+- cadastrar não cria aluno nem presença; depois do cadastro a tela vai para a ficha.
+
+**Ficha** (`GET /api/crm/leads/:id`):
+- dados, aluno relacionado e quem cadastrou;
+- possível duplicidade, com links para as fichas;
+- WhatsApp, telefone e e-mail clicáveis;
+- "Editar dados" e "Arquivar" (com confirmação); arquivado mostra "Restaurar" e não edita; convertido e perdido são só
+  leitura;
+- se o servidor recusar (por exemplo, arquivado por outra pessoa com a ficha aberta), a mensagem dele aparece e a ficha
+  passa a mostrar o estado atual.
+
+**Acompanhamento:** preparada para as próximas etapas, sem funções inventadas. Diz o que virá e aponta para o filtro "Sem
+treinar 14+ dias", que já existe e vem das presenças confirmadas na chamada.
+
+**PWA:** `crm.js` e `crm.css` estão no pré-cache e o service worker subiu para `tatame-pwa-3`. Na ativação, o cache
+`tatame-pwa-2` é apagado.
