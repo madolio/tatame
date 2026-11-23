@@ -114,6 +114,20 @@ validado como UUID pelo catálogo. Nunca entram nome, telefone, e-mail, contato 
 
 Negação (`action_denied`, motivo `requer_admin`): `crm_lead_delete` (professor tentando excluir um interessado).
 
+CRM-04 (funil, perda e interações). Mesmas regras: alvo nulo, só ids e listas fechadas. O texto da interação e o detalhe
+da perda nunca entram.
+
+| Evento | Alvo | `detail` |
+|---|---|---|
+| `crm_lead_stage_moved` | — | `lead`, `de` e `para` (ids das etapas), `reaberto` (`true` quando saiu de Perdido) |
+| `crm_lead_lost` | — | `lead`, `motivo` (lista fechada), `etapa` (id da etapa de onde saiu) |
+| `crm_interaction_created` | — | `lead`, `interacao`, `tipo` (lista fechada, sem `sistema`), `aula` (se aponta para uma aula) |
+| `crm_interaction_updated` | — | `lead`, `interacao`, `campos` (só os nomes: `kind`, `body`, `occurred_at`, `lesson_id`) |
+| `crm_interaction_deleted` | — | `lead`, `interacao`, `tipo` |
+
+Negação (`action_denied`, motivo `autoria_ou_prazo`): `crm_interaction_update` e `crm_interaction_delete`. Ocorre quando o
+professor tenta mexer numa interação de outra pessoa ou registrada há 7 dias ou mais.
+
 ## O que nunca é registrado
 
 Senha, hash, sal, token ou cookie de sessão, cookie de aparelho, código de recuperação ou de ativação; nome, apelido, e-mail,

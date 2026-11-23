@@ -1,7 +1,7 @@
 # CRM do Tatame
 
-Estado: **CRM-02** (banco e API de interessados) e **CRM-03** (telas de interessados, seção 9) implementados na branch
-`crm-02-nucleo`. Funil e histórico (CRM-04), tarefas (CRM-05), conversão (CRM-06), retenção (CRM-07) e indicadores (CRM-08)
+Estado: **CRM-02** (banco e API de interessados), **CRM-03** (telas, seção 9) e **CRM-04** (funil, perda e histórico, seção
+10) implementados na branch `crm-02-nucleo`. Tarefas (CRM-05), conversão (CRM-06), retenção (CRM-07) e indicadores (CRM-08)
 a seguir. Nada publicado.
 Especificação de origem: relatório CRM-01 (auditoria arquitetural), com as decisões D1 a D7 abaixo.
 
@@ -136,7 +136,8 @@ A sessão do Portal (`tatame_pid`) nunca abre rotas da equipe. Matriz em `tests/
 
 ## 8. Pendências
 
-- **CRM-04:** rotas de interações; mover de etapa; marcar como perdido (`lost_reason`); configurar as etapas (admin).
+- **Configurar as etapas (administrador):** previsto para a CRM-04 no CRM-01, mas fora do pedido da CRM-04. As etapas
+  continuam as sete iniciais.
 - **CRM-05:** rotas de tarefas.
 - **CRM-06 (conversão transacional):** a exclusão de aluno (`DELETE /api/students/:id`) ainda não conhece o CRM. Um aluno
   vindo de um interessado convertido é protegido pela chave estrangeira (`RESTRICT`), mas a API devolveria um 400 genérico
@@ -195,3 +196,55 @@ treinar 14+ dias", que já existe e vem das presenças confirmadas na chamada.
 
 **PWA:** `crm.js` e `crm.css` estão no pré-cache e o service worker subiu para `tatame-pwa-3`. Na ativação, o cache
 `tatame-pwa-2` é apagado.
+
+## 10. Funil, perda e histórico (CRM-04)
+
+**Banco.** A 007 foi ampliada no próprio arquivo, sem uma 008, porque ainda não foi aplicada em nenhum ambiente (D5).
+- `crm_leads` ganhou `lost_category` (lista fechada), `lost_at`, `lost_by` e `lost_stage_id` (a etapa de onde saiu).
+  - `CHECK`: perdido exige motivo e data;
+  - `CHECK`: os dados de perda só existem com situação perdido.
+- `crm_interactions` ganhou `from_stage_id`, `to_stage_id` e `updated_at`.
+  - `CHECK`: só registro `sistema` guarda etapa de/para.
+
+Assim a CRM-08 tem perdas por motivo, etapa, pessoa e período, e cada transição do funil, sem depender de texto.
+
+**Motivos de perda:** preço, horário das aulas, distância, parou de responder, escolheu outra academia, desistiu de
+treinar e outro motivo. "Outro motivo" exige descrição.
+
+**API** (sessão da equipe e `x-tatame` em toda escrita; o Portal recebe 401):
+
+| Rota | O que faz |
+|---|---|
+| `GET /api/crm/funnel` | Contadores por etapa ativa (não arquivados) e totais por situação, com os filtros `owner`, `source` e `q` da lista |
+| `POST /api/crm/leads/:id/stage` | Move para uma etapa aberta e ativa. Saindo de Perdido, reabre (os dados da perda saem da ficha e ficam no histórico). Ganho e Perdido: 400. Mesma etapa, arquivado ou convertido: 409. |
+| `POST /api/crm/leads/:id/lose` | `{ category, reason }`: vai para a etapa de perda e grava quando, quem e a etapa anterior. Nada é apagado. |
+| `GET /api/crm/leads/:id/interactions` | Histórico com cursor, do mais recente para o mais antigo, pela data e hora da ocorrência. Traz autor, aula ligada, etapas de/para e `can_edit` (o que esta pessoa pode editar). |
+| `POST /api/crm/leads/:id/interactions` | `{ kind, body, occurred_at, lesson_id }`. `occurred_at` em hora local da academia (`AAAA-MM-DDTHH:MM`), gravado em UTC, nunca no futuro e no máximo 2 anos atrás. `lesson_id` só em aula experimental. Perdido aceita; arquivado e convertido, não. |
+| `PUT` e `DELETE /api/crm/interactions/:id` | Autor em até 7 dias ou administrador (`ownRecent`, com `action_denied`). Registros `sistema` nunca: 409. |
+
+Movimentação e perda gravam, na mesma transação e com a mesma condição sobre o estado lido, o evento de auditoria, o
+registro `sistema` no histórico e a mudança do interessado. Se alguém mexeu no meio do caminho, nada é gravado (409).
+
+**A aula experimental não é presença.** A interação só aponta para uma aula existente; nenhuma rota do CRM escreve em
+`attendance`. Os testes de API e E2E conferem as linhas de presença antes e depois.
+
+**Telas:**
+- **Lista:** as etapas viraram uma fileira com contadores, no lugar do seletor de etapa, e servem de filtro. Aparecem na
+  situação "Em aberto". A situação "Perdidos" mostra o motivo de cada um.
+- **Funil** (`#interessados/funil`, botão Lista ou Funil):
+  - no desktop, uma coluna por etapa aberta, com contador. O cartão é arrastável e tem um botão de mover, para teclado e
+    toque;
+  - no celular, uma linha por etapa com o tamanho relativo, e tocar abre a lista daquela etapa (sem quadro espremido);
+  - nas duas versões, um atalho para os perdidos.
+- **Ficha:**
+  - o cartão de etapas destaca a atual e oferece "Avançar para…", "Mover para…" e "Marcar como perdido";
+  - o perdido mostra motivo, detalhe, data, quem marcou e onde estava, com o botão "Reabrir", que sugere a etapa anterior;
+  - o histórico tem a ação rápida "Registrar interação";
+  - o histórico mostra autor, data e hora, "editado" e a aula ligada, com Editar e Excluir só onde `can_edit` vem verdadeiro;
+  - no desktop, funil e histórico ficam à esquerda e os dados à direita.
+- **PWA:** o service worker subiu para `tatame-pwa-4`.
+
+**Testes:**
+- `tests/crm_funil.mjs` (API, no `npm test`).
+- `tests/e2e_crm_funil.mjs` (`npm run test:e2e:crm` roda os dois E2E do CRM).
+- Matriz de permissões e catálogo de auditoria atualizados.
