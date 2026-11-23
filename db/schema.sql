@@ -430,6 +430,12 @@ CREATE TABLE IF NOT EXISTS crm_leads (
   owner_id TEXT REFERENCES staff (id) ON DELETE SET NULL,
   status TEXT NOT NULL DEFAULT 'aberto' CHECK (status IN ('aberto', 'convertido', 'perdido')),
   lost_reason TEXT CHECK (lost_reason IS NULL OR length(lost_reason) <= 300),
+  -- Perda (CRM-04): motivo em lista fechada (relatórios da CRM-08), detalhe livre em lost_reason, quando, quem e a etapa de
+  -- onde saiu. Reabrir limpa os quatro; o histórico da perda fica em crm_interactions (registro 'sistema').
+  lost_category TEXT CHECK (lost_category IS NULL OR lost_category IN ('preco', 'horario', 'distancia', 'sem_resposta', 'outra_academia', 'desistiu', 'outro')),
+  lost_at TEXT,
+  lost_by TEXT REFERENCES staff (id) ON DELETE SET NULL,
+  lost_stage_id TEXT REFERENCES crm_stages (id),
   -- Conversão (CRM-06): o aluno que esta pessoa virou. Não pode ser apagado enquanto o vínculo existir.
   student_id TEXT REFERENCES students (id) ON DELETE RESTRICT,
   converted_at TEXT,
@@ -445,6 +451,8 @@ CREATE TABLE IF NOT EXISTS crm_leads (
   CHECK ((status = 'convertido') = (student_id IS NOT NULL)),
   CHECK (status <> 'convertido' OR converted_at IS NOT NULL),
   CHECK (lost_reason IS NULL OR status = 'perdido'),
+  CHECK (status <> 'perdido' OR (lost_category IS NOT NULL AND lost_at IS NOT NULL)),
+  CHECK (status = 'perdido' OR (lost_category IS NULL AND lost_at IS NULL AND lost_by IS NULL AND lost_stage_id IS NULL)),
   CHECK (referred_student_id IS NULL OR source IN ('indicacao', 'ex_aluno')),
   CHECK (archived_by IS NULL OR archived_at IS NOT NULL)
 );
@@ -464,7 +472,7 @@ CREATE TRIGGER IF NOT EXISTS crm_leads_converted_no_delete BEFORE DELETE ON crm_
 WHEN OLD.status = 'convertido'
 BEGIN SELECT RAISE(ABORT, 'interessado_convertido'); END;
 
--- Histórico de contatos (API na CRM-04). Cada interação é de um interessado OU de um aluno, nunca dos dois.
+-- Histórico de contatos (API na CRM-04: interações e movimentações no funil). Cada interação é de um interessado OU de um aluno, nunca dos dois.
 -- Depois da conversão as interações continuam no interessado; a ficha do aluno as encontra por crm_leads.student_id.
 CREATE TABLE IF NOT EXISTS crm_interactions (
   id TEXT PRIMARY KEY,
@@ -476,9 +484,15 @@ CREATE TABLE IF NOT EXISTS crm_interactions (
   staff_id TEXT REFERENCES staff (id) ON DELETE SET NULL,
   -- Só a aula experimental aponta para uma aula. Isso NÃO é presença (attendance continua só a chamada do professor).
   lesson_id TEXT REFERENCES lessons (id) ON DELETE SET NULL,
+  -- Movimentação no funil (CRM-04): só os registros automáticos ('sistema') guardam de qual etapa para qual. Eles não são
+  -- editados nem apagados pela API (só saem junto com o interessado).
+  from_stage_id TEXT REFERENCES crm_stages (id),
+  to_stage_id TEXT REFERENCES crm_stages (id),
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  updated_at TEXT,   -- última edição (autor em até 7 dias, ou o administrador)
   CHECK ((lead_id IS NULL) <> (student_id IS NULL)),
-  CHECK (lesson_id IS NULL OR kind = 'aula_experimental')
+  CHECK (lesson_id IS NULL OR kind = 'aula_experimental'),
+  CHECK (kind = 'sistema' OR (from_stage_id IS NULL AND to_stage_id IS NULL))
 );
 CREATE INDEX IF NOT EXISTS crm_interactions_lead ON crm_interactions (lead_id, occurred_at) WHERE lead_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS crm_interactions_student ON crm_interactions (student_id, occurred_at) WHERE student_id IS NOT NULL;
