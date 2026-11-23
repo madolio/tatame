@@ -55,6 +55,17 @@ export const RULES = {
   lesson_journal: { columns: { lesson_id: 'keep', content: REDACTED, objective: ifSet('objective', REDACTED), guidance: ifSet('guidance', REDACTED), movements: "'[]'",
     published: 'keep', published_at: 'keep', created_by: 'keep', created_at: 'keep', updated_by: 'keep', updated_at: 'keep' } },
   lesson_journal_techniques: { columns: { lesson_id: 'keep', technique_id: 'keep' } },
+  // 007 (CRM, numeração provisória): nome, contato, telefone e e-mail do interessado são pessoais (pseudonimizados; o e-mail fica
+  // fictício porque a tabela exige telefone OU e-mail). Textos livres (interesse, detalhe da origem, motivo da perda, interações e
+  // títulos de tarefa) sempre substituídos. Origem, etapa, situação, datas e ids ficam (são o funil). Nome de etapa é configuração (scan).
+  crm_stages: { columns: { id: 'keep', name: 'scan', position: 'keep', outcome: 'keep', active: 'keep', created_at: 'keep' } },
+  crm_leads: { columns: { id: 'keep', name: `'Interessado ' || ${ord('crm_leads')}`, birth_date: "CASE WHEN birth_date IS NULL THEN NULL ELSE substr(birth_date, 1, 4) || '-07-01' END",
+    phone: 'NULL', phone_digits: 'NULL', email: `'interessado-' || ${ord('crm_leads')} || '@exemplo.invalid'`, interest: ifSet('interest', REDACTED),
+    contact_name: ifSet('contact_name', "'Contato'"), contact_relation: 'keep', source: 'keep', source_detail: ifSet('source_detail', REDACTED), referred_student_id: 'keep',
+    stage_id: 'keep', owner_id: 'keep', status: 'keep', lost_reason: ifSet('lost_reason', REDACTED), student_id: 'keep', converted_at: 'keep', converted_by: 'keep',
+    created_by: 'keep', created_at: dayOnly('created_at'), updated_at: dayOnly('updated_at'), archived_at: 'keep', archived_by: 'keep' } },
+  crm_interactions: { columns: { id: 'keep', lead_id: 'keep', student_id: 'keep', kind: 'keep', body: REDACTED, occurred_at: 'keep', staff_id: 'keep', lesson_id: 'keep', created_at: 'keep' } },
+  crm_tasks: { columns: { id: 'keep', lead_id: 'keep', student_id: 'keep', title: REDACTED, due_date: 'keep', assignee_id: 'keep', done_at: 'keep', done_by: 'keep', created_by: 'keep', created_at: 'keep' } },
   student_instructors: { columns: { id: 'keep', student_id: 'keep', staff_id: 'keep', since: 'keep', ended_at: 'keep', created_by: 'keep', created_at: 'keep' } },
   attendance: { columns: { lesson_id: 'keep', student_id: 'keep' } },
   techniques: { columns: { id: 'keep', name: 'scan', category: 'keep', min_belt: 'keep', difficulty: 'keep', description: 'scan', active: 'keep' } },
@@ -83,6 +94,8 @@ function sensitiveValues(db, tables) {
   const grab = (t, cols, nameCols = []) => { if (!tables.includes(t)) return; for (const r of db.prepare(`SELECT ${cols.join(',')} FROM ${t}`).all()) for (const c of cols) add(r[c], nameCols.includes(c)); };
   grab('staff', ['name', 'email', 'pass_hash', 'pass_salt'], ['name']);
   grab('students', ['name', 'nickname', 'phone', 'email', 'goals', 'notes'], ['name', 'nickname']);
+  grab('crm_leads', ['name', 'contact_name', 'phone', 'email', 'interest', 'source_detail', 'lost_reason'], ['name', 'contact_name']);
+  grab('crm_interactions', ['body']); grab('crm_tasks', ['title']);
   grab('lessons', ['title', 'notes']); grab('agenda_exceptions', ['reason']); grab('promotions', ['notes']); grab('skills', ['note']); grab('audit_log', ['detail']);
   grab('auth_sessions', ['token_hash']); grab('password_resets', ['code_hash']); grab('login_attempts', ['key']);
   if (tables.includes('settings')) for (const r of db.prepare("SELECT value FROM settings WHERE key IN ('academy_name', 'setup_token')").all()) add(r.value, false);
