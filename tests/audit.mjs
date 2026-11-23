@@ -380,6 +380,14 @@ const AFTER_KEYS = 'class_id,date,start_time,end_time,modality,instructor_id,rol
     && throws(() => V('lesson_deleted', { actor: id, target: ['lesson', id2], detail: { lesson_id: id2, before: { ...okSnap, [k]: null } } }), /before/)), 'catálogo recusa title e notes em lesson_updated (before e after) e lesson_deleted, mesmo vazios');
   ok(throws(() => V('students_exported', { actor: id, target: ['export', 'alunos.csv'], detail: { linhas: 1, baixado: true } }), /baixado/), 'students_exported só aceita linhas (nenhuma chave que afirme download)');
   ok(throws(() => V('action_denied', { actor: id, outcome: 'denied', detail: { acao: 'apagar_tudo', motivo: 'requer_admin' } }), /acao/), 'action_denied só com ações da lista');
+  // CRM (CRM-02): interessado sem tipo de alvo próprio (D1): alvo nulo, UUID em `lead`; nada de nome, telefone ou e-mail.
+  ok(eq(V('crm_lead_created', { actor: id, detail: { lead: id2, origem: 'site', duplicatas: 2 } }), ['crm_lead_created', null, `{"lead":"${id2}","origem":"site","duplicatas":2}`, id, null, null, 'ok']),
+    'crm_lead_created: alvo nulo e o interessado no detail');
+  ok(throws(() => V('crm_lead_created', { actor: id, target: ['student', id2], detail: { lead: id2, origem: 'site', duplicatas: 0 } }), /alvo/), 'crm_lead_created: alvo de aluno recusado');
+  ok(throws(() => V('crm_lead_created', { actor: id, detail: { lead: id2, origem: 'site', duplicatas: 0, nome: 'Fulano' } }), /nome/), 'crm_lead_created: nome recusado');
+  ok(throws(() => V('crm_lead_updated', { actor: id, detail: { lead: id2, campos: ['phone', 'telefone_novo'] } }), /campos/), 'crm_lead_updated: só nomes de campo conhecidos');
+  ok(throws(() => V('crm_lead_deleted', { detail: { lead: id2, interacoes: 0, tarefas: 0 } }), /ator/), 'crm_lead_deleted: exige ator');
+  ok(!throws(() => V('action_denied', { actor: id, outcome: 'denied', detail: { acao: 'crm_lead_delete', motivo: 'requer_admin' } }), /./), 'action_denied aceita crm_lead_delete');
   const used = [...readFileSync(WORKER, 'utf8').matchAll(/audit\(db, '([a-z_]+)'/g)].map(m => m[1]);
   ok(used.length >= 30 && used.every(e => e in H.__EVENTS), `todo evento gravado pelo Worker está no catálogo (${new Set(used).size} eventos distintos nas chamadas)`);
   ok(!/INSERT INTO audit_log/.test(readFileSync(WORKER, 'utf8').replace(/const cols = 'INSERT INTO audit_log[^']*'/, '')), 'nenhum INSERT em audit_log fora do helper'); }

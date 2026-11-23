@@ -38,6 +38,8 @@ DB.raw.prepare("UPDATE lessons SET created_at = ? WHERE id = ?").run(new Date(Da
 const promoByAdmin = (await call(admin, 'POST', `/api/students/${stu.id}/promote`, { kind: 'grau', override: true })).body.promotions[0];
 const promoByProf = (await call(prof, 'POST', `/api/students/${stuProf.id}/promote`, { kind: 'grau', override: true })).body.promotions[0];
 const tech = (await call(admin, 'POST', '/api/techniques', { name: 'Técnica da matriz', category: 'Guarda' })).body;
+const lead = (await call(admin, 'POST', '/api/crm/leads', { name: 'Lead Base', phone: '11 97777-0000', source: 'whatsapp' })).body.lead;   // CRM-02
+const leadDel = (await call(admin, 'POST', '/api/crm/leads', { name: 'Lead Para Excluir', email: 'excluir@x.com', source: 'site' })).body.lead;
 
 // ---------- tabela ----------
 // esperado: 'ok' = 2xx; número = status exato. Ordem: anônimo, professor, administrador.
@@ -108,6 +110,18 @@ const T = [
   ['POST', `/api/students/${stu.id}/portal/invite`, { kind: 'outro' }, [401, 400, 400]],
   ['POST', '/api/portal/links/00000000-0000-4000-8000-000000000000/revoke', null, [401, 404, 404]],
   ['POST', '/api/portal/accounts/00000000-0000-4000-8000-000000000000/revoke', null, [401, 404, 404]],
+  // CRM (CRM-02): professor e administrador no dia a dia; exclusão definitiva só do administrador (e só sem conversão).
+  ['GET', '/api/crm/leads', null, [401, 'ok', 'ok']],
+  ['GET', '/api/crm/leads?limit=101', null, [401, 400, 400]],
+  ['POST', '/api/crm/leads', { name: 'Interessado Matriz', phone: '11 98888-1111', source: 'site' }, [401, 'ok', 'ok']],
+  ['POST', '/api/crm/leads', { name: 'Sem Contato', source: 'site' }, [401, 400, 400]],
+  ['GET', '/api/crm/duplicates', null, [401, 'ok', 'ok']],
+  ['GET', `/api/crm/leads/${lead.id}`, null, [401, 'ok', 'ok']],
+  ['PUT', `/api/crm/leads/${lead.id}`, { name: 'Lead Base', phone: '11 97777-0000', source: 'instagram' }, [401, 'ok', 'ok']],
+  ['POST', `/api/crm/leads/${lead.id}/archive`, null, [401, 'ok', 'skip']],
+  ['POST', `/api/crm/leads/${lead.id}/archive`, { archived: false }, [401, 'skip', 'ok']],
+  ['DELETE', '/api/crm/leads/00000000-0000-4000-8000-000000000000', null, [401, 403, 404]],
+  ['DELETE', `/api/crm/leads/${leadDel.id}`, null, [401, 403, 'ok']],
   ['GET', '/api/nao-existe', null, [401, 404, 404]]
 ];
 const who = [['anônimo', ''], ['professor', prof], ['administrador', admin]];

@@ -297,9 +297,13 @@ const AUD_GRAD = AUD_OBJ({ belt_since: AUD_NULL(AUD_TXT(10)), degree_since: AUD_
 const STUDENT_EDIT_FIELDS = ['name', 'nickname', 'birth_date', 'sex', 'phone', 'email', 'start_date', 'prior_months', 'weight_kg', 'goals', 'notes'];
 const CLASS_EDIT_FIELDS = ['name', 'weekday', 'start_time', 'end_time', 'level', 'modality', 'instructor_id', 'active'];
 const TECH_EDIT_FIELDS = ['name', 'category', 'min_belt', 'difficulty', 'description', 'active'];
+// CRM (CRM-02): domínios fechados, usados na validação e no catálogo de auditoria.
+const CRM_SOURCES = ['indicacao', 'instagram', 'whatsapp', 'site', 'passou_na_porta', 'evento', 'ex_aluno', 'outro'];
+const CRM_RELATIONS = ['proprio', 'pai_mae', 'outro'];
+const CRM_LEAD_FIELDS = ['name', 'birth_date', 'phone', 'email', 'interest', 'contact_name', 'contact_relation', 'source', 'source_detail', 'referred_student_id', 'stage_id', 'owner_id'];
 const DENY_ACTIONS = ['student_delete', 'student_graduation_fix', 'promotion_undo', 'lesson_update', 'lesson_delete', 'class_delete',
   'technique_create', 'technique_update', 'technique_delete', 'rules_update', 'settings_update', 'staff_create', 'staff_update', 'students_export',
-  'lesson_cancel', 'agenda_holiday', 'portal_link_revoke', 'portal_account_revoke', 'journal_save'];
+  'lesson_cancel', 'agenda_holiday', 'portal_link_revoke', 'portal_account_revoke', 'journal_save', 'crm_lead_delete'];
 const TARGET_ID = { staff: AUD_ID, student: AUD_ID, lesson: AUD_ID, promotion: AUD_ID, class: AUD_ID, technique: v => typeof v === 'string' && /^\d{1,10}$/.test(v),
   rules: v => v === null, settings: AUD_ONE('academy_name'), export: AUD_ONE('alunos.csv') };
 const PROMO = { aluno: AUD_ID, tipo: AUD_ONE('grau', 'faixa'), de_faixa: AUD_ONE(...BELTS), de_graus: AUD_INT(0, 6), para_faixa: AUD_ONE(...BELTS), para_graus: AUD_INT(0, 6) };
@@ -368,7 +372,13 @@ const AUDIT_EVENTS = {
   portal_account_revoked: { target: [null], outcomes: ['ok'], detail: { conta: AUD_ID, tipo: AUD_ONE('student', 'guardian'), vinculos_revogados: AUD_INT(0, 1000),
     sessoes_encerradas: AUD_BOOL, convites_invalidados: AUD_BOOL } },
   // ----- Diário de Aulas (migração 006). SEM o texto do diário (conteúdo, objetivo, orientações, movimentos): só contagens. -----
-  journal_saved: { target: ['lesson'], outcomes: ['ok'], detail: { aula: AUD_ID, novo: AUD_BOOL, publicado: AUD_BOOL, tecnicas: AUD_INT(0, 40), movimentos: AUD_INT(0, 20) } }
+  journal_saved: { target: ['lesson'], outcomes: ['ok'], detail: { aula: AUD_ID, novo: AUD_BOOL, publicado: AUD_BOOL, tecnicas: AUD_INT(0, 40), movimentos: AUD_INT(0, 20) } },
+  // ----- CRM (CRM-02, migração 007 provisória). O interessado não é tipo de alvo do audit_log (o CHECK da 003 é fechado e só se
+  //       amplia reconstruindo a tabela): alvo nulo e o UUID em `lead` (decisão D1). NUNCA nome, telefone, e-mail ou texto livre. -----
+  crm_lead_created: { target: [null], outcomes: ['ok'], detail: { lead: AUD_ID, origem: AUD_ONE(...CRM_SOURCES), duplicatas: AUD_INT(0, 100) } },
+  crm_lead_updated: { target: [null], outcomes: ['ok'], detail: { lead: AUD_ID, campos: AUD_LIST(AUD_ONE(...CRM_LEAD_FIELDS), CRM_LEAD_FIELDS.length) } },
+  crm_lead_archived: { target: [null], outcomes: ['ok'], detail: { lead: AUD_ID, arquivado: AUD_BOOL } },
+  crm_lead_deleted: { target: [null], outcomes: ['ok'], detail: { lead: AUD_ID, interacoes: AUD_INT(0, 100000), tarefas: AUD_INT(0, 100000) } }
 };
 // Valores da linha, já conferidos. target = [tipo, id] ou null. targetSql: id do alvo calculado no banco (técnica recém-criada).
 function auditValues(event, { actor = null, target = null, outcome = 'ok', detail = null } = {}, targetSql = false) {
@@ -1296,6 +1306,92 @@ async function promote(db, staff, id, b) {
   return pid;
 }
 
+// ---------- CRM: interessados (CRM-02; docs/crm.md) ----------
+// O interessado é um registro comercial; a ficha da pessoa que treina continua sendo só a de students (nada é duplicado).
+// Aula experimental, contato ou retorno NUNCA viram presença: o CRM não escreve em attendance.
+const CRM_LEAD_SELECT = `SELECT l.*, st.name stage_name, st.outcome stage_outcome, o.name owner_name
+  FROM crm_leads l JOIN crm_stages st ON st.id = l.stage_id LEFT JOIN staff o ON o.id = l.owner_id`;
+const crmLeadOut = r => ({ id: r.id, name: r.name, birth_date: r.birth_date, phone: r.phone, email: r.email, interest: r.interest,
+  contact_name: r.contact_name, contact_relation: r.contact_relation, source: r.source, source_detail: r.source_detail, referred_student_id: r.referred_student_id,
+  stage: { id: r.stage_id, name: r.stage_name, outcome: r.stage_outcome }, owner: r.owner_id ? { id: r.owner_id, name: r.owner_name } : null,
+  status: r.status, lost_reason: r.lost_reason, student_id: r.student_id, converted_at: r.converted_at,
+  archived: !!r.archived_at, archived_at: r.archived_at, created_by: r.created_by, created_at: r.created_at, updated_at: r.updated_at });
+// Telefone: guardado como digitado (exibição) e só com dígitos (busca e duplicidade). 8 a 15 dígitos: com ou sem DDD e país.
+const crmPhone = v => {
+  const phone = str(v, { max: 30, field: 'Telefone' });
+  if (phone === null) return { phone: null, phone_digits: null };
+  const digits = phone.replace(/\D/g, '');
+  if (digits.length < 8 || digits.length > 15) bad('Telefone inválido: informe o número com DDD (8 a 15 dígitos).');
+  return { phone, phone_digits: digits };
+};
+// Campos de dados do interessado (POST e PUT). Etapa e responsável: `undefined` = não informados (o chamador decide o padrão).
+async function crmLeadFields(db, b) {
+  const o = {
+    name: str(b.name, { min: 2, max: 80, field: 'Nome', required: true }),
+    birth_date: date(b.birth_date, 'Data de nascimento'),
+    ...crmPhone(b.phone),
+    email: b.email === undefined || b.email === null || b.email === '' ? null : checkEmail(b.email),
+    interest: str(b.interest, { max: 80, field: 'Interesse' }),
+    contact_relation: oneOf(b.contact_relation, CRM_RELATIONS, 'Quem fez o contato', 'proprio'),
+    contact_name: str(b.contact_name, { min: 2, max: 80, field: 'Nome do contato' }),
+    source: oneOf(b.source, CRM_SOURCES, 'Origem', null),
+    source_detail: str(b.source_detail, { max: 120, field: 'Detalhe da origem' }),
+    referred_student_id: idOf(b.referred_student_id, 'Aluno relacionado')
+  };
+  if (!o.source) bad('Origem é obrigatória.');
+  if (!o.phone && !o.email) bad('Informe um telefone ou um e-mail para retorno.');
+  // Contato = só quem falou com a academia (não é responsável legal nem financeiro). Sendo a própria pessoa, não há outro nome.
+  if (o.contact_relation === 'proprio') o.contact_name = null;
+  if (o.referred_student_id) {
+    if (!['indicacao', 'ex_aluno'].includes(o.source)) bad('Aluno relacionado só vale para indicação (quem indicou) ou ex-aluno (ficha anterior).');
+    if (!(await first(db, 'SELECT 1 x FROM students WHERE id = ?', o.referred_student_id))) bad('Aluno relacionado não encontrado.');
+  }
+  // Etapa: só etapas abertas e ativas. Ganho = conversão (CRM-06) e perdido = registro da perda (CRM-04), com fluxo próprio.
+  if (b.stage_id !== undefined) {
+    o.stage_id = idOf(b.stage_id, 'Etapa', true);
+    const st = await first(db, 'SELECT outcome, active FROM crm_stages WHERE id = ?', o.stage_id);
+    if (!st) bad('Etapa não encontrada.');
+    if (!st.active || st.outcome !== 'aberto') bad('Etapa inválida: escolha uma etapa aberta e ativa do funil.');
+  }
+  if (b.owner_id !== undefined) {
+    o.owner_id = idOf(b.owner_id, 'Responsável');
+    if (o.owner_id && !(await first(db, 'SELECT 1 x FROM staff WHERE id = ? AND active = 1', o.owner_id))) bad('Responsável não encontrado ou inativo.');
+  }
+  return o;
+}
+// Possíveis duplicatas (aviso, nunca bloqueio: famílias dividem telefone e e-mail). Telefone: últimos 8 dígitos (o mesmo número
+// com ou sem DDD/país); e-mail e nome sem diferenciar maiúsculas (nome: igualdade exata, letras sem acento). Interessados e alunos.
+const CRM_STUDENT_DIGITS = "replace(replace(replace(replace(replace(replace(replace(phone, ' ', ''), '-', ''), '(', ''), ')', ''), '+', ''), '.', ''), '/', '')";
+async function crmDuplicates(db, { phone_digits = null, email = null, name = null }, excludeId = null) {
+  const tail = phone_digits && phone_digits.length >= 8 ? phone_digits.slice(-8) : null;
+  if (!tail && !email && !name) return { leads: [], students: [] };
+  const why = r => [r.by_phone && 'telefone', r.by_email && 'email', r.by_name && 'nome'].filter(Boolean);
+  const leads = await all(db, `SELECT l.id, l.name, l.status, l.archived_at, st.name stage_name,
+      (substr(l.phone_digits, -8) = ?1) by_phone, (l.email = ?2) by_email, (l.name = ?3 COLLATE NOCASE) by_name
+    FROM crm_leads l JOIN crm_stages st ON st.id = l.stage_id
+    WHERE (?4 IS NULL OR l.id <> ?4) AND (substr(l.phone_digits, -8) = ?1 OR l.email = ?2 OR l.name = ?3 COLLATE NOCASE)
+    ORDER BY l.created_at DESC LIMIT 20`, tail, email, name, excludeId);
+  const students = await all(db, `SELECT id, name, status, (substr(${CRM_STUDENT_DIGITS}, -8) = ?1 AND length(${CRM_STUDENT_DIGITS}) >= 8) by_phone,
+      (email = ?2 COLLATE NOCASE) by_email, (name = ?3 COLLATE NOCASE) by_name
+    FROM students WHERE (substr(${CRM_STUDENT_DIGITS}, -8) = ?1 AND length(${CRM_STUDENT_DIGITS}) >= 8) OR email = ?2 COLLATE NOCASE OR name = ?3 COLLATE NOCASE
+    ORDER BY name LIMIT 20`, tail, email, name);
+  return {
+    leads: leads.map(r => ({ id: r.id, name: r.name, status: r.status, archived: !!r.archived_at, stage: r.stage_name, matches: why(r) })),
+    students: students.map(r => ({ id: r.id, name: r.name, status: r.status, matches: why(r) }))
+  };
+}
+// Cursor opaco da lista (D4): posição (created_at, id) do último item da página. created_at não muda, então a paginação é
+// estável mesmo com edições no meio do caminho.
+const crmCursor = r => btoa(JSON.stringify([r.created_at, r.id])).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const crmCursorRead = c => {
+  try {
+    const v = JSON.parse(atob(c.replace(/-/g, '+').replace(/_/g, '/')));
+    if (Array.isArray(v) && v.length === 2 && typeof v[0] === 'string' && /^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/.test(v[0]) && UUID_RE.test(v[1])) return v;
+  } catch { /* cai no erro abaixo */ }
+  bad('Cursor inválido.');
+};
+const likeOf = s => '%' + s.replace(/[\\%_]/g, c => '\\' + c) + '%';
+
 async function route(req, env, url, ctx) {
   const db = env.DB;
   if (!db) throw new HttpError(500, 'Banco de dados não configurado (binding DB).');
@@ -2081,6 +2177,128 @@ async function route(req, env, url, ctx) {
   }
 
   // ---------- exportação ----------
+  // ---------- CRM: interessados (CRM-02) ----------
+  // Professor e administrador fazem o dia a dia: ver, cadastrar, editar, arquivar e restaurar. Exclusão definitiva: só o
+  // administrador, e só de interessado NÃO convertido (o histórico de um convertido pertence à ficha do aluno; o gatilho
+  // crm_leads_converted_no_delete garante o mesmo no banco). Nada aqui grava presença.
+  if (path === '/api/crm/leads' && method === 'GET') {
+    const q = url.searchParams;
+    const status = oneOf(q.get('status'), ['aberto', 'convertido', 'perdido', 'todos'], 'Situação', 'aberto');
+    const archived = oneOf(q.get('archived'), ['0', '1'], 'Arquivados', '0');
+    const stage = idOf(q.get('stage'), 'Etapa');
+    const owner = q.get('owner') === 'eu' ? me.id : q.get('owner') === 'nenhum' ? 'nenhum' : idOf(q.get('owner'), 'Responsável');
+    const source = oneOf(q.get('source'), CRM_SOURCES, 'Origem', null);
+    const term = str(q.get('q'), { max: 80, field: 'Busca' });
+    const limit = int(q.get('limit') || 50, 1, 100, 'Limite');
+    const where = [archived === '1' ? 'l.archived_at IS NOT NULL' : 'l.archived_at IS NULL'], p = [];
+    if (status !== 'todos') { where.push('l.status = ?'); p.push(status); }
+    if (stage) { where.push('l.stage_id = ?'); p.push(stage); }
+    if (owner === 'nenhum') where.push('l.owner_id IS NULL'); else if (owner) { where.push('l.owner_id = ?'); p.push(owner); }
+    if (source) { where.push('l.source = ?'); p.push(source); }
+    if (term) {
+      const digits = term.replace(/\D/g, '');
+      where.push(`(l.name LIKE ? ESCAPE '\\' OR l.contact_name LIKE ? ESCAPE '\\' OR l.email LIKE ? ESCAPE '\\'${digits.length >= 3 ? ' OR l.phone_digits LIKE ?' : ''})`);
+      p.push(likeOf(term), likeOf(term), likeOf(term)); if (digits.length >= 3) p.push(likeOf(digits));
+    }
+    const cur = q.get('cursor') ? crmCursorRead(q.get('cursor')) : null;
+    if (cur) { where.push('(l.created_at < ? OR (l.created_at = ? AND l.id < ?))'); p.push(cur[0], cur[0], cur[1]); }
+    const rows = await all(db, `${CRM_LEAD_SELECT} WHERE ${where.join(' AND ')} ORDER BY l.created_at DESC, l.id DESC LIMIT ?`, ...p, limit + 1);
+    const page = rows.slice(0, limit);
+    return json({ items: page.map(crmLeadOut), next_cursor: rows.length > limit ? crmCursor(page[page.length - 1]) : null,
+      stages: await all(db, 'SELECT id, name, position, outcome FROM crm_stages WHERE active = 1 ORDER BY position, id') });
+  }
+  if (path === '/api/crm/leads' && method === 'POST') {
+    const o = await crmLeadFields(db, await body());
+    if (o.stage_id === undefined) {
+      const st = await first(db, "SELECT id FROM crm_stages WHERE active = 1 AND outcome = 'aberto' ORDER BY position, id LIMIT 1");
+      if (!st) throw new HttpError(409, 'O funil não tem nenhuma etapa aberta ativa. Peça ao administrador para revisar as etapas.');
+      o.stage_id = st.id;
+    }
+    if (o.owner_id === undefined) o.owner_id = me.id;   // padrão: quem cadastrou atende
+    const dups = await crmDuplicates(db, o);
+    const id = uuid();
+    await db.batch([
+      db.prepare(`INSERT INTO crm_leads (id, name, birth_date, phone, phone_digits, email, interest, contact_name, contact_relation, source, source_detail,
+          referred_student_id, stage_id, owner_id, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .bind(id, o.name, o.birth_date, o.phone, o.phone_digits, o.email, o.interest, o.contact_name, o.contact_relation, o.source, o.source_detail,
+          o.referred_student_id, o.stage_id, o.owner_id, me.id),
+      audit(db, 'crm_lead_created', { actor: me.id, detail: { lead: id, origem: o.source, duplicatas: Math.min(100, dups.leads.length + dups.students.length) } })
+    ]);
+    return json({ lead: crmLeadOut(await first(db, `${CRM_LEAD_SELECT} WHERE l.id = ?`, id)), possible_duplicates: dups }, 201);
+  }
+  if (path === '/api/crm/duplicates' && method === 'GET') {
+    const q = url.searchParams;
+    const name = str(q.get('name'), { max: 80, field: 'Nome' }), rawEmail = str(q.get('email'), { max: 120, field: 'E-mail' }), rawPhone = str(q.get('phone'), { max: 30, field: 'Telefone' });
+    const exclude = idOf(q.get('exclude'), 'Interessado');
+    // Consulta enquanto a pessoa digita: valores incompletos são ignorados (não é erro).
+    const digits = rawPhone ? rawPhone.replace(/\D/g, '') : '';
+    return json(await crmDuplicates(db, { phone_digits: digits.length >= 8 ? digits : null, email: rawEmail && rawEmail.includes('@') ? rawEmail.toLowerCase() : null,
+      name: name && name.length >= 2 ? name : null }, exclude));
+  }
+  if ((m = path.match(/^\/api\/crm\/leads\/([0-9a-f-]{36})$/)) && ['GET', 'PUT', 'DELETE'].includes(method)) {
+    const id = m[1];
+    const lead = await first(db, `${CRM_LEAD_SELECT} WHERE l.id = ?`, id);
+    if (method === 'DELETE') await admin('crm_lead_delete');   // a negação vem antes do 404: o professor não descobre o que existe
+    if (!lead) throw new HttpError(404, 'Interessado não encontrado.');
+    if (method === 'GET') {
+      const [referred, student, creator, interactions, tasks] = await Promise.all([
+        lead.referred_student_id ? first(db, 'SELECT id, name, status FROM students WHERE id = ?', lead.referred_student_id) : null,
+        lead.student_id ? first(db, 'SELECT id, name, status FROM students WHERE id = ?', lead.student_id) : null,
+        lead.created_by ? first(db, 'SELECT id, name FROM staff WHERE id = ?', lead.created_by) : null,
+        all(db, `SELECT i.id, i.kind, i.body, i.occurred_at, i.lesson_id, i.staff_id, s.name staff_name FROM crm_interactions i LEFT JOIN staff s ON s.id = i.staff_id
+          WHERE i.lead_id = ? ORDER BY i.occurred_at DESC, i.id DESC LIMIT 200`, id),
+        all(db, `SELECT t.id, t.title, t.due_date, t.done_at, t.assignee_id, s.name assignee_name FROM crm_tasks t LEFT JOIN staff s ON s.id = t.assignee_id
+          WHERE t.lead_id = ? ORDER BY (t.done_at IS NOT NULL), t.due_date, t.id LIMIT 200`, id)
+      ]);
+      return json({ lead: crmLeadOut(lead), referred_student: referred || null, student: student || null, created_by: creator || null, interactions, tasks });
+    }
+    if (method === 'PUT') {
+      if (lead.archived_at) throw new HttpError(409, 'Interessado arquivado: restaure antes de editar.');
+      if (lead.status !== 'aberto') throw new HttpError(409, lead.status === 'convertido' ? 'Interessado já convertido em aluno: os dados agora ficam na ficha do aluno.' : 'Interessado marcado como perdido não é editado.');
+      const o = await crmLeadFields(db, await body());
+      if (o.stage_id === undefined) o.stage_id = lead.stage_id;
+      if (o.owner_id === undefined) o.owner_id = lead.owner_id;
+      const changed = CRM_LEAD_FIELDS.filter(k => (o[k] ?? null) !== (lead[k] ?? null));
+      if (!changed.length) return json({ lead: crmLeadOut(lead) });
+      // Mesma condição no evento e na escrita: arquivado, convertido ou perdido no meio do caminho = nada muda e nada é registrado.
+      const cond = "id = ? AND status = 'aberto' AND archived_at IS NULL";
+      const res = await db.batch([
+        audit(db, 'crm_lead_updated', { actor: me.id, detail: { lead: id, campos: changed } }, { where: `EXISTS (SELECT 1 FROM crm_leads WHERE ${cond})`, params: [id] }),
+        db.prepare(`UPDATE crm_leads SET name = ?, birth_date = ?, phone = ?, phone_digits = ?, email = ?, interest = ?, contact_name = ?, contact_relation = ?, source = ?,
+            source_detail = ?, referred_student_id = ?, stage_id = ?, owner_id = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE ${cond}`)
+          .bind(o.name, o.birth_date, o.phone, o.phone_digits, o.email, o.interest, o.contact_name, o.contact_relation, o.source, o.source_detail,
+            o.referred_student_id, o.stage_id, o.owner_id, id)
+      ]);
+      if (res[1].meta?.changes !== 1) throw new HttpError(409, 'O interessado mudou enquanto você editava. Recarregue e tente de novo.');
+      return json({ lead: crmLeadOut(await first(db, `${CRM_LEAD_SELECT} WHERE l.id = ?`, id)) });
+    }
+    // DELETE (administrador): só sem conversão. Interações e tarefas do interessado vão junto (ON DELETE CASCADE).
+    if (lead.status === 'convertido') throw new HttpError(409, 'Interessado convertido em aluno não é excluído: o histórico pertence à ficha do aluno. Arquive, se quiser tirá-lo da lista.');
+    const counts = await first(db, 'SELECT (SELECT count(*) FROM crm_interactions WHERE lead_id = ?1) i, (SELECT count(*) FROM crm_tasks WHERE lead_id = ?1) t', id);
+    const cond = "id = ? AND status <> 'convertido'";
+    const res = await db.batch([
+      audit(db, 'crm_lead_deleted', { actor: me.id, detail: { lead: id, interacoes: counts.i, tarefas: counts.t } }, { where: `EXISTS (SELECT 1 FROM crm_leads WHERE ${cond})`, params: [id] }),
+      db.prepare(`DELETE FROM crm_leads WHERE ${cond}`).bind(id)
+    ]);
+    if (res[1].meta?.changes !== 1) throw new HttpError(409, 'O interessado mudou enquanto você excluía. Recarregue e tente de novo.');
+    return json({ ok: true });
+  }
+  if ((m = path.match(/^\/api\/crm\/leads\/([0-9a-f-]{36})\/archive$/)) && method === 'POST') {
+    const id = m[1];
+    // Corpo opcional: { archived: false } restaura; sem corpo (ou true) arquiva.
+    const b = (await req.clone().text()).trim() ? await body() : {};
+    const archive = flag(b.archived, 'Arquivar', 1) === 1;
+    if (!(await first(db, 'SELECT 1 x FROM crm_leads WHERE id = ?', id))) throw new HttpError(404, 'Interessado não encontrado.');
+    const cond = archive ? 'id = ? AND archived_at IS NULL' : 'id = ? AND archived_at IS NOT NULL';
+    const res = await db.batch([
+      audit(db, 'crm_lead_archived', { actor: me.id, detail: { lead: id, arquivado: archive } }, { where: `EXISTS (SELECT 1 FROM crm_leads WHERE ${cond})`, params: [id] }),
+      db.prepare(archive ? `UPDATE crm_leads SET archived_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), archived_by = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE ${cond}`
+        : `UPDATE crm_leads SET archived_at = NULL, archived_by = NULL, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE ${cond}`).bind(...(archive ? [me.id, id] : [id]))
+    ]);
+    if (res[1].meta?.changes !== 1) throw new HttpError(409, archive ? 'Este interessado já está arquivado.' : 'Este interessado não está arquivado.');
+    return json({ lead: crmLeadOut(await first(db, `${CRM_LEAD_SELECT} WHERE l.id = ?`, id)) });
+  }
+
   if (path === '/api/export/alunos.csv' && method === 'GET') {
     await admin('students_export', ['export', 'alunos.csv']);
     const C = await computeAll(db);
