@@ -33,6 +33,10 @@ ok(/viewport-fit=cover/.test(html), 'viewport cobre o recorte da tela (safe-area
 const sw = read('sw.js');
 const shell = JSON.parse(sw.match(/const SHELL = (\[[^\]]+\])/)[1].replace(/'/g, '"'));
 for (const u of shell) ok(existsSync(join(WEB, u === '/' ? 'index.html' : u.slice(1))), `pré-cache: ${u} existe em web/`);
+// Todo CSS e JS do próprio app carregado pelo index.html está no pré-cache (senão a tela abre sem ele depois de instalada).
+const assets = [...html.matchAll(/<(?:script src|link rel="stylesheet" href)="(\/[^"]+)"/g)].map(m => m[1]);
+ok(assets.includes('/crm.js') && assets.includes('/crm.css'), 'index.html carrega as telas do CRM (crm.js e crm.css)');
+for (const a of assets) ok(shell.includes(a), `pré-cache inclui ${a}, carregado pelo index.html`);
 ok(/startsWith\('\/api\/'\)\) return;/.test(sw), 'service worker não intercepta /api/ (dados e sessão nunca vão para o cache)');
 ok(/req\.method !== 'GET'\) return;/.test(sw), 'service worker ignora POST/PUT/DELETE');
 ok(/url\.origin !== self\.location\.origin\) return;/.test(sw), 'service worker ignora outras origens');
