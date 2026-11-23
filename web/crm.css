@@ -78,3 +78,94 @@
 /* No telefone, uma coluna: em meia largura os seletores cortam etapas e nomes ("Aula experimental agendada"). */
 @media (max-width: 520px) { #crm-form.form-grid { grid-template-columns: minmax(0, 1fr); } }
 .crm-hint { margin: -8px 0 0; }
+
+/* ===================== CRM-04: funil, perda e histórico ===================== */
+/* Lista ou funil: botão segmentado no fim dos filtros (no celular, ocupa uma célula da grade com a altura dos campos). */
+.crm-mode button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+@media (max-width: 899px) { .crm-mode button { height: 38px; } }
+@media (min-width: 900px) { .crm-mode { margin-left: auto; } }
+/* Etapas com contadores (filtro da lista). */
+#crm-stages:empty { display: none; }
+.crm-chips { margin: -4px 0 12px; }
+.crm-lost-l { font-size: 12px; color: var(--warn); }
+
+/* Funil no celular: uma linha por etapa, com o tamanho relativo. */
+.crm-fun-sum { margin: 0 0 8px; }
+.crm-frow { gap: 12px; }
+.crm-frow b { display: block; font-weight: 500; }
+.crm-fbar { display: block; height: 5px; margin-top: 7px; border-radius: 99px; background: var(--track); overflow: hidden; }
+.crm-fbar i { display: block; height: 100%; border-radius: 99px; background: var(--accent); }
+.crm-fnum { min-width: 2ch; text-align: right; font-size: 15px; font-weight: 600; }
+.crm-frow > svg { flex: none; color: var(--muted); }
+.crm-frow.lost b { color: var(--warn); }
+
+/* Funil no desktop: colunas por etapa; o cartão é arrastável e tem um botão de mover (teclado e toque). */
+.crm-board { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(150px, 1fr); gap: 10px; align-items: start; overflow-x: auto; padding-bottom: 6px; }
+.crm-col { min-height: 140px; background: var(--raised); border: 1px solid var(--line); border-radius: var(--r-lg); transition: border-color .15s, background .15s; }
+.crm-col.over { border-color: rgba(74,132,245,.6); background: var(--accent-soft); }
+.crm-col header { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--line); font-size: 13px; }
+.crm-col header b { font-weight: 600; }
+.crm-col header .num { color: var(--muted); font-size: 12px; }
+.crm-col-body { display: flex; flex-direction: column; gap: 8px; padding: 10px; }
+.crm-col-empty { margin: 6px 2px; color: var(--faint); font-size: 12.5px; }
+.crm-kcard { display: flex; flex-direction: column; gap: 3px; min-width: 0; padding: 10px 10px 6px; background: var(--surface-2); border: 1px solid var(--line-2); border-radius: var(--r); cursor: grab; }
+.crm-kcard.dragging { opacity: .45; }
+.crm-kname { color: var(--text); font-size: 13.5px; font-weight: 500; text-decoration: none; }
+.crm-kname:hover { color: var(--accent-fg); }
+.crm-kfoot { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; }
+.crm-kfoot .icon-btn { width: 28px; height: 28px; }
+
+/* Ficha: no desktop, funil e histórico à esquerda, dados à direita. No celular, nessa ordem, empilhados. */
+.crm-detail { display: grid; gap: 24px 32px; }
+@media (min-width: 900px) { .crm-detail { grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); align-items: start; } }
+.crm-funil-h { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
+.crm-funil-h b { font-size: 16px; font-weight: 600; }
+.crm-steps { display: flex; gap: 4px; margin: 12px 0 14px; padding: 0; list-style: none; }
+.crm-steps li { flex: 1; min-width: 0; }
+.crm-steps li::before { content: ""; display: block; height: 6px; border-radius: 99px; background: var(--track); }
+.crm-steps li.done::before { background: rgba(74,132,245,.45); }
+.crm-steps li.on::before { background: var(--accent); }
+.crm-steps li span { display: block; margin-top: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 11.5px; }
+.crm-steps li.on span { color: var(--text); font-weight: 600; }
+@media (max-width: 899px) { .crm-steps li span { display: none; } }   /* no celular só a barra: o nome da etapa está no cabeçalho */
+.crm-funil-acts { display: flex; flex-wrap: wrap; gap: 8px; }
+@media (max-width: 899px) { .crm-funil-acts .btn { flex: 1 1 auto; } }
+.crm-hist-sec .section-title { margin-top: 28px; }
+.crm-detail-main > .crm-hist-sec:first-child .section-title { margin-top: 4px; }
+.crm-lost .grow { display: flex; flex-direction: column; gap: 3px; }
+.crm-note .crm-lost-r { color: var(--text); }
+
+/* Histórico: linha do tempo; movimentações no funil com ícone azul e sem texto livre. */
+.crm-tl { margin: 0 0 10px; padding: 0; list-style: none; }
+.crm-ev { display: flex; gap: 12px; padding: 12px 0; }
+.crm-ev + .crm-ev { border-top: 1px solid var(--line); }
+.crm-ev-ic { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: var(--surface-2); border: 1px solid var(--line-2); color: var(--text-2); }
+.crm-ev.sys .crm-ev-ic { background: var(--accent-soft); border-color: rgba(74,132,245,.35); color: var(--accent-fg); }
+.crm-ev[data-kind="aula_experimental"] .crm-ev-ic { color: var(--good); }
+.crm-ev-main { flex: 1; min-width: 0; }
+.crm-ev-h { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
+.crm-ev-h b { font-size: 13.5px; font-weight: 500; }
+.crm-ev.sys .crm-ev-h b { color: var(--text-2); }
+.crm-ev-b { margin: 4px 0 0; font-size: 13.5px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.crm-ev-l { display: inline-flex; align-items: center; gap: 5px; margin-top: 6px; color: var(--text-2); font-size: 12px; }
+.crm-ev-acts { flex: none; align-self: flex-start; display: flex; gap: 2px; }
+.crm-hist-empty { margin: 4px 0 0; }
+
+/* Folhas: mover (etapas), perda (motivos) e interação (tipos). Opções grandes, fáceis de tocar. */
+.crm-move-sub { margin: -6px 0 12px; }
+.crm-move-list { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; }
+.crm-move-opt { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; min-height: 44px; padding: 0 14px; border-radius: var(--r); border: 1px solid var(--line-2); background: var(--surface-2); color: var(--text); font-size: 14px; font-weight: 500; text-align: left; transition: border-color .15s, background .15s; }
+.crm-move-opt:hover:not([disabled]) { border-color: rgba(74,132,245,.6); background: var(--accent-soft); }
+.crm-move-opt[disabled] { opacity: .6; cursor: default; }
+.crm-move-opt.suggest { border-color: rgba(74,132,245,.45); }
+.crm-move-opt em { color: var(--muted); font-size: 12px; font-style: normal; }
+.crm-move-note { margin: 0 0 12px; }
+.crm-reasons, .crm-kinds { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-bottom: 14px; }
+@media (min-width: 520px) { .crm-kinds { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.crm-reason, .crm-kind { position: relative; display: block; }
+.crm-reason input, .crm-kind input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
+.crm-reason span, .crm-kind span { display: flex; align-items: center; gap: 7px; min-height: 42px; padding: 0 12px; border-radius: var(--r); border: 1px solid var(--line-2); background: var(--surface-2); color: var(--text-2); font-size: 13.5px; font-weight: 500; transition: border-color .15s, background .15s, color .15s; }
+.crm-reason input:checked + span, .crm-kind input:checked + span { border-color: rgba(74,132,245,.7); background: var(--accent-soft); color: var(--text); }
+.crm-reason input:focus-visible + span, .crm-kind input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
+.crm-int-form .field, #crm-lose-form .field { margin-bottom: 14px; }
+.crm-int-form [hidden], #crm-lose-form [hidden] { display: none; }

@@ -10,13 +10,26 @@ const CRM_ST = { aberto: 'Em aberto', convertido: 'Convertido', perdido: 'Perdid
 // Lista: a situação da API (status) e os arquivados (exclusão lógica, à parte da situação) num só seletor.
 const CRM_VIEWS = { aberto: 'Em aberto', convertido: 'Convertidos', perdido: 'Perdidos', todos: 'Todas as situações', arquivados: 'Arquivados' };
 const CRM_REF = ['indicacao', 'ex_aluno'];   // origens que aceitam aluno relacionado (quem indicou / ficha anterior)
-const CRM_PAGE = 50;
+const CRM_PAGE = 50, CRM_COL = 20;           // página da lista; cartões por coluna no funil do desktop
+// CRM-04: tipos de interação registrados pela equipe ('sistema' = movimentação no funil, só o servidor grava) e motivos de perda.
+const CRM_KIND = { ligacao: 'Ligação', whatsapp: 'WhatsApp', email: 'E-mail', visita: 'Visita', aula_experimental: 'Aula experimental', nota: 'Nota' };
+const CRM_KIND_IC = { ligacao: 'phone', whatsapp: 'chat', email: 'mail', visita: 'pin', aula_experimental: 'calendar', nota: 'edit' };
+const CRM_LOST = { preco: 'Preço', horario: 'Horário das aulas', distancia: 'Distância', sem_resposta: 'Parou de responder', outra_academia: 'Escolheu outra academia',
+  desistiu: 'Desistiu de treinar', outro: 'Outro motivo' };
 P.archive = '<rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8M10 12h4"/>';
+P.chat = '<path d="M4 5h16v11H9l-5 4z"/>';
+P.mail = '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>';
+P.pin = '<path d="M12 21s-7-6.1-7-11a7 7 0 0 1 14 0c0 4.9-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/>';
+P.funnel = '<path d="M3 4h18l-7 8v6l-4 2v-8z"/>';
 const crmNoFilter = () => ({ q: '', view: 'aberto', stage: '', owner: '', source: '' });
 const CRM = {
   f: crmNoFilter(), items: [], next: null, stages: null, loaded: false, loading: false, more: false, error: '', stale: true, seq: 0, qt: 0,
-  detail: null, detailErr: '', dLoading: null, dseq: 0, dups: null, dupSeq: 0
+  detail: null, detailErr: '', dLoading: null, dseq: 0, dups: null, dupSeq: 0,
+  // CRM-04: visualização (lista ou funil), contadores por etapa, colunas do funil no desktop, histórico da ficha e aulas.
+  mode: 'lista', fun: null, funSeq: 0, board: {}, hist: null, histSeq: 0, lessons: null, stagesTried: false
 };
+const crmWide = () => matchMedia('(min-width: 900px)').matches;
+const crmOpenStages = () => (CRM.stages || []).filter(s => s.outcome === 'aberto');
 
 // ---------- formatação ----------
 const CRM_DAY = new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' });
@@ -78,26 +91,104 @@ async function crmLoad(more = false) {
   crmPaint();
 }
 function crmReload() { crmLoad(false); crmPaint(); }
-// Atualiza só a área de resultados: a busca não perde o foco nem o que está sendo digitado.
+// Recarrega o que está na tela com os filtros atuais: lista e contadores, ou o funil.
+function crmRefreshData() { if (CRM.mode === 'funil') crmLoadFunnel(); else { crmLoad(false); crmLoadFun(); } crmPaint(); }
+const crmBusy = () => CRM.mode === 'funil' ? !CRM.fun || CRM.funLoading || Object.values(CRM.board).some(c => c.loading) : CRM.loading;
+// Atualiza só as áreas de resultado (etapas e lista, ou o funil): a busca não perde o foco nem o que está sendo digitado.
 function crmPaint() {
   const box = $('#crm-results'); if (!box) return;
-  box.innerHTML = crmResults();
-  box.setAttribute('aria-busy', String(CRM.loading));
-  const st = $('#crm-stage');   // as etapas chegam com a primeira página
-  if (st && CRM.stages && st.dataset.n !== String(CRM.stages.length)) { st.innerHTML = crmStageOpts(); st.dataset.n = CRM.stages.length; }
+  box.innerHTML = CRM.mode === 'funil' ? crmFunnelHtml() : crmResults();
+  box.setAttribute('aria-busy', String(crmBusy()));
+  const chips = $('#crm-stages'); if (chips) chips.innerHTML = crmChips();
 }
-const crmStageOpts = () => crmOpt('', 'Todas as etapas', CRM.f.stage) + (CRM.stages || []).map(s => crmOpt(s.id, esc(s.name), CRM.f.stage)).join('');
+// Etapas abertas com contadores: o filtro por etapa da lista. Só em "Em aberto" (é o funil em andamento).
+function crmChips() {
+  if (CRM.mode !== 'lista' || CRM.f.view !== 'aberto' || !CRM.fun) return '';
+  const chip = (id, label, n) => `<button class="chip${CRM.f.stage === id ? ' on' : ''}" data-act="crm-stage" data-id="${id}" aria-pressed="${CRM.f.stage === id}">${label} <span class="muted num">${n}</span></button>`;
+  return `<div class="chips crm-chips" role="group" aria-label="Filtrar por etapa">${chip('', 'Todas', CRM.fun.totals.aberto)}${CRM.fun.stages.filter(s => s.outcome === 'aberto').map(s => chip(s.id, esc(s.name), s.count)).join('')}</div>`;
+}
 
+// ---------- funil (CRM-04): contadores por etapa; no desktop, colunas com arrastar e soltar; no celular, lista por etapa ----------
+function crmFunQuery(extra = {}) {
+  const p = new URLSearchParams(extra);
+  for (const k of ['owner', 'source']) if (CRM.f[k]) p.set(k, CRM.f[k]);
+  if (CRM.f.q.trim()) p.set('q', CRM.f.q.trim());
+  return p.toString();
+}
+async function crmLoadFun() {
+  const seq = ++CRM.funSeq;
+  CRM.funLoading = true;
+  let r = null, err = '';
+  try { r = await api('GET', '/api/crm/funnel?' + crmFunQuery()); } catch (e) { if (e.status === 401) { CRM.funLoading = false; CRM.funStale = true; return; } err = e.message; }
+  if (seq !== CRM.funSeq) return;
+  CRM.funLoading = false;
+  if (r) { CRM.fun = r; CRM.funErr = ''; CRM.stages = r.stages.map(({ count, ...s }) => s); } else CRM.funErr = err;
+  crmPaint();
+}
+// Uma coluna do funil (desktop): interessados em aberto daquela etapa, com os filtros da tela e "Carregar mais" pelo cursor.
+async function crmLoadCol(stageId, more = false) {
+  const col = CRM.board[stageId] || (CRM.board[stageId] = { items: [], next: null, loading: false, more: false, seq: 0, error: '' });
+  if (more && (!col.next || col.more || col.loading)) return;
+  const seq = more ? col.seq : ++col.seq;
+  if (more) col.more = true; else col.loading = true;
+  let r = null;
+  try { r = await api('GET', '/api/crm/leads?' + crmFunQuery({ status: 'aberto', stage: stageId, limit: CRM_COL, ...(more ? { cursor: col.next } : {}) })); }
+  catch (e) { if (e.status === 401) { col.loading = col.more = false; return; } if (seq === col.seq) col.error = e.message; }
+  if (seq !== col.seq) return;
+  col.loading = col.more = false;
+  if (r) { col.items = more ? col.items.concat(r.items.filter(i => !col.items.some(x => x.id === i.id))) : r.items; col.next = r.next_cursor; col.error = ''; }
+  crmPaint();
+}
+async function crmLoadFunnel() {
+  CRM.funStale = false;
+  await crmLoadFun();
+  if (CRM.mode === 'funil' && crmWide()) for (const s of crmOpenStages()) crmLoadCol(s.id);
+}
+function crmFunnelHtml() {
+  if (!CRM.fun) return CRM.funErr ? `<div class="card empty"><b>Não foi possível carregar o funil</b>${esc(CRM.funErr)}<div class="crm-empty-act"><button class="btn ghost sm" data-act="crm-fun-retry">Tentar de novo</button></div></div>`
+    : `<div class="crm-skel" aria-hidden="true">${'<div class="skeleton"></div>'.repeat(3)}</div>`;
+  const open = CRM.fun.stages.filter(s => s.outcome === 'aberto'), lost = CRM.fun.totals.perdido, total = CRM.fun.totals.aberto;
+  const lostLabel = `${lost} perdido${lost === 1 ? '' : 's'}`;
+  if (!crmWide()) {   // celular: uma linha por etapa, com o tamanho relativo; tocar abre a lista daquela etapa
+    const max = Math.max(1, ...open.map(s => s.count));
+    return `<p class="muted xs crm-fun-sum">${total} em aberto · ${lostLabel}</p>
+      <div class="list crm-funnel">${open.map(s => `<button class="item crm-frow" data-act="crm-funnel-stage" data-id="${s.id}" aria-label="${esc(s.name)}: ${s.count} interessado${s.count === 1 ? '' : 's'}">
+        <span class="grow"><b>${esc(s.name)}</b><span class="crm-fbar" aria-hidden="true"><i style="width:${Math.round(s.count / max * 100)}%"></i></span></span><span class="num crm-fnum">${s.count}</span>${I('right', 16)}</button>`).join('')}
+      <button class="item crm-frow lost" data-act="crm-funnel-lost" aria-label="Perdidos: ${lost}"><span class="grow"><b>Perdidos</b><span class="muted xs">Consultar oportunidades perdidas</span></span><span class="num crm-fnum">${lost}</span>${I('right', 16)}</button></div>`;
+  }
+  return `<p class="muted xs crm-fun-sum">${total} em aberto. Arraste um cartão para outra etapa ou use o botão de mover. <button class="link" data-act="crm-funnel-lost">Ver ${lostLabel}</button></p>
+    <div class="crm-board">${open.map(crmColHtml).join('')}</div>`;
+}
+function crmColHtml(s) {
+  const col = CRM.board[s.id];
+  const body = !col || (col.loading && !col.items.length) ? '<div class="skeleton" style="height:64px"></div>'
+    : col.error && !col.items.length ? `<p class="muted xs">${esc(col.error)}</p>`
+    : col.items.length ? col.items.map(crmCardHtml).join('') + (col.next ? `<button class="btn ghost sm${col.more ? ' loading' : ''}" data-act="crm-col-more" data-id="${s.id}">Carregar mais</button>` : '')
+    : '<p class="crm-col-empty">Nenhum interessado</p>';
+  return `<section class="crm-col" data-drop="${s.id}" aria-label="${esc(s.name)}: ${s.count} interessado${s.count === 1 ? '' : 's'}">
+    <header><b>${esc(s.name)}</b><span class="num">${s.count}</span></header><div class="crm-col-body">${body}</div></section>`;
+}
+function crmCardHtml(l) {
+  return `<article class="crm-kcard" draggable="true" data-lead="${l.id}" data-stage="${l.stage.id}">
+    <a class="crm-kname ellipsis" href="#interessado/${l.id}" draggable="false">${esc(l.name)}</a>
+    <span class="muted xs ellipsis">${esc(l.phone || l.email || '')}</span>
+    <span class="muted xs ellipsis">${l.owner ? esc(l.owner.name) : 'Sem responsável'}</span>
+    <span class="crm-kfoot"><span class="xs muted">${crmWhen(l.updated_at)}</span>
+      <button class="icon-btn" data-act="crm-move-open" data-id="${l.id}" aria-label="Mover ${esc(l.name)} de etapa" title="Mover de etapa">${I('right', 15)}</button></span></article>`;
+}
+const crmBoardLead = id => { for (const c of Object.values(CRM.board)) { const l = c.items.find(x => x.id === id); if (l) return l; } return null; };
+
+// No funil a situação é sempre "em aberto" (as perdas aparecem como total, com link); a etapa vira coluna ou linha.
 function crmToolbar() {
-  const f = CRM.f, staff = S.staff.filter(s => s.id !== S.me.id);
+  const f = CRM.f, staff = S.staff.filter(s => s.id !== S.me.id), funil = CRM.mode === 'funil';
   return `<div class="crm-toolbar">
     <label class="search">${I('search', 15)}<input class="input" id="crm-q" maxlength="80" placeholder="Nome, e-mail ou telefone" value="${esc(f.q)}" aria-label="Buscar interessado por nome, contato, e-mail ou telefone" autocomplete="off" enterkeyhint="search"></label>
     <div class="crm-filters">
-      <select class="input" id="crm-view" aria-label="Situação">${Object.entries(CRM_VIEWS).map(([k, l]) => crmOpt(k, l, f.view)).join('')}</select>
-      <select class="input" id="crm-stage" aria-label="Etapa" data-n="${CRM.stages ? CRM.stages.length : ''}">${crmStageOpts()}</select>
+      ${funil ? '' : `<select class="input" id="crm-view" aria-label="Situação">${Object.entries(CRM_VIEWS).map(([k, l]) => crmOpt(k, l, f.view)).join('')}</select>`}
       <select class="input" id="crm-owner" aria-label="Responsável">${crmOpt('', 'Toda a equipe', f.owner)}${crmOpt('eu', 'Comigo', f.owner)}${crmOpt('nenhum', 'Sem responsável', f.owner)}${staff.map(s => crmOpt(s.id, esc(s.name) + (s.active ? '' : ' (inativo)'), f.owner)).join('')}</select>
       <select class="input" id="crm-source" aria-label="Origem">${crmOpt('', 'Todas as origens', f.source)}${Object.entries(CRM_SRC).map(([k, l]) => crmOpt(k, l, f.source)).join('')}</select>
-    </div></div>`;
+      <div class="seg crm-mode" role="group" aria-label="Visualização"><button type="button" data-act="crm-mode" data-v="lista" class="${funil ? '' : 'on'}" aria-pressed="${!funil}">${I('list', 15)} Lista</button><button type="button" data-act="crm-mode" data-v="funil" class="${funil ? 'on' : ''}" aria-pressed="${funil}">${I('funnel', 15)} Funil</button></div>
+    </div></div><div id="crm-stages">${crmChips()}</div>`;
 }
 
 function crmRow(l) {
@@ -105,7 +196,7 @@ function crmRow(l) {
   return `<a class="item crm-row" href="#interessado/${l.id}">
     <span class="crm-c-name"><span class="avatar">${esc(initials(l.name))}</span><span class="grow"><b class="ellipsis">${esc(l.name)}</b>${via ? `<span class="muted xs ellipsis">${via}</span>` : ''}</span></span>
     <span class="crm-meta"><span class="crm-l">
-      <span class="crm-c-stage">${crmStageTag(l)}${crmStatusTag(l)}${l.archived && CRM.f.view !== 'arquivados' ? '<span class="tag">Arquivado</span>' : ''}</span>
+      <span class="crm-c-stage">${crmStageTag(l)}${crmStatusTag(l)}${l.archived && CRM.f.view !== 'arquivados' ? '<span class="tag">Arquivado</span>' : ''}${l.lost && l.lost.label ? `<span class="crm-lost-l">${esc(l.lost.label)}</span>` : ''}</span>
       <span class="crm-c-contact ellipsis">${esc(l.phone || l.email || '')}</span>
       <span class="crm-c-source">${CRM_SRC[l.source] || esc(l.source)}</span></span><span class="crm-l">
       <span class="crm-c-owner ellipsis">${l.owner ? `<span class="crm-m-l">Responsável: </span>${esc(l.owner.name)}` : 'Sem responsável'}</span>
@@ -134,19 +225,27 @@ function crmResults() {
 }
 function crmBindList() {
   const qi = $('#crm-q');
-  qi.oninput = () => { CRM.f.q = qi.value; clearTimeout(CRM.qt); CRM.qt = setTimeout(crmReload, 350); };
-  qi.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); clearTimeout(CRM.qt); crmReload(); } };
-  for (const k of ['view', 'stage', 'owner', 'source']) { const s = $('#crm-' + k); s.onchange = () => { CRM.f[k] = s.value; crmReload(); }; }
+  qi.oninput = () => { CRM.f.q = qi.value; clearTimeout(CRM.qt); CRM.qt = setTimeout(crmRefreshData, 350); };
+  qi.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); clearTimeout(CRM.qt); crmRefreshData(); } };
+  for (const k of ['view', 'owner', 'source']) {
+    const s = $('#crm-' + k); if (!s) continue;
+    // Fora de "Em aberto" o filtro de etapa não vale (perdido está na etapa de perda; arquivado pode estar em qualquer uma).
+    s.onchange = () => { CRM.f[k] = s.value; if (k === 'view' && s.value !== 'aberto') CRM.f.stage = ''; crmRefreshData(); };
+  }
 }
 
 const crmTop = tab => `<div class="top"><div><h1>Alunos</h1><div class="sub">${tab === 'interessados' ? 'Quem procurou a academia para treinar' : 'Acompanhamento de quem já treina'}</div></div>
   ${tab === 'interessados' ? `<button class="btn ghost sm" data-act="crm-new">${I('plus', 15)} Novo interessado</button>` : ''}</div>`;
 
-VIEWS.interessados = () => {
-  if (lastRoute !== 'interessados/') CRM.stale = true;   // ao entrar na subaba a lista é sempre recarregada (a equipe toda cadastra)
-  if (CRM.stale && !CRM.loading) crmLoad(false);
+// #interessados = lista; #interessados/funil = funil (CRM-04). Ao entrar, lista e contadores vêm sempre do servidor.
+VIEWS.interessados = sub => {
+  const mode = sub === 'funil' ? 'funil' : 'lista';
+  if (lastRoute !== 'interessados/' + (sub || '')) { CRM.stale = true; CRM.funStale = true; }
+  CRM.mode = mode;
+  if (mode === 'lista' && CRM.stale && !CRM.loading) crmLoad(false);
+  if (CRM.funStale) crmLoadFunnel();
   return {
-    html: `${crmTop('interessados')}${alunosTabs('interessados')}<div class="tab-body">${crmToolbar()}<div id="crm-results" aria-busy="${CRM.loading}">${crmResults()}</div></div>`,
+    html: `${crmTop('interessados')}${alunosTabs('interessados')}<div class="tab-body">${crmToolbar()}<div id="crm-results" aria-busy="${crmBusy()}">${mode === 'funil' ? crmFunnelHtml() : crmResults()}</div></div>`,
     after: crmBindList
   };
 };
@@ -216,13 +315,69 @@ async function crmLoadDetail(id) {
     if (err.status === 401) return;
     if (err.status === 404) { toast(err.message, 'error'); CRM.stale = true; if (route()[0] === 'interessado') location.hash = 'interessados'; return; }
     CRM.detailErr = err.message;
-  } else { CRM.detail = d; CRM.detailErr = ''; crmLoadDups(d.lead); }
+  } else { CRM.detail = d; CRM.detailErr = ''; crmLoadDups(d.lead); if (!CRM.hist || CRM.hist.id !== id) crmLoadHist(); }
   if (route()[0] === 'interessado' && route()[1] === id) render();
 }
 
+// ---------- histórico (CRM-04): interações e movimentações, da mais recente para a mais antiga ----------
+async function crmLoadHist(more = false) {
+  const id = CRM.detail && CRM.detail.lead.id; if (!id) return;
+  const h = CRM.hist && CRM.hist.id === id ? CRM.hist : (CRM.hist = { id, items: [], next: null, loading: false, more: false, error: '' });
+  if (more && (!h.next || h.more || h.loading)) return;
+  const seq = ++CRM.histSeq;
+  if (more) h.more = true; else h.loading = true;
+  crmPaintHist();
+  let r = null;
+  try { r = await api('GET', `/api/crm/leads/${id}/interactions?limit=30${more ? '&cursor=' + encodeURIComponent(h.next) : ''}`); }
+  catch (e) { if (e.status !== 401 && seq === CRM.histSeq) h.error = e.message; }
+  if (seq !== CRM.histSeq || CRM.hist !== h) return;
+  h.loading = h.more = false;
+  if (r) { h.items = more ? h.items.concat(r.items.filter(i => !h.items.some(x => x.id === i.id))) : r.items; h.next = r.next_cursor; h.error = ''; }
+  crmPaintHist();
+}
+function crmPaintHist() { const box = $('#crm-hist'); if (box) { box.innerHTML = crmHistHtml(); box.setAttribute('aria-busy', String(!!(CRM.hist && (CRM.hist.loading || CRM.hist.more)))); } }
+// Data e hora no fuso da academia (TZ_FMT de app.js): "hoje, 14:05", "22 nov, 19:30", "3 mar de 2025, 10:00".
+const crmLocal = iso => { const p = Object.fromEntries(TZ_FMT.formatToParts(new Date(iso)).map(x => [x.type, x.value])); return { date: `${p.year}-${p.month}-${p.day}`, time: `${p.hour}:${p.minute}` }; };
+const crmDateTime = iso => { const { date, time } = crmLocal(iso), n = dayDiff(date); return `${n === 0 ? 'hoje' : n === 1 ? 'ontem' : sd(date) + (date.slice(0, 4) !== S.today.slice(0, 4) ? ` de ${date.slice(0, 4)}` : '')}, ${time}`; };
+const crmInputAt = iso => { const { date, time } = crmLocal(iso || new Date().toISOString()); return `${date}T${time}`; };   // valor de um datetime-local
+const crmLessonLabel = le => `${WDS[pd(le.date).getDay()]} ${sd(le.date)} · ${le.start_time}${le.class_name ? ` · ${esc(le.class_name)}` : le.title ? ` · ${esc(le.title)}` : ''}`;
+function crmEvHtml(i) {
+  const sys = i.kind === 'sistema';
+  const st = id => (CRM.stages || []).find(s => s.id === id);
+  const ic = !sys ? CRM_KIND_IC[i.kind] : i.to_stage && st(i.to_stage.id) && st(i.to_stage.id).outcome === 'perdido' ? 'x'
+    : i.from_stage && st(i.from_stage.id) && st(i.from_stage.id).outcome === 'perdido' ? 'undo' : 'right';
+  return `<li class="crm-ev${sys ? ' sys' : ''}" data-kind="${i.kind}" data-id="${i.id}">
+    <span class="crm-ev-ic" aria-hidden="true">${I(ic, 15)}</span>
+    <div class="crm-ev-main"><div class="crm-ev-h"><b>${sys ? esc(i.body) : CRM_KIND[i.kind] || esc(i.kind)}</b>
+      <span class="muted xs crm-ev-meta"><time datetime="${esc(i.occurred_at)}">${crmDateTime(i.occurred_at)}</time> · por ${i.staff ? esc(i.staff.name) : 'pessoa removida da equipe'}${i.updated_at ? ' · editado' : ''}</span></div>
+      ${sys ? '' : `<p class="crm-ev-b">${esc(i.body)}</p>`}
+      ${i.lesson ? `<span class="crm-ev-l">${I('calendar', 13)} Aula ${crmLessonLabel(i.lesson)}</span>` : ''}</div>
+    ${i.can_edit ? `<span class="crm-ev-acts"><button class="icon-btn" data-act="crm-int-edit" data-id="${i.id}" aria-label="Editar interação" title="Editar">${I('edit', 15)}</button><button class="icon-btn" data-act="crm-int-del" data-id="${i.id}" aria-label="Excluir interação" title="Excluir">${I('trash', 15)}</button></span>` : ''}
+  </li>`;
+}
+function crmHistHtml() {
+  const h = CRM.hist;
+  if (!h || (h.loading && !h.items.length)) return '<div class="skeleton" style="height:64px"></div>';
+  if (h.error && !h.items.length) return `<p class="muted small">${esc(h.error)} <button class="link" data-act="crm-hist-retry">Tentar de novo</button></p>`;
+  if (!h.items.length) return '<p class="muted small crm-hist-empty">Nenhuma interação registrada ainda.</p>';
+  return `<ol class="crm-tl">${h.items.map(crmEvHtml).join('')}</ol>${h.next ? `<button class="btn ghost sm${h.more ? ' loading' : ''}" data-act="crm-hist-more">Carregar mais antigos</button>` : ''}`;
+}
+// Etapas abertas do funil, com a atual destacada, e as ações de movimentação.
+function crmStepsHtml(l) {
+  const open = crmOpenStages(), idx = open.findIndex(s => s.id === l.stage.id), next = idx >= 0 ? open[idx + 1] : null;
+  return `<section class="card crm-funil" aria-label="Etapa no funil">
+    <div class="crm-funil-h"><span class="muted xs">Etapa atual</span><b>${esc(l.stage.name)}</b>${idx >= 0 ? `<span class="muted xs">${idx + 1} de ${open.length}</span>` : ''}</div>
+    ${open.length ? `<ol class="crm-steps">${open.map((s, i) => `<li class="${i < idx ? 'done' : i === idx ? 'on' : ''}"${i === idx ? ' aria-current="step"' : ''} title="${esc(s.name)}"><span>${esc(s.name)}</span></li>`).join('')}</ol>` : ''}
+    <div class="crm-funil-acts">${next ? `<button class="btn" data-act="crm-move-to" data-id="${next.id}">${I('right', 15)} Avançar para ${esc(next.name)}</button>` : ''}
+      <button class="btn ghost" data-act="crm-move-open" data-id="${l.id}">Mover para…</button>
+      <button class="btn danger" data-act="crm-lose-open">${I('x', 15)} Marcar como perdido</button></div></section>`;
+}
+
 VIEWS.interessado = id => {
-  if (lastRoute !== 'interessado/' + id) { CRM.detail = null; CRM.detailErr = ''; CRM.dups = null; CRM.dLoading = null; }   // ao abrir, sempre do servidor
+  // Ao abrir, sempre do servidor: dados, histórico e a lista de aulas da aula experimental.
+  if (lastRoute !== 'interessado/' + id) { CRM.detail = null; CRM.detailErr = ''; CRM.dups = null; CRM.dLoading = null; CRM.hist = null; CRM.lessons = null; }
   if (!CRM.detail && !CRM.detailErr && CRM.dLoading !== id) crmLoadDetail(id);
+  if (!CRM.stages && !CRM.stagesTried) { CRM.stagesTried = true; crmLoadStages().then(() => { if (route()[0] === 'interessado') render(); }); }
   const back = `<a class="back" href="#interessados">${I('left', 16)} Interessados</a>`;
   if (CRM.detailErr) return { html: `<div class="top crumbs">${back}</div><div class="card empty"><b>Não foi possível abrir o interessado</b>${esc(CRM.detailErr)}<div class="crm-empty-act"><button class="btn ghost sm" data-act="crm-detail-retry">Tentar de novo</button></div></div>` };
   if (!CRM.detail || CRM.detail.lead.id !== id) return { html: `<div class="top crumbs">${back}</div><div class="skeleton" style="height:90px"></div><div class="skeleton" style="height:180px"></div>` };
@@ -246,18 +401,32 @@ VIEWS.interessado = id => {
   let note = '';
   if (l.archived) note = `<div class="crm-note"><div class="grow"><b>Arquivado</b><span>Fora da lista de interessados desde ${ld(crmDay(l.archived_at))}. Para editar, restaure.</span></div><button class="btn sm" data-act="crm-archive" data-v="0">${I('undo', 15)} Restaurar</button></div>`;
   else if (l.status === 'convertido') note = `<div class="crm-note good"><div class="grow"><b>Convertido em aluno</b><span>${stu ? `<a href="#aluno/${stu.id}">${esc(stu.name)}</a> · ` : ''}${ld(crmDay(l.converted_at))}. Os dados agora ficam na ficha do aluno.</span></div></div>`;
-  else if (l.status === 'perdido') note = `<div class="crm-note"><div class="grow"><b>Marcado como perdido</b><span>${l.lost_reason ? esc(l.lost_reason) : 'Sem motivo registrado.'}</span></div></div>`;
+  else if (l.status === 'perdido') {
+    const lo = l.lost || {};
+    // Quando, quem e de qual etapa saiu: dá para reabrir (volta para uma etapa aberta; a perda fica no histórico).
+    note = `<div class="crm-note crm-lost"><div class="grow"><b>Perdido${lo.label ? `: ${esc(lo.label)}` : ''}</b>${lo.reason ? `<span class="crm-lost-r">${esc(lo.reason)}</span>` : ''}
+      <span class="muted xs">${lo.at ? `Em ${ld(crmDay(lo.at))}` : ''}${lo.by ? ` por ${esc(lo.by.name)}` : ''}${lo.from_stage ? ` · estava em ${esc(lo.from_stage.name)}` : ''}</span></div>
+      ${l.archived ? '' : `<button class="btn sm" data-act="crm-reopen">${I('undo', 15)} Reabrir</button>`}</div>`;
+  }
   const acts = [];
-  if (!l.archived && l.status === 'aberto') acts.push(`<button class="btn" data-act="crm-edit">${I('edit', 15)} Editar dados</button>`);
+  if (!l.archived && l.status === 'aberto') acts.push(`<button class="btn ghost" data-act="crm-edit">${I('edit', 15)} Editar dados</button>`);
   if (!l.archived) acts.push(`<button class="btn ghost" data-act="crm-archive" data-v="1">${I('archive', 15)} Arquivar</button>`);
+  const canLog = !l.archived && l.status !== 'convertido';   // perdido continua recebendo interações
   return {
     html: `<div class="top crumbs">${back}${digits ? `<a class="btn ghost sm" href="https://wa.me/${digits.replace(/^(?!55)/, '55')}" target="_blank" rel="noopener">${I('phone', 15)} WhatsApp</a>` : ''}</div>
     <div class="hero crm-hero"><div class="hero-id"><div class="avatar">${esc(initials(l.name))}</div>
       <div class="grow"><h1>${esc(l.name)}</h1><div class="sub crm-sub">${crmStageTag(l)}${crmStatusTag(l)}${l.archived ? '<span class="tag">Arquivado</span>' : ''}<span>Interessado · ${CRM_SRC[l.source] || esc(l.source)}</span></div></div></div></div>
     ${note}
-    <section class="card crm-card" aria-label="Dados do interessado"><dl class="crm-dl">${rows.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl></section>
-    <div id="crm-ddups">${CRM.dups ? crmDupsHtml(CRM.dups, true) : ''}</div>
-    ${acts.length ? `<div class="crm-acts">${acts.join('')}</div>` : ''}`
+    <div class="crm-detail"><div class="crm-detail-main">
+      ${!l.archived && l.status === 'aberto' ? crmStepsHtml(l) : ''}
+      <section class="crm-hist-sec" aria-label="Histórico de interações"><div class="section-title"><h2>Histórico</h2>
+        ${canLog ? `<button class="btn sm" data-act="crm-int-new">${I('plus', 15)} Registrar interação</button>` : ''}</div>
+        <div id="crm-hist" aria-busy="${!!(CRM.hist && CRM.hist.loading)}">${crmHistHtml()}</div></section>
+    </div><div class="crm-detail-side">
+      <section class="card crm-card" aria-label="Dados do interessado"><dl class="crm-dl">${rows.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl></section>
+      <div id="crm-ddups">${CRM.dups ? crmDupsHtml(CRM.dups, true) : ''}</div>
+      ${acts.length ? `<div class="crm-acts">${acts.join('')}</div>` : ''}
+    </div></div>`
   };
 };
 
@@ -366,7 +535,156 @@ async function crmOpenForm(l, btn) {
   };
 }
 
+// ---------- movimentação, perda e interações (CRM-04) ----------
+// Depois de mover, perder ou reabrir: a ficha aberta (dados e histórico) e o funil (contadores e as colunas envolvidas).
+function crmAfterLeadChange(id, lead, stageIds = []) {
+  CRM.stale = true; CRM.funStale = true;
+  if (CRM.detail && CRM.detail.lead.id === id) { if (lead) CRM.detail = { ...CRM.detail, lead }; else crmLoadDetail(id); crmLoadHist(); }
+  if (route()[0] === 'interessados') {
+    crmLoadFun(); CRM.funStale = false;
+    if (CRM.mode === 'funil' && crmWide()) for (const s of new Set(stageIds.filter(Boolean))) crmLoadCol(s);
+    if (CRM.mode === 'lista') crmLoad(false);
+  }
+  if (route()[0] === 'interessado') render();
+}
+async function crmMove(id, stageId, from, reopen) {
+  try {
+    const r = await api('POST', `/api/crm/leads/${id}/stage`, { stage_id: stageId });
+    toast(`${reopen ? 'Reaberto em' : 'Movido para'} ${r.lead.stage.name}.`, 'success');
+    crmAfterLeadChange(id, r.lead, [from, stageId]);
+  } catch (e) { if (e.status !== 401) { toast(e.message, 'error'); crmAfterLeadChange(id, null, [from, stageId]); } }   // recusado: mostra o estado do servidor
+}
+// Interessado do contexto: a ficha aberta ou um cartão do funil.
+const crmLeadOf = id => (CRM.detail && (!id || CRM.detail.lead.id === id)) ? CRM.detail.lead : crmBoardLead(id);
+function crmMoveSheet(l) {
+  const open = crmOpenStages(), reopen = l.status === 'perdido', back = reopen && l.lost && l.lost.from_stage ? l.lost.from_stage.id : null;
+  sheet(`${sheetHead(reopen ? 'Reabrir no funil' : 'Mover de etapa')}
+    <p class="muted small crm-move-sub">${esc(l.name)} · ${reopen ? 'escolha a etapa em que volta' : `hoje em ${esc(l.stage.name)}`}</p>
+    <div class="crm-move-list">${open.map(s => {
+      const cur = !reopen && s.id === l.stage.id;
+      return `<button class="crm-move-opt${s.id === back ? ' suggest' : ''}" data-act="crm-move-to" data-lead="${l.id}" data-id="${s.id}"${cur ? ' disabled aria-current="true"' : ''}>
+        <span>${esc(s.name)}</span>${cur ? '<em>etapa atual</em>' : s.id === back ? '<em>onde estava</em>' : ''}</button>`; }).join('')}</div>
+    <p class="muted xs crm-move-note">Matriculado vem da conversão em aluno, que ainda não está disponível.${reopen ? '' : ' Perdido pede o motivo.'}</p>
+    ${reopen ? '' : `<button class="btn danger full" data-act="crm-lose-open" data-lead="${l.id}">${I('x', 15)} Marcar como perdido</button>`}`);
+}
+function crmLoseSheet(l) {
+  const w = sheet(`${sheetHead('Marcar como perdido')}
+    <p class="muted small" style="margin:-6px 0 14px">${esc(l.name)} sai das oportunidades em aberto e passa a aparecer em Perdidos. Nada é apagado e dá para reabrir depois.</p>
+    <form id="crm-lose-form" novalidate>
+      <div class="crm-reasons" role="radiogroup" aria-label="Motivo da perda">${Object.entries(CRM_LOST).map(([k, v]) => `<label class="crm-reason"><input type="radio" name="category" value="${k}"><span>${v}</span></label>`).join('')}</div>
+      <label class="field"><span>Detalhe <span class="muted">(obrigatório em "Outro motivo")</span></span><textarea class="input" name="reason" maxlength="300" rows="3" placeholder="Ex.: só consegue treinar de manhã cedo"></textarea></label>
+      <div class="err" id="crm-lose-err" role="alert"></div>
+      <button class="btn danger full" type="submit">Marcar como perdido</button></form>`);
+  const f = $('#crm-lose-form', w), err = $('#crm-lose-err', w);
+  f.addEventListener('change', () => { err.textContent = ''; }); f.addEventListener('input', () => { err.textContent = ''; });
+  f.onsubmit = async e => {
+    e.preventDefault();
+    const c = f.querySelector('[name=category]:checked'), reason = f.elements.namedItem('reason').value.trim();
+    if (!c) { err.textContent = 'Escolha o motivo da perda.'; return; }
+    if (c.value === 'outro' && !reason) { err.textContent = 'Descreva o motivo da perda.'; f.elements.namedItem('reason').focus(); return; }
+    const sub = f.querySelector('[type=submit]'); sub.classList.add('loading');
+    try {
+      const r = await api('POST', `/api/crm/leads/${l.id}/lose`, { category: c.value, reason });
+      closeSheet(); toast('Marcado como perdido.', 'success');
+      crmAfterLeadChange(l.id, r.lead, [l.stage.id]);
+    } catch (e2) { if (e2.status !== 401) { err.textContent = e2.message; if (e2.status === 409) crmAfterLeadChange(l.id, null, [l.stage.id]); } }
+    finally { sub.classList.remove('loading'); }
+  };
+}
+const crmAddDays = (s, n) => { const d = pd(s); d.setDate(d.getDate() + n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+// Aulas para ligar a uma aula experimental: 30 dias para trás e 14 para frente (GET /api/lessons). É só referência: não é presença.
+async function crmLoadLessons() {
+  if (!CRM.lessons) { try { CRM.lessons = await api('GET', `/api/lessons?from=${crmAddDays(S.today, -30)}&to=${crmAddDays(S.today, 14)}`); } catch { CRM.lessons = []; } }
+  return CRM.lessons;
+}
+function crmIntSheet(it) {
+  const n = !it, kind = it ? it.kind : 'ligacao', now = crmInputAt();
+  const w = sheet(`${sheetHead(n ? 'Registrar interação' : 'Editar interação')}
+    <form id="crm-int-form" class="crm-int-form" novalidate>
+      <div class="crm-kinds" role="radiogroup" aria-label="Tipo de interação">${Object.entries(CRM_KIND).map(([k, v]) => `<label class="crm-kind"><input type="radio" name="kind" value="${k}"${k === kind ? ' checked' : ''}><span>${I(CRM_KIND_IC[k], 15)}${v}</span></label>`).join('')}</div>
+      <label class="field"><span>O que aconteceu *</span><textarea class="input" name="body" maxlength="2000" rows="4" ${n ? 'autofocus' : ''} placeholder="Ex.: ligou perguntando os horários da turma iniciante">${esc(it ? it.body : '')}</textarea></label>
+      <label class="field"><span>Quando</span><input class="input" type="datetime-local" name="occurred_at" value="${it ? crmInputAt(it.occurred_at) : now}" max="${now}"></label>
+      <label class="field" data-crm-lesson${kind === 'aula_experimental' ? '' : ' hidden'}><span>Aula (opcional)</span><select class="input" name="lesson_id"><option value="">Nenhuma</option>${it && it.lesson ? crmOpt(it.lesson.id, crmLessonLabel(it.lesson), it.lesson.id) : ''}</select></label>
+      <p class="muted xs crm-hint" data-crm-lesson${kind === 'aula_experimental' ? '' : ' hidden'}>Registrar a aula experimental aqui não marca presença. Presença é só a chamada do professor.</p>
+      <div class="err" id="crm-int-err" role="alert"></div>
+      <button class="btn full" type="submit">${n ? 'Registrar' : 'Salvar'}</button></form>`);
+  const f = $('#crm-int-form', w), err = $('#crm-int-err', w), sel = f.elements.namedItem('lesson_id');
+  const fillLessons = async () => {
+    const list = await crmLoadLessons(), cur = sel.value;
+    if (!sel.isConnected) return;
+    sel.innerHTML = '<option value="">Nenhuma</option>' + (it && it.lesson && !list.some(x => x.id === it.lesson.id) ? crmOpt(it.lesson.id, crmLessonLabel(it.lesson), cur) : '')
+      + list.map(x => crmOpt(x.id, crmLessonLabel(x), cur)).join('');
+  };
+  const sync = () => {
+    const k = f.querySelector('[name=kind]:checked').value;
+    $$('[data-crm-lesson]', f).forEach(x => { x.hidden = k !== 'aula_experimental'; });
+    if (k === 'aula_experimental') fillLessons(); else sel.value = '';
+  };
+  f.addEventListener('change', e => { err.textContent = ''; if (e.target.name === 'kind') sync(); });
+  f.addEventListener('input', () => { err.textContent = ''; });
+  if (kind === 'aula_experimental') fillLessons();
+  f.onsubmit = async e => {
+    e.preventDefault();
+    const b = { kind: f.querySelector('[name=kind]:checked').value, body: f.elements.namedItem('body').value.trim(), occurred_at: f.elements.namedItem('occurred_at').value, lesson_id: sel.value };
+    if (b.kind !== 'aula_experimental') b.lesson_id = '';
+    if (!b.body) { err.textContent = 'Descreva a interação.'; f.elements.namedItem('body').focus(); return; }
+    if (!b.occurred_at) { err.textContent = 'Informe a data e a hora.'; return; }
+    const sub = f.querySelector('[type=submit]'); sub.classList.add('loading');
+    try {
+      await (n ? api('POST', `/api/crm/leads/${CRM.detail.lead.id}/interactions`, b) : api('PUT', `/api/crm/interactions/${it.id}`, b));
+      closeSheet(); toast(n ? 'Interação registrada.' : 'Interação atualizada.', 'success'); crmLoadHist();
+    } catch (e2) { if (e2.status !== 401) { err.textContent = e2.message; if (e2.status === 403 || e2.status === 409) crmLoadHist(); } }
+    finally { sub.classList.remove('loading'); }
+  };
+}
+// Funil no desktop: arrastar um cartão para outra coluna move o interessado (o botão do cartão faz o mesmo pelo teclado).
+document.addEventListener('dragstart', e => {
+  const c = e.target.closest && e.target.closest('.crm-kcard'); if (!c) return;
+  CRM.drag = { id: c.dataset.lead, from: c.dataset.stage };
+  e.dataTransfer.setData('text/plain', c.dataset.lead); e.dataTransfer.effectAllowed = 'move'; c.classList.add('dragging');
+});
+document.addEventListener('dragend', e => {
+  const c = e.target.closest && e.target.closest('.crm-kcard'); if (c) c.classList.remove('dragging');
+  $$('.crm-col.over').forEach(x => x.classList.remove('over'));
+});
+document.addEventListener('dragover', e => {
+  const col = e.target.closest && e.target.closest('.crm-col[data-drop]'); if (!col || !CRM.drag) return;
+  e.preventDefault(); e.dataTransfer.dropEffect = 'move';
+  $$('.crm-col.over').forEach(x => { if (x !== col) x.classList.remove('over'); }); col.classList.add('over');
+});
+document.addEventListener('drop', e => {
+  const col = e.target.closest && e.target.closest('.crm-col[data-drop]'); if (!col || !CRM.drag) return;
+  e.preventDefault(); col.classList.remove('over');
+  const d = CRM.drag; CRM.drag = null;
+  if (d.from !== col.dataset.drop) crmMove(d.id, col.dataset.drop, d.from, false);
+});
+// Celular e desktop têm funis diferentes: ao cruzar a largura, a tela do funil é redesenhada (sem atrapalhar uma folha aberta).
+matchMedia('(min-width: 900px)').addEventListener('change', () => { if (S.loaded && route()[0] === 'interessados' && CRM.mode === 'funil' && !$('#sheet')) { CRM.funStale = true; render(); } });
+
 Object.assign(ACT, {
+  'crm-mode': el => { if (el.dataset.v !== CRM.mode) location.hash = el.dataset.v === 'funil' ? 'interessados/funil' : 'interessados'; },
+  'crm-stage': el => { CRM.f.stage = el.dataset.id; crmLoad(false); crmPaint(); },
+  'crm-funnel-stage': el => { CRM.f.stage = el.dataset.id; CRM.f.view = 'aberto'; location.hash = 'interessados'; },
+  'crm-funnel-lost': () => { CRM.f.stage = ''; CRM.f.view = 'perdido'; location.hash = 'interessados'; },
+  'crm-fun-retry': () => { crmLoadFunnel(); crmPaint(); },
+  'crm-col-more': el => { crmLoadCol(el.dataset.id, true); crmPaint(); },
+  'crm-move-open': el => { const l = crmLeadOf(el.dataset.id); if (l) crmMoveSheet(l); },
+  'crm-move-to': el => {
+    const l = crmLeadOf(el.dataset.lead); if (!l) return;
+    closeSheet(); el.classList.add('loading');
+    crmMove(l.id, el.dataset.id, l.stage.id, l.status === 'perdido');
+  },
+  'crm-reopen': () => { if (CRM.detail) crmMoveSheet(CRM.detail.lead); },
+  'crm-lose-open': el => { const l = crmLeadOf(el.dataset.lead); if (l) { closeSheet(); crmLoseSheet(l); } },
+  'crm-int-new': () => { if (CRM.detail) crmIntSheet(null); },
+  'crm-int-edit': el => { const it = CRM.hist && CRM.hist.items.find(x => x.id === el.dataset.id); if (it) crmIntSheet(it); },
+  'crm-int-del': async el => {
+    if (!(await confirmBox('Excluir interação?', 'O registro sai do histórico do interessado. A exclusão fica na auditoria.', 'Excluir'))) return;
+    await busy(null, () => api('DELETE', `/api/crm/interactions/${el.dataset.id}`), 'Interação excluída.');
+    crmLoadHist();   // excluída ou recusada (autoria, prazo, mudança): o histórico mostra o que está no servidor
+  },
+  'crm-hist-more': () => crmLoadHist(true),
+  'crm-hist-retry': () => crmLoadHist(),
   'crm-new': el => crmOpenForm(null, el),
   'crm-edit': el => { if (CRM.detail) crmOpenForm(CRM.detail.lead, el); },
   'crm-archive': async el => {
@@ -374,9 +692,10 @@ Object.assign(ACT, {
     const arch = el.dataset.v !== '0';
     if (arch && !(await confirmBox('Arquivar interessado?', 'Ele sai da lista de interessados. Os dados ficam guardados e dá para restaurar em Arquivados.', 'Arquivar', false))) return;
     const r = await busy(el, () => api('POST', `/api/crm/leads/${l.id}/archive`, arch ? undefined : { archived: false }), arch ? 'Interessado arquivado.' : 'Interessado restaurado.');
-    CRM.stale = true;
+    CRM.stale = true; CRM.funStale = true;
     if (r) { CRM.detail = { ...CRM.detail, lead: r.lead }; render(); }
     else crmLoadDetail(l.id);   // recusado (409/404): a ficha volta a mostrar o que está no servidor
+    crmLoadHist();              // arquivado não edita o histórico: as permissões de cada registro mudam
   },
   'crm-more': () => {
     const n0 = CRM.items.length;
