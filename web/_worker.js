@@ -301,9 +301,14 @@ const TECH_EDIT_FIELDS = ['name', 'category', 'min_belt', 'difficulty', 'descrip
 const CRM_SOURCES = ['indicacao', 'instagram', 'whatsapp', 'site', 'passou_na_porta', 'evento', 'ex_aluno', 'outro'];
 const CRM_RELATIONS = ['proprio', 'pai_mae', 'outro'];
 const CRM_LEAD_FIELDS = ['name', 'birth_date', 'phone', 'email', 'interest', 'contact_name', 'contact_relation', 'source', 'source_detail', 'referred_student_id', 'stage_id', 'owner_id'];
+// CRM-04: tipos de interação que a equipe registra ('sistema' é só do servidor: movimentações no funil) e motivos de perda.
+const CRM_KINDS = ['ligacao', 'whatsapp', 'email', 'visita', 'aula_experimental', 'nota'];
+const CRM_INTERACTION_FIELDS = ['kind', 'body', 'occurred_at', 'lesson_id'];
+const CRM_LOST = { preco: 'Preço', horario: 'Horário das aulas', distancia: 'Distância', sem_resposta: 'Parou de responder',
+  outra_academia: 'Escolheu outra academia', desistiu: 'Desistiu de treinar', outro: 'Outro motivo' };
 const DENY_ACTIONS = ['student_delete', 'student_graduation_fix', 'promotion_undo', 'lesson_update', 'lesson_delete', 'class_delete',
   'technique_create', 'technique_update', 'technique_delete', 'rules_update', 'settings_update', 'staff_create', 'staff_update', 'students_export',
-  'lesson_cancel', 'agenda_holiday', 'portal_link_revoke', 'portal_account_revoke', 'journal_save', 'crm_lead_delete'];
+  'lesson_cancel', 'agenda_holiday', 'portal_link_revoke', 'portal_account_revoke', 'journal_save', 'crm_lead_delete', 'crm_interaction_update', 'crm_interaction_delete'];
 const TARGET_ID = { staff: AUD_ID, student: AUD_ID, lesson: AUD_ID, promotion: AUD_ID, class: AUD_ID, technique: v => typeof v === 'string' && /^\d{1,10}$/.test(v),
   rules: v => v === null, settings: AUD_ONE('academy_name'), export: AUD_ONE('alunos.csv') };
 const PROMO = { aluno: AUD_ID, tipo: AUD_ONE('grau', 'faixa'), de_faixa: AUD_ONE(...BELTS), de_graus: AUD_INT(0, 6), para_faixa: AUD_ONE(...BELTS), para_graus: AUD_INT(0, 6) };
@@ -378,7 +383,13 @@ const AUDIT_EVENTS = {
   crm_lead_created: { target: [null], outcomes: ['ok'], detail: { lead: AUD_ID, origem: AUD_ONE(...CRM_SOURCES), duplicatas: AUD_INT(0, 100) } },
   crm_lead_updated: { target: [null], outcomes: ['ok'], detail: { lead: AUD_ID, campos: AUD_LIST(AUD_ONE(...CRM_LEAD_FIELDS), CRM_LEAD_FIELDS.length) } },
   crm_lead_archived: { target: [null], outcomes: ['ok'], detail: { lead: AUD_ID, arquivado: AUD_BOOL } },
-  crm_lead_deleted: { target: [null], outcomes: ['ok'], detail: { lead: AUD_ID, interacoes: AUD_INT(0, 100000), tarefas: AUD_INT(0, 100000) } }
+  crm_lead_deleted: { target: [null], outcomes: ['ok'], detail: { lead: AUD_ID, interacoes: AUD_INT(0, 100000), tarefas: AUD_INT(0, 100000) } },
+  // CRM-04: movimentação no funil, perda e interações. Ids e domínios fechados; o texto da interação e o detalhe da perda nunca entram.
+  crm_lead_stage_moved: { target: [null], outcomes: ['ok'], detail: { lead: AUD_ID, de: AUD_ID, para: AUD_ID, reaberto: AUD_BOOL } },
+  crm_lead_lost: { target: [null], outcomes: ['ok'], detail: { lead: AUD_ID, motivo: AUD_ONE(...Object.keys(CRM_LOST)), etapa: AUD_ID } },
+  crm_interaction_created: { target: [null], outcomes: ['ok'], detail: { lead: AUD_ID, interacao: AUD_ID, tipo: AUD_ONE(...CRM_KINDS), aula: AUD_BOOL } },
+  crm_interaction_updated: { target: [null], outcomes: ['ok'], detail: { lead: AUD_ID, interacao: AUD_ID, campos: AUD_LIST(AUD_ONE(...CRM_INTERACTION_FIELDS), CRM_INTERACTION_FIELDS.length) } },
+  crm_interaction_deleted: { target: [null], outcomes: ['ok'], detail: { lead: AUD_ID, interacao: AUD_ID, tipo: AUD_ONE(...CRM_KINDS) } }
 };
 // Valores da linha, já conferidos. target = [tipo, id] ou null. targetSql: id do alvo calculado no banco (técnica recém-criada).
 function auditValues(event, { actor = null, target = null, outcome = 'ok', detail = null } = {}, targetSql = false) {
@@ -1309,12 +1320,16 @@ async function promote(db, staff, id, b) {
 // ---------- CRM: interessados (CRM-02; docs/crm.md) ----------
 // O interessado é um registro comercial; a ficha da pessoa que treina continua sendo só a de students (nada é duplicado).
 // Aula experimental, contato ou retorno NUNCA viram presença: o CRM não escreve em attendance.
-const CRM_LEAD_SELECT = `SELECT l.*, st.name stage_name, st.outcome stage_outcome, o.name owner_name
-  FROM crm_leads l JOIN crm_stages st ON st.id = l.stage_id LEFT JOIN staff o ON o.id = l.owner_id`;
+const CRM_LEAD_SELECT = `SELECT l.*, st.name stage_name, st.outcome stage_outcome, o.name owner_name, ls.name lost_stage_name, lb.name lost_by_name
+  FROM crm_leads l JOIN crm_stages st ON st.id = l.stage_id LEFT JOIN staff o ON o.id = l.owner_id
+  LEFT JOIN crm_stages ls ON ls.id = l.lost_stage_id LEFT JOIN staff lb ON lb.id = l.lost_by`;
 const crmLeadOut = r => ({ id: r.id, name: r.name, birth_date: r.birth_date, phone: r.phone, email: r.email, interest: r.interest,
   contact_name: r.contact_name, contact_relation: r.contact_relation, source: r.source, source_detail: r.source_detail, referred_student_id: r.referred_student_id,
   stage: { id: r.stage_id, name: r.stage_name, outcome: r.stage_outcome }, owner: r.owner_id ? { id: r.owner_id, name: r.owner_name } : null,
   status: r.status, lost_reason: r.lost_reason, student_id: r.student_id, converted_at: r.converted_at,
+  // Perda (CRM-04): só com status 'perdido'. Motivo da lista fechada, detalhe (lost_reason), quando, quem e de qual etapa saiu.
+  lost: r.status === 'perdido' ? { category: r.lost_category, label: CRM_LOST[r.lost_category] || null, reason: r.lost_reason, at: r.lost_at,
+    by: r.lost_by ? { id: r.lost_by, name: r.lost_by_name } : null, from_stage: r.lost_stage_id ? { id: r.lost_stage_id, name: r.lost_stage_name } : null } : null,
   archived: !!r.archived_at, archived_at: r.archived_at, created_by: r.created_by, created_at: r.created_at, updated_at: r.updated_at });
 // Telefone: guardado como digitado (exibição) e só com dígitos (busca e duplicidade). 8 a 15 dígitos: com ou sem DDD e país.
 const crmPhone = v => {
@@ -1382,7 +1397,8 @@ async function crmDuplicates(db, { phone_digits = null, email = null, name = nul
 }
 // Cursor opaco da lista (D4): posição (created_at, id) do último item da página. created_at não muda, então a paginação é
 // estável mesmo com edições no meio do caminho.
-const crmCursor = r => btoa(JSON.stringify([r.created_at, r.id])).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const crmCursorAt = (at, id) => btoa(JSON.stringify([at, id])).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const crmCursor = r => crmCursorAt(r.created_at, r.id);
 const crmCursorRead = c => {
   try {
     const v = JSON.parse(atob(c.replace(/-/g, '+').replace(/_/g, '/')));
@@ -1391,6 +1407,60 @@ const crmCursorRead = c => {
   bad('Cursor inválido.');
 };
 const likeOf = s => '%' + s.replace(/[\\%_]/g, c => '\\' + c) + '%';
+// Filtros comuns da lista e dos contadores do funil (CRM-04): responsável (UUID, `eu` ou `nenhum`), origem e busca.
+function crmCommonFilter(q, me) {
+  const where = [], p = [];
+  const owner = q.get('owner') === 'eu' ? me.id : q.get('owner') === 'nenhum' ? 'nenhum' : idOf(q.get('owner'), 'Responsável');
+  const source = oneOf(q.get('source'), CRM_SOURCES, 'Origem', null);
+  const term = str(q.get('q'), { max: 80, field: 'Busca' });
+  if (owner === 'nenhum') where.push('l.owner_id IS NULL'); else if (owner) { where.push('l.owner_id = ?'); p.push(owner); }
+  if (source) { where.push('l.source = ?'); p.push(source); }
+  if (term) {
+    const digits = term.replace(/\D/g, '');
+    where.push(`(l.name LIKE ? ESCAPE '\\' OR l.contact_name LIKE ? ESCAPE '\\' OR l.email LIKE ? ESCAPE '\\'${digits.length >= 3 ? ' OR l.phone_digits LIKE ?' : ''})`);
+    p.push(likeOf(term), likeOf(term), likeOf(term)); if (digits.length >= 3) p.push(likeOf(digits));
+  }
+  return { where, p };
+}
+// Data e hora LOCAIS da academia ("2026-11-23T14:05", o valor de um <input type="datetime-local">) → instante UTC em ISO.
+// O deslocamento vem do Intl no fuso TZ (o aparelho de quem registra pode estar em outro fuso).
+const CRM_TZ_PARTS = new Intl.DateTimeFormat('en-CA', { timeZone: TZ, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+function crmAt(v, field) {
+  const m = typeof v === 'string' && v.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/);
+  if (!m || !isDate(v.slice(0, 10)) || +m[4] > 23 || +m[5] > 59) bad(`${field} inválida: informe data e hora.`);
+  const guess = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]);
+  const p = Object.fromEntries(CRM_TZ_PARTS.formatToParts(new Date(guess)).map(x => [x.type, x.value]));
+  const t = guess - (Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute) - guess);
+  // Interação é o que já aconteceu (o agendamento de um retorno é tarefa, CRM-05). 5 min de folga para relógios desacertados.
+  if (t > Date.now() + 5 * 60e3) bad(`${field} não pode estar no futuro.`);
+  if (t < Date.now() - 730 * 864e5) bad(`${field} deve estar nos últimos 2 anos.`);
+  return new Date(t).toISOString();
+}
+// Campos de uma interação (POST e PUT). A aula ligada a uma aula experimental é só referência: NUNCA vira presença.
+async function crmInteractionFields(db, b) {
+  const o = {
+    kind: oneOf(b.kind, CRM_KINDS, 'Tipo de interação', null),
+    body: str(b.body, { min: 1, max: 2000, field: 'Texto da interação', required: true }),
+    occurred_at: crmAt(b.occurred_at, 'Data e hora da interação'),
+    lesson_id: idOf(b.lesson_id, 'Aula')
+  };
+  if (!o.kind) bad('Escolha o tipo de interação.');
+  if (o.lesson_id) {
+    if (o.kind !== 'aula_experimental') bad('Só a aula experimental aponta para uma aula.');
+    if (!(await first(db, 'SELECT 1 x FROM lessons WHERE id = ?', o.lesson_id))) bad('Aula não encontrada.');
+  }
+  return o;
+}
+const CRM_INTERACTION_SELECT = `SELECT i.*, s.name staff_name, fs.name from_name, ts.name to_name, le.date lesson_date, le.start_time lesson_time,
+    c.name lesson_class, le.title lesson_title
+  FROM crm_interactions i LEFT JOIN staff s ON s.id = i.staff_id LEFT JOIN crm_stages fs ON fs.id = i.from_stage_id
+  LEFT JOIN crm_stages ts ON ts.id = i.to_stage_id LEFT JOIN lessons le ON le.id = i.lesson_id LEFT JOIN classes c ON c.id = le.class_id`;
+// can_edit: o que a tela pode oferecer a ESTA pessoa. O servidor confere de novo em cada PUT e DELETE.
+const crmInteractionOut = (r, canEdit) => ({ id: r.id, kind: r.kind, body: r.body, occurred_at: r.occurred_at, created_at: r.created_at, updated_at: r.updated_at,
+  staff: r.staff_id ? { id: r.staff_id, name: r.staff_name } : null,
+  lesson: r.lesson_id ? { id: r.lesson_id, date: r.lesson_date, start_time: r.lesson_time, class_name: r.lesson_class, title: r.lesson_title } : null,
+  from_stage: r.from_stage_id ? { id: r.from_stage_id, name: r.from_name } : null, to_stage: r.to_stage_id ? { id: r.to_stage_id, name: r.to_name } : null,
+  can_edit: !!canEdit });
 
 async function route(req, env, url, ctx) {
   const db = env.DB;
@@ -2186,20 +2256,12 @@ async function route(req, env, url, ctx) {
     const status = oneOf(q.get('status'), ['aberto', 'convertido', 'perdido', 'todos'], 'Situação', 'aberto');
     const archived = oneOf(q.get('archived'), ['0', '1'], 'Arquivados', '0');
     const stage = idOf(q.get('stage'), 'Etapa');
-    const owner = q.get('owner') === 'eu' ? me.id : q.get('owner') === 'nenhum' ? 'nenhum' : idOf(q.get('owner'), 'Responsável');
-    const source = oneOf(q.get('source'), CRM_SOURCES, 'Origem', null);
-    const term = str(q.get('q'), { max: 80, field: 'Busca' });
+    const common = crmCommonFilter(q, me);
     const limit = int(q.get('limit') || 50, 1, 100, 'Limite');
     const where = [archived === '1' ? 'l.archived_at IS NOT NULL' : 'l.archived_at IS NULL'], p = [];
     if (status !== 'todos') { where.push('l.status = ?'); p.push(status); }
     if (stage) { where.push('l.stage_id = ?'); p.push(stage); }
-    if (owner === 'nenhum') where.push('l.owner_id IS NULL'); else if (owner) { where.push('l.owner_id = ?'); p.push(owner); }
-    if (source) { where.push('l.source = ?'); p.push(source); }
-    if (term) {
-      const digits = term.replace(/\D/g, '');
-      where.push(`(l.name LIKE ? ESCAPE '\\' OR l.contact_name LIKE ? ESCAPE '\\' OR l.email LIKE ? ESCAPE '\\'${digits.length >= 3 ? ' OR l.phone_digits LIKE ?' : ''})`);
-      p.push(likeOf(term), likeOf(term), likeOf(term)); if (digits.length >= 3) p.push(likeOf(digits));
-    }
+    where.push(...common.where); p.push(...common.p);
     const cur = q.get('cursor') ? crmCursorRead(q.get('cursor')) : null;
     if (cur) { where.push('(l.created_at < ? OR (l.created_at = ? AND l.id < ?))'); p.push(cur[0], cur[0], cur[1]); }
     const rows = await all(db, `${CRM_LEAD_SELECT} WHERE ${where.join(' AND ')} ORDER BY l.created_at DESC, l.id DESC LIMIT ?`, ...p, limit + 1);
@@ -2297,6 +2359,138 @@ async function route(req, env, url, ctx) {
     ]);
     if (res[1].meta?.changes !== 1) throw new HttpError(409, archive ? 'Este interessado já está arquivado.' : 'Este interessado não está arquivado.');
     return json({ lead: crmLeadOut(await first(db, `${CRM_LEAD_SELECT} WHERE l.id = ?`, id)) });
+  }
+
+  // ---------- CRM-04: funil, perda e histórico de interações ----------
+  // Nada aqui grava presença: a aula experimental é uma interação que pode apontar para uma aula, e attendance continua sendo
+  // só a chamada do professor. Movimentações e perdas deixam um registro 'sistema' no histórico, na mesma transação.
+  // Contadores por etapa (não arquivados), com os filtros da lista (responsável, origem, busca). Cada etapa conta a situação
+  // que representa: abertas = em aberto, perda = perdidos, ganho = convertidos.
+  if (path === '/api/crm/funnel' && method === 'GET') {
+    const f = crmCommonFilter(url.searchParams, me);
+    const rows = await all(db, `SELECT l.stage_id, l.status, count(*) n FROM crm_leads l WHERE l.archived_at IS NULL${f.where.map(w => ' AND ' + w).join('')}
+      GROUP BY l.stage_id, l.status`, ...f.p);
+    const stages = await all(db, 'SELECT id, name, position, outcome FROM crm_stages WHERE active = 1 ORDER BY position, id');
+    const want = { aberto: 'aberto', perdido: 'perdido', ganho: 'convertido' }, totals = { aberto: 0, perdido: 0, convertido: 0 };
+    for (const r of rows) totals[r.status] += r.n;
+    return json({ stages: stages.map(s => ({ ...s, count: rows.filter(r => r.stage_id === s.id && r.status === want[s.outcome]).reduce((a, r) => a + r.n, 0) })), totals });
+  }
+  // Mover de etapa (só para etapas abertas e ativas). Perdido que volta para uma etapa aberta = reaberto: os dados da perda saem
+  // da ficha e ficam no histórico. Ganho é a conversão (CRM-06); perda exige motivo (rota /lose).
+  if ((m = path.match(/^\/api\/crm\/leads\/([0-9a-f-]{36})\/stage$/)) && method === 'POST') {
+    const id = m[1], to = idOf((await body()).stage_id, 'Etapa', true);
+    const lead = await first(db, 'SELECT l.id, l.status, l.stage_id, l.archived_at, st.name stage_name FROM crm_leads l JOIN crm_stages st ON st.id = l.stage_id WHERE l.id = ?', id);
+    if (!lead) throw new HttpError(404, 'Interessado não encontrado.');
+    const st = await first(db, 'SELECT id, name, outcome, active FROM crm_stages WHERE id = ?', to);
+    if (!st) bad('Etapa não encontrada.');
+    if (!st.active) bad('Etapa inativa: escolha uma etapa ativa do funil.');
+    if (st.outcome === 'perdido') bad('Para marcar como perdido, informe o motivo (Marcar como perdido).');
+    if (st.outcome === 'ganho') bad('A matrícula (conversão em aluno) tem fluxo próprio, ainda não disponível.');
+    if (lead.archived_at) throw new HttpError(409, 'Interessado arquivado: restaure antes de mover.');
+    if (lead.status === 'convertido') throw new HttpError(409, 'Interessado já convertido em aluno.');
+    if (lead.status === 'aberto' && lead.stage_id === to) throw new HttpError(409, 'O interessado já está nesta etapa.');
+    const reopen = lead.status === 'perdido', iid = uuid();
+    // Mesma condição (o estado lido) no evento, no histórico e na escrita: se alguém mexeu no meio do caminho, nada é gravado.
+    const cond = 'id = ? AND status = ? AND stage_id = ? AND archived_at IS NULL', cp = [id, lead.status, lead.stage_id];
+    const res = await db.batch([
+      audit(db, 'crm_lead_stage_moved', { actor: me.id, detail: { lead: id, de: lead.stage_id, para: to, reaberto: reopen } }, { where: `EXISTS (SELECT 1 FROM crm_leads WHERE ${cond})`, params: cp }),
+      db.prepare(`INSERT INTO crm_interactions (id, lead_id, kind, body, occurred_at, staff_id, from_stage_id, to_stage_id)
+          SELECT ?, ?, 'sistema', ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), ?, ?, ? WHERE EXISTS (SELECT 1 FROM crm_leads WHERE ${cond})`)
+        .bind(iid, id, `${reopen ? 'Reaberto' : 'Etapa'}: ${lead.stage_name} → ${st.name}`, me.id, lead.stage_id, to, ...cp),
+      db.prepare(`UPDATE crm_leads SET stage_id = ?, status = 'aberto', lost_category = NULL, lost_reason = NULL, lost_at = NULL, lost_by = NULL, lost_stage_id = NULL,
+          updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE ${cond}`).bind(to, ...cp)
+    ]);
+    if (res[2].meta?.changes !== 1) throw new HttpError(409, 'O interessado mudou enquanto você movia. Recarregue e tente de novo.');
+    return json({ lead: crmLeadOut(await first(db, `${CRM_LEAD_SELECT} WHERE l.id = ?`, id)) });
+  }
+  // Marcar como perdido: motivo da lista fechada (detalhe livre opcional; obrigatório em "outro"). Vai para a etapa de perda ativa;
+  // quando, quem e de qual etapa saiu ficam na ficha (relatórios da CRM-08) e no histórico. Nada é apagado.
+  if ((m = path.match(/^\/api\/crm\/leads\/([0-9a-f-]{36})\/lose$/)) && method === 'POST') {
+    const id = m[1], b = await body();
+    const category = oneOf(b.category, Object.keys(CRM_LOST), 'Motivo da perda', null);
+    const reason = str(b.reason, { max: 300, field: 'Detalhe do motivo' });
+    if (!category) bad('Escolha o motivo da perda.');
+    if (category === 'outro' && !reason) bad('Descreva o motivo da perda.');
+    const lead = await first(db, 'SELECT l.id, l.status, l.stage_id, l.archived_at, st.name stage_name FROM crm_leads l JOIN crm_stages st ON st.id = l.stage_id WHERE l.id = ?', id);
+    if (!lead) throw new HttpError(404, 'Interessado não encontrado.');
+    if (lead.archived_at) throw new HttpError(409, 'Interessado arquivado: restaure antes de marcar como perdido.');
+    if (lead.status === 'convertido') throw new HttpError(409, 'Interessado já convertido em aluno.');
+    if (lead.status === 'perdido') throw new HttpError(409, 'Este interessado já está marcado como perdido.');
+    const lostStage = await first(db, "SELECT id, name FROM crm_stages WHERE active = 1 AND outcome = 'perdido' LIMIT 1");
+    if (!lostStage) throw new HttpError(409, 'O funil não tem etapa de perda ativa. Peça ao administrador para revisar as etapas.');
+    const iid = uuid(), cond = "id = ? AND status = 'aberto' AND stage_id = ? AND archived_at IS NULL", cp = [id, lead.stage_id];
+    const res = await db.batch([
+      audit(db, 'crm_lead_lost', { actor: me.id, detail: { lead: id, motivo: category, etapa: lead.stage_id } }, { where: `EXISTS (SELECT 1 FROM crm_leads WHERE ${cond})`, params: cp }),
+      db.prepare(`INSERT INTO crm_interactions (id, lead_id, kind, body, occurred_at, staff_id, from_stage_id, to_stage_id)
+          SELECT ?, ?, 'sistema', ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), ?, ?, ? WHERE EXISTS (SELECT 1 FROM crm_leads WHERE ${cond})`)
+        .bind(iid, id, `Perdido: ${CRM_LOST[category]}${reason ? ` (${reason})` : ''}`, me.id, lead.stage_id, lostStage.id, ...cp),
+      db.prepare(`UPDATE crm_leads SET status = 'perdido', stage_id = ?, lost_category = ?, lost_reason = ?, lost_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
+          lost_by = ?, lost_stage_id = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE ${cond}`).bind(lostStage.id, category, reason, me.id, lead.stage_id, ...cp)
+    ]);
+    if (res[2].meta?.changes !== 1) throw new HttpError(409, 'O interessado mudou enquanto você registrava a perda. Recarregue e tente de novo.');
+    return json({ lead: crmLeadOut(await first(db, `${CRM_LEAD_SELECT} WHERE l.id = ?`, id)) });
+  }
+  // Histórico do interessado: interações e movimentações, da mais recente para a mais antiga pela data e hora da ocorrência,
+  // com cursor (D4). Traz o autor de cada registro e o que ESTA pessoa pode editar (autoria e 7 dias, ou administrador).
+  if ((m = path.match(/^\/api\/crm\/leads\/([0-9a-f-]{36})\/interactions$/)) && ['GET', 'POST'].includes(method)) {
+    const id = m[1];
+    const lead = await first(db, 'SELECT id, status, archived_at FROM crm_leads WHERE id = ?', id);
+    if (!lead) throw new HttpError(404, 'Interessado não encontrado.');
+    const open = !lead.archived_at && lead.status !== 'convertido';
+    const mayEdit = r => open && r.kind !== 'sistema' && (me.role === 'admin' || (r.staff_id === me.id && Date.now() - Date.parse(r.created_at) < OWN_DAYS * 864e5));
+    if (method === 'GET') {
+      const q = url.searchParams, limit = int(q.get('limit') || 50, 1, 100, 'Limite');
+      const cur = q.get('cursor') ? crmCursorRead(q.get('cursor')) : null;
+      const rows = await all(db, `${CRM_INTERACTION_SELECT} WHERE i.lead_id = ?${cur ? ' AND (i.occurred_at < ? OR (i.occurred_at = ? AND i.id < ?))' : ''}
+        ORDER BY i.occurred_at DESC, i.id DESC LIMIT ?`, id, ...(cur ? [cur[0], cur[0], cur[1]] : []), limit + 1);
+      const page = rows.slice(0, limit), last = page[page.length - 1];
+      return json({ items: page.map(r => crmInteractionOut(r, mayEdit(r))), next_cursor: rows.length > limit ? crmCursorAt(last.occurred_at, last.id) : null });
+    }
+    if (lead.archived_at) throw new HttpError(409, 'Interessado arquivado: restaure antes de registrar interações.');
+    if (lead.status === 'convertido') throw new HttpError(409, 'Interessado já convertido em aluno: o histórico segue na ficha do aluno.');
+    const o = await crmInteractionFields(db, await body()), iid = uuid();
+    const cond = "id = ? AND archived_at IS NULL AND status <> 'convertido'";
+    const res = await db.batch([
+      audit(db, 'crm_interaction_created', { actor: me.id, detail: { lead: id, interacao: iid, tipo: o.kind, aula: !!o.lesson_id } }, { where: `EXISTS (SELECT 1 FROM crm_leads WHERE ${cond})`, params: [id] }),
+      db.prepare(`INSERT INTO crm_interactions (id, lead_id, kind, body, occurred_at, staff_id, lesson_id)
+          SELECT ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM crm_leads WHERE ${cond})`).bind(iid, id, o.kind, o.body, o.occurred_at, me.id, o.lesson_id, id)
+    ]);
+    if (res[1].meta?.changes !== 1) throw new HttpError(409, 'O interessado mudou enquanto você registrava. Recarregue e tente de novo.');
+    const r = await first(db, `${CRM_INTERACTION_SELECT} WHERE i.id = ?`, iid);
+    return json({ interaction: crmInteractionOut(r, mayEdit(r)) }, 201);
+  }
+  // Editar ou excluir uma interação: o autor em até OWN_DAYS dias ou o administrador (ownRecent, com action_denied).
+  // Registros automáticos do funil ('sistema') não são alterados nem apagados: são a trilha das movimentações.
+  if ((m = path.match(/^\/api\/crm\/interactions\/([0-9a-f-]{36})$/)) && ['PUT', 'DELETE'].includes(method)) {
+    const iid = m[1];
+    const it = await first(db, 'SELECT i.*, l.status lead_status, l.archived_at lead_archived FROM crm_interactions i JOIN crm_leads l ON l.id = i.lead_id WHERE i.id = ?', iid);
+    if (!it) throw new HttpError(404, 'Interação não encontrada.');
+    if (it.kind === 'sistema') throw new HttpError(409, 'Registros automáticos do funil não são alterados nem apagados.');
+    await ownRecent(it.staff_id, it.created_at, 'interações', method === 'PUT' ? 'crm_interaction_update' : 'crm_interaction_delete', null);
+    if (it.lead_archived) throw new HttpError(409, 'Interessado arquivado: restaure antes de alterar o histórico.');
+    if (it.lead_status === 'convertido') throw new HttpError(409, 'Interessado já convertido em aluno.');
+    // Mesma condição no evento e na escrita. updated_at lido protege contra duas edições ao mesmo tempo.
+    const cond = "id = ? AND kind <> 'sistema' AND updated_at IS ? AND EXISTS (SELECT 1 FROM crm_leads WHERE id = ? AND archived_at IS NULL AND status <> 'convertido')";
+    const cp = [iid, it.updated_at, it.lead_id];
+    if (method === 'DELETE') {
+      const res = await db.batch([
+        audit(db, 'crm_interaction_deleted', { actor: me.id, detail: { lead: it.lead_id, interacao: iid, tipo: it.kind } }, { where: `EXISTS (SELECT 1 FROM crm_interactions WHERE ${cond})`, params: cp }),
+        db.prepare(`DELETE FROM crm_interactions WHERE ${cond}`).bind(...cp)
+      ]);
+      if (res[1].meta?.changes !== 1) throw new HttpError(409, 'A interação mudou enquanto você excluía. Recarregue e tente de novo.');
+      return json({ ok: true });
+    }
+    const o = await crmInteractionFields(db, await body());
+    const changed = CRM_INTERACTION_FIELDS.filter(k => (o[k] ?? null) !== (it[k] ?? null));
+    if (changed.length) {
+      const res = await db.batch([
+        audit(db, 'crm_interaction_updated', { actor: me.id, detail: { lead: it.lead_id, interacao: iid, campos: changed } }, { where: `EXISTS (SELECT 1 FROM crm_interactions WHERE ${cond})`, params: cp }),
+        db.prepare(`UPDATE crm_interactions SET kind = ?, body = ?, occurred_at = ?, lesson_id = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE ${cond}`)
+          .bind(o.kind, o.body, o.occurred_at, o.lesson_id, ...cp)
+      ]);
+      if (res[1].meta?.changes !== 1) throw new HttpError(409, 'A interação mudou enquanto você editava. Recarregue e tente de novo.');
+    }
+    return json({ interaction: crmInteractionOut(await first(db, `${CRM_INTERACTION_SELECT} WHERE i.id = ?`, iid), true) });
   }
 
   if (path === '/api/export/alunos.csv' && method === 'GET') {
