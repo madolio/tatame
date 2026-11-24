@@ -422,6 +422,8 @@ async function grdCorrectSheet(rec, btn) {
   f.oninput = e => { err.textContent = ''; if (e.target === sel('effective_date')) dateTouched = true; };
   // Trocar a graduação escolhida acompanha a data sugerida, até a pessoa mexer na data ela mesma.
   sel('target').addEventListener('change', () => { if (!dateTouched) sel('effective_date').value = suggest(opts[+sel('target').value]); });
+  // Alguns seletores de data (nativos do celular) só disparam "change", sem "input": também contam como data escolhida pela pessoa.
+  sel('effective_date').addEventListener('change', () => { dateTouched = true; });
   f.onsubmit = async e => {
     e.preventDefault();
     const o = opts[+sel('target').value], just = sel('justification').value.trim();

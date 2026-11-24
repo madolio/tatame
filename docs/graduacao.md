@@ -114,7 +114,9 @@ O banco garante:
   - a trajetória só muda se o registro entrou, no mesmo batch;
   - duas promoções ao mesmo tempo: uma grava e a outra recebe 409.
   - A tela envia a versão que mostrou (`expected_version`). Se alguém mudou a graduação depois, a resposta é 409.
-- **Idempotência:** a tela gera um `request_id` ao abrir o formulário. Vale para promoção, correção e avaliação nova.
+- **Idempotência:** a tela gera um `request_id` ao abrir o formulário. Vale para inclusão no sistema, promoção, correção e
+  avaliação nova (na inclusão, a intenção é aluno, sistema, faixa, grau, data e observação, e o replay devolve só a trajetória,
+  no mesmo formato do 201).
   - Repetir a requisição com o mesmo conteúdo devolve o registro já gravado (`replay`), sem registro, evento ou versão nova.
   - O "mesmo conteúdo" é a intenção inteira: na promoção e na correção, trajetória, destino, data efetiva, justificativa e
     observação; na avaliação, trajetória, situação, data (ou data prevista), avaliador, resultado, textos e notas dos critérios
@@ -144,8 +146,9 @@ O banco garante:
 - **Regressão:** a correção pode voltar a faixa. Por exemplo, uma promoção lançada por engano volta à graduação anterior; é o
   único caminho para isso.
 - **Data sugerida:** a tela sugere voltar à graduação anterior e, nesse caso, a data efetiva do registro anterior (a data em
-  que o aluno chegou àquela graduação). Escolhendo outra graduação, sugere a data do registro corrigido. A data digitada pela
-  pessoa não é trocada, e a tela não aceita data anterior à do registro anterior (a API também recusa). Cada registro traz o
+  que o aluno chegou àquela graduação). Escolhendo outra graduação, sugere a data do registro corrigido. A data escolhida pela
+  pessoa (digitada ou pelo seletor, que em alguns celulares só dispara `change`) não é trocada, e a
+  tela não aceita data anterior à do registro anterior (a API também recusa). Cada registro traz o
   anterior em `prev` (`id` e `effective_date`).
 - **Limite:** só o registro vigente (o último da trajetória) se corrige, e cada registro uma vez. Para consertar um registro
   antigo, com outros registros depois dele, não se corrige por esta ferramenta: ela não reconstrói uma cadeia no meio.
@@ -165,6 +168,9 @@ O banco garante:
 - **Anulação:** só o administrador anula uma avaliação realizada, com motivo. Ela fica no histórico, com resultado e notas,
   marcada como anulada, e sai das contagens.
 - **Faixa na data:** a avaliação guarda a faixa e o grau do aluno quando foi registrada.
+- **Concorrência:** se o sistema for inativado entre a leitura e a gravação de uma avaliação nova, nada é gravado (nem as notas
+  dos critérios, que só entram se a avaliação entrou no mesmo batch) e a resposta é 409. Duas pessoas registrando a mesma
+  agendada ao mesmo tempo: uma vence, a outra recebe 409, e as notas são só as da vencedora.
 - **Sem promoção:** avaliação **nunca promove**. A promoção é outra ação, explícita.
 
 ## 8. Indicadores
@@ -234,13 +240,15 @@ salto e o resultado. Nunca guardam nomes de aluno, faixa, sistema ou critério, 
 
 ## 11. Testes
 
-- **API:** `tests/graduacao.mjs` (no `npm test`, 147 verificações) cobre:
+- **API:** `tests/graduacao.mjs` (no `npm test`, 163 verificações) cobre:
   - configuração por modalidade e aluno em duas modalidades;
   - promoção normal, salto com e sem justificativa, regressão (API e `CHECK`), data efetiva e idempotência;
   - duas promoções simultâneas (corrida real com barreira no batch);
   - idempotência em sequência e em corrida para promoção, correção e avaliação: mesma requisição (um registro), mesmo
     `request_id` com outro conteúdo, outra pessoa ou outra trajetória (409);
-  - filtro de faixa com avaliações agendadas, no painel e na lista;
+  - idempotência da inclusão no sistema (sequência e corrida) e corrida na correção com mesmo `request_id` e conteúdo diferente;
+  - avaliação com critérios com o sistema inativado no meio (409, sem nota órfã) e registro simultâneo da mesma agendada;
+  - filtro de faixa com avaliações agendadas, no painel e na lista, e com canceladas (`status=cancelada&level=...`);
   - gatilho de imutabilidade do cancelamento (motivo anonimizado sem mexer em quem e quando);
   - correção vinculada, com o original idêntico;
   - avaliações em todos os estados e ausência de promoção automática por frequência ou avaliação;

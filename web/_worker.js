@@ -3645,11 +3645,13 @@ async function route(req, env, url, ctx) {
     }
     // Repetição de um request_id de registro (promoção, correção): se já existe, tem que ser do mesmo autor e da mesma intenção
     // (same); aí devolve o registro e a trajetória como estão. Outro autor ou outro conteúdo: 409, nada gravado.
-    const grdReplayRec = async (rid, same) => {
+    // withRecord = false: a resposta da rota não leva o registro (inclusão no sistema devolve só a trajetória, como no 201).
+    const grdReplayRec = async (rid, same, withRecord = true) => {
       const r = await first(db, `${GRD_REC_SELECT} WHERE r.request_id = ?`, rid);
       if (!r) return null;
       if (r.staff_id !== me.id || !same(r)) throw new HttpError(409, 'Esta requisição já foi usada para outro registro.');
-      return json({ record: grdRecOut(r, me), enrollment: grdEnrOut(await first(db, `${GRD_ENR_SELECT} WHERE e.id = ?`, r.enrollment_id)), replay: true });
+      const enrollment = grdEnrOut(await first(db, `${GRD_ENR_SELECT} WHERE e.id = ?`, r.enrollment_id));
+      return json(withRecord ? { record: grdRecOut(r, me), enrollment, replay: true } : { enrollment, replay: true });
     };
     // ----- trajetórias (aluno em um sistema) -----
     // Inclui o aluno num sistema com a graduação que ele já tem (registro 'inicial'). Pode ser qualquer faixa ativa: é o ponto
@@ -3658,11 +3660,12 @@ async function route(req, env, url, ctx) {
       const b = await body(), rid = grdRid(b);
       const o = { student_id: idOf(b.student_id, 'Aluno', true), system_id: idOf(b.system_id, 'Sistema', true), level_id: idOf(b.level_id, 'Faixa', true),
         degree: int(b.degree ?? 0, 0, 10, 'Grau') ?? 0, since: date(b.since, 'Data da graduação atual', true), note: str(b.note, { max: 500, field: 'Observação' }) || null };
-      const done = await first(db, `${GRD_REC_SELECT} WHERE r.request_id = ?`, rid);
-      if (done) {
-        if (done.kind !== 'inicial' || done.student_id !== o.student_id || done.system_id !== o.system_id || done.staff_id !== me.id) throw new HttpError(409, 'Esta requisição já foi usada para outro registro.');
-        return json({ enrollment: grdEnrOut(await first(db, `${GRD_ENR_SELECT} WHERE e.id = ?`, done.enrollment_id)), replay: true });
-      }
+      // Idempotência como na promoção e na correção: mesma pessoa e a intenção inteira (aluno, sistema, faixa, grau, data e
+      // observação) = devolve a trajetória já criada; qualquer diferença = 409. Duas iguais ao mesmo tempo: a segunda esbarra no
+      // índice único (aluno, sistema) ou no do request_id e devolve a da primeira.
+      const replay = () => grdReplayRec(rid, r => r.kind === 'inicial' && r.student_id === o.student_id && r.system_id === o.system_id && r.to_level_id === o.level_id
+        && r.to_degree === o.degree && r.effective_date === o.since && (r.note ?? null) === o.note, false);
+      const done = await replay(); if (done) return done;
       const [stu, g, l] = await Promise.all([first(db, 'SELECT id FROM students WHERE id = ?', o.student_id), first(db, 'SELECT * FROM grad_systems WHERE id = ?', o.system_id),
         first(db, 'SELECT * FROM grad_levels WHERE id = ?', o.level_id)]);
       if (!stu) throw new HttpError(404, 'Aluno não encontrado.');
@@ -3685,10 +3688,10 @@ async function route(req, env, url, ctx) {
       let res;
       try { res = await db.batch(stmts); }
       catch (e) {
-        if (grdUnique(e)) { if (await first(db, 'SELECT 1 x FROM grad_records WHERE request_id = ?', rid)) throw new HttpError(409, 'Esta requisição já foi registrada. Recarregue.'); throw new HttpError(409, 'O aluno já está neste sistema de graduação.'); }
+        if (grdUnique(e)) { const again = await replay(); if (again) return again; throw new HttpError(409, 'O aluno já está neste sistema de graduação.'); }
         throw e;
       }
-      if (res[0].meta?.changes !== 1) throw new HttpError(409, 'O sistema ou a faixa mudou enquanto você registrava. Recarregue e tente de novo.');
+      if (res[0].meta?.changes !== 1) { const again = await replay(); if (again) return again; throw new HttpError(409, 'O sistema ou a faixa mudou enquanto você registrava. Recarregue e tente de novo.'); }
       return json({ enrollment: grdEnrOut(await first(db, `${GRD_ENR_SELECT} WHERE e.id = ?`, eid)) }, 201);
     }
     if ((m = path.match(/^\/api\/grad\/enrollments\/([0-9a-f-]{36})$/)) && method === 'GET') {
@@ -3854,8 +3857,15 @@ async function route(req, env, url, ctx) {
       return { evaluator_id: ev, date: date(b.date || todayStr(), 'Data da avaliação', true), result, scores: await grdScores(db, systemId, b.scores),
         notes: str(b.notes, { max: 2000, field: 'Observações' }) || null, next_steps: str(b.next_steps, { max: 1000, field: 'Próximos pontos de desenvolvimento' }) || null };
     };
-    const scoreStmts = (evId, scores) => scores.map(s => db.prepare('INSERT INTO grad_evaluation_scores (evaluation_id, criterion_id, criterion_name, score, comment) VALUES (?, ?, ?, ?, ?)')
-      .bind(evId, s.criterion_id, s.name, s.score, s.comment));
+    // onlyIfCreated: na avaliação NOVA, cada nota só entra se a avaliação entrou no mesmo batch (o id é novo, só este batch o
+    // cria). Sem isso, sistema inativado entre a leitura e a escrita = INSERT da avaliação com 0 linhas, nota sem avaliação,
+    // gatilho aborta e a API respondia 500. No registro de uma agendada (/record) as notas ficam incondicionais: lá, se a
+    // avaliação já foi registrada por outra pessoa, o gatilho aborta o batch inteiro (409) em vez de anexar notas à dela.
+    const scoreStmts = (evId, scores, onlyIfCreated = false) => scores.map(s => onlyIfCreated
+      ? db.prepare('INSERT INTO grad_evaluation_scores (evaluation_id, criterion_id, criterion_name, score, comment) SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM grad_evaluations WHERE id = ?)')
+        .bind(evId, s.criterion_id, s.name, s.score, s.comment, evId)
+      : db.prepare('INSERT INTO grad_evaluation_scores (evaluation_id, criterion_id, criterion_name, score, comment) VALUES (?, ?, ?, ?, ?)')
+        .bind(evId, s.criterion_id, s.name, s.score, s.comment));
     if (path === '/api/grad/evaluations' && method === 'POST') {
       const b = await body(), rid = grdRid(b), eid = idOf(b.enrollment_id, 'Trajetória', true);
       const status = oneOf(b.status, ['agendada', 'realizada'], 'Situação', 'realizada');
@@ -3893,10 +3903,15 @@ async function route(req, env, url, ctx) {
       const alive = 'EXISTS (SELECT 1 FROM grad_evaluations WHERE id = ?)';
       let res;
       try {
-        res = await db.batch([ins, ...(f ? scoreStmts(vid, f.scores) : []),
+        res = await db.batch([ins, ...(f ? scoreStmts(vid, f.scores, true) : []),
           audit(db, 'grad_evaluation_saved', { actor: me.id, target: ['student', e.student_id], detail: { sistema: e.system_id, avaliacao: vid, situacao: status, resultado: f ? f.result : null, criterios: f ? f.scores.length : 0 } },
             { where: alive, params: [vid] })]);
-      } catch (x) { if (grdUnique(x)) { const again = await replay(); if (again) return again; } throw x; }
+      } catch (x) {
+        if (grdUnique(x)) { const again = await replay(); if (again) return again; }
+        // Rede de segurança: qualquer gatilho de integridade da graduação (o batch inteiro já foi desfeito) é conflito, não 500.
+        if (grdTrig(x)) throw new HttpError(409, 'O sistema ou os critérios mudaram enquanto você registrava. Recarregue e tente de novo.');
+        throw x;
+      }
       if (res[0].meta?.changes !== 1) throw new HttpError(409, 'O sistema mudou enquanto você registrava. Recarregue e tente de novo.');
       return json({ evaluation: grdEvalOut(await first(db, `${GRD_EVAL_SELECT} WHERE v.id = ?`, vid), me) }, 201);
     }

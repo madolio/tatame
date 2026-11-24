@@ -31,7 +31,16 @@ function academy() {
     return (ck, method, path, b) => W.fetch(new Request('https://t.test' + path, { method, headers: { 'content-type': 'application/json', 'x-tatame': '1', cookie: ck || '' }, body: JSON.stringify(b) }), e)
       .then(async r => ({ status: r.status, body: await r.json().catch(() => null) }));
   };
-  return { DB, raw: DB.raw, call, race };
+  // Escrita concorrente determinística: fn roda logo antes do próximo batch (o que outra requisição grava entre a leitura e a
+  // escrita desta). Só o primeiro batch da chamada é interceptado.
+  const hooked = fn => {
+    let pending = fn;
+    const db = { ...DB, batch: async stmts => { if (pending) { const h = pending; pending = null; await h(stmts); } return DB.batch(stmts); } };
+    const e = { DB: db, ASSETS: env.ASSETS };
+    return (ck, method, path, b) => W.fetch(new Request('https://t.test' + path, { method, headers: { 'content-type': 'application/json', 'x-tatame': '1', cookie: ck || '' }, body: JSON.stringify(b) }), e)
+      .then(async r => ({ status: r.status, body: await r.json().catch(() => null) }));
+  };
+  return { DB, raw: DB.raw, call, race, hooked };
 }
 const A = academy(), { raw, call } = A;
 const one = (sql, ...p) => raw.prepare(sql).get(...p);
@@ -427,6 +436,77 @@ console.log('-- pós-revisão: data do registro anterior --');
   const curR = recs.find(x => x.current), prevR = one('SELECT * FROM grad_records WHERE id = ?', curR.prev.id);
   ok(curR.from.level_id === prevR.to_level_id && curR.from.degree === prevR.to_degree, 'o anterior é o registro da graduação "de" (a que a correção sugere para voltar)');
   ok(JSON.stringify(Object.keys(curR)).includes('"prev"') && (await call(prof, 'GET', `/api/grad/records?student=${HEN}`)).body.items.every(x => 'prev' in x), 'prev também no histórico com filtros'); }
+
+console.log('-- fechamento: avaliação com critérios x sistema inativado no meio --');
+{ const QUI = (await call(admin, 'POST', '/api/students', { name: 'Quirina Vasconcelos', start_date: '2024-01-10' })).body.student.id;
+  const EQ = (await ENROLL(admin, { student_id: QUI, system_id: BJJ.id, level_id: L.Branca.id, degree: 0, since: ago(50) })).body.enrollment;
+  const nEv = one('SELECT count(*) n FROM grad_evaluations').n, nSc = one('SELECT count(*) n FROM grad_evaluation_scores').n, nAu = nAudit('grad_evaluation_saved'), rid = RID();
+  const go = A.hooked(() => { raw.exec(`UPDATE grad_systems SET active = 0 WHERE id = '${BJJ.id}'`); });
+  r = await go(prof, 'POST', '/api/grad/evaluations', { request_id: rid, enrollment_id: EQ.id, result: 'aprovado', date: today,
+    scores: [{ criterion_id: C.Técnica.id, score: 4 }, { criterion_id: C.Defesa.id, score: 3, comment: 'Firme' }] });
+  ok(r.status === 409 && /mudou/.test(r.body.error), 'sistema inativado entre a leitura e a escrita de avaliação com critérios: 409 (antes: 500)');
+  ok(one('SELECT count(*) n FROM grad_evaluations').n === nEv && one('SELECT count(*) n FROM grad_evaluation_scores').n === nSc && nAudit('grad_evaluation_saved') === nAu
+    && !one('SELECT 1 x FROM grad_evaluations WHERE request_id = ?', rid), 'nada gravado: nenhuma avaliação, nenhuma nota órfã, nenhum evento');
+  ok(one('SELECT count(*) n FROM grad_evaluation_scores s WHERE NOT EXISTS (SELECT 1 FROM grad_evaluations v WHERE v.id = s.evaluation_id)').n === 0, 'nenhuma nota sem avaliação no banco');
+  raw.exec(`UPDATE grad_systems SET active = 1 WHERE id = '${BJJ.id}'`);
+  r = await call(prof, 'POST', '/api/grad/evaluations', { request_id: rid, enrollment_id: EQ.id, result: 'aprovado', date: today,
+    scores: [{ criterion_id: C.Técnica.id, score: 4 }, { criterion_id: C.Defesa.id, score: 3, comment: 'Firme' }] });
+  ok(r.status === 201 && r.body.evaluation.scores.length === 2, 'sistema reativado: o mesmo pedido grava normalmente, com as notas (o request_id não ficou preso)');
+  // agendada registrada ao mesmo tempo por duas pessoas: a segunda não anexa notas à avaliação da primeira
+  const AGX = (await call(prof, 'POST', '/api/grad/evaluations', { request_id: RID(), enrollment_id: EQ.id, status: 'agendada', scheduled_for: ahead(2) })).body.evaluation;
+  const go2 = A.race(2);
+  const res = await Promise.all([go2(prof, 'POST', `/api/grad/evaluations/${AGX.id}/record`, { result: 'aprovado', date: today, scores: [{ criterion_id: C.Técnica.id, score: 5 }] }),
+    go2(admin, 'POST', `/api/grad/evaluations/${AGX.id}/record`, { result: 'reprovado', date: today, scores: [{ criterion_id: C.Técnica.id, score: 1 }, { criterion_id: C.Defesa.id, score: 1 }] })]);
+  const v = one('SELECT * FROM grad_evaluations WHERE id = ?', AGX.id);
+  ok(res.map(x => x.status).sort().join() === '200,409' && one('SELECT count(*) n FROM grad_evaluation_scores WHERE evaluation_id = ?', AGX.id).n === v.criteria_count,
+    'mesma agendada registrada duas vezes ao mesmo tempo: uma vence, a outra 409, e as notas são só as da vencedora'); }
+
+console.log('-- fechamento: idempotência da inclusão no sistema --');
+{ const UBI = (await call(admin, 'POST', '/api/students', { name: 'Ubiratan Kowalski', start_date: '2024-01-10' })).body.student.id;
+  const nEnr = () => one('SELECT count(*) n FROM grad_enrollments').n, nIni = () => nAudit('grad_enrolled');
+  const rid = RID(), bE = { student_id: UBI, system_id: JUDO.id, level_id: JL[1].id, degree: 0, since: ago(40), note: 'Veio de outra academia' };
+  let n = nEnr(), a = nIni(), nr = nRec();
+  r = await call(prof, 'POST', '/api/grad/enrollments', { request_id: rid, ...bE }); const EU = r.body.enrollment;
+  ok(r.status === 201 && nEnr() === n + 1 && nIni() === a + 1 && nRec() === nr + 1, 'inclusão nova: 201, uma trajetória, um registro inicial, um evento');
+  r = await call(prof, 'POST', '/api/grad/enrollments', { request_id: rid, ...bE });
+  ok(r.status === 200 && r.body.replay && r.body.enrollment.id === EU.id && !('record' in r.body) && nEnr() === n + 1 && nIni() === a + 1 && nRec() === nr + 1,
+    'repetição idêntica: 200 com a mesma trajetória (mesmo formato do 201), nada novo');
+  let all409 = true;
+  for (const diff of [{ level_id: JL[2].id }, { since: ago(39) }, { note: 'Outra observação' }, { note: null }, { system_id: BJJ.id, level_id: L.Branca.id }])
+    if ((await call(prof, 'POST', '/api/grad/enrollments', { request_id: rid, ...bE, ...diff })).status !== 409) all409 = false;
+  ok(all409 && nEnr() === n + 1 && nRec() === nr + 1, 'mesmo request_id com outra faixa, data, observação (ou sem ela) ou outro sistema: 409, nada gravado');
+  r = await call(admin, 'POST', '/api/grad/enrollments', { request_id: rid, ...bE });
+  ok(r.status === 409 && /requisição/.test(r.body.error), 'mesmo request_id e mesmo conteúdo por outra pessoa: 409');
+  ok((await call(prof, 'POST', '/api/grad/enrollments', { request_id: RID(), ...bE })).status === 409 && nEnr() === n + 1, 'outra requisição para o mesmo aluno e sistema: 409 (já está no sistema)');
+  // corrida: mesma requisição duas vezes
+  { const go = A.race(2), rid2 = RID(), b = { request_id: rid2, student_id: UBI, system_id: BJJ.id, level_id: L.Azul.id, degree: 1, since: ago(30) }; n = nEnr(); a = nIni(); nr = nRec();
+    const res = await Promise.all([go(prof, 'POST', '/api/grad/enrollments', b), go(prof, 'POST', '/api/grad/enrollments', b)]);
+    const st = res.map(x => x.status).sort().join();
+    ok(st === '200,201' && res[0].body.enrollment.id === res[1].body.enrollment.id && nEnr() === n + 1 && nIni() === a + 1 && nRec() === nr + 1,
+      `mesma inclusão duas vezes ao mesmo tempo (${st}): uma trajetória, um registro, um evento, as duas respostas com ela`); }
+  // corrida: mesmo request_id com conteúdos diferentes
+  { const VAL = (await call(admin, 'POST', '/api/students', { name: 'Valquiria Bittencourt', start_date: '2024-01-10' })).body.student.id;
+    const go = A.race(2), rid3 = RID(); n = nEnr(); nr = nRec();
+    const res = await Promise.all([go(prof, 'POST', '/api/grad/enrollments', { request_id: rid3, student_id: VAL, system_id: JUDO.id, level_id: JL[0].id, since: ago(20) }),
+      go(prof, 'POST', '/api/grad/enrollments', { request_id: rid3, student_id: VAL, system_id: JUDO.id, level_id: JL[1].id, since: ago(20) })]);
+    ok(res.map(x => x.status).sort().join() === '201,409' && nEnr() === n + 1 && nRec() === nr + 1, 'mesmo request_id com faixas diferentes ao mesmo tempo: uma trajetória, a outra 409'); }
+
+  console.log('-- fechamento: corrida na correção com mesmo request_id e conteúdo diferente --');
+  await call(prof, 'POST', `/api/grad/enrollments/${EU.id}/promote`, { request_id: RID(), level_id: JL[2].id, degree: 0, effective_date: ago(10) });
+  const target = one('SELECT record_id FROM grad_enrollments WHERE id = ?', EU.id).record_id, ridC = RID(), go = A.race(2), nc = nRec(), ac = nAudit('grad_corrected');
+  const res = await Promise.all([go(admin, 'POST', `/api/grad/records/${target}/correct`, { request_id: ridC, level_id: JL[1].id, degree: 0, effective_date: ago(10), justification: 'Promoção lançada por engano' }),
+    go(admin, 'POST', `/api/grad/records/${target}/correct`, { request_id: ridC, level_id: JL[1].id, degree: 0, effective_date: ago(10), justification: 'Outra justificativa qualquer' })]);
+  const st = res.map(x => x.status).sort().join(), lose = res.find(x => x.status === 409);
+  ok(st === '201,409' && /requisição/.test(lose.body.error) && nRec() === nc + 1 && nAudit('grad_corrected') === ac + 1 && one('SELECT count(*) n FROM grad_records WHERE corrects_id = ?', target).n === 1,
+    `correção com mesmo request_id e justificativas diferentes ao mesmo tempo (${st}): uma correção, um evento, a outra 409 por reuso da requisição`); }
+
+console.log('-- fechamento: filtro de faixa nas canceladas --');
+{ const canc = one("SELECT v.id, e.level_id cur FROM grad_evaluations v JOIN grad_enrollments e ON e.id = v.enrollment_id WHERE v.id = ?", AG1.id);
+  ok(one('SELECT status, level_id FROM grad_evaluations WHERE id = ?', AG1.id).status === 'cancelada' && one('SELECT level_id FROM grad_evaluations WHERE id = ?', AG1.id).level_id === null && canc.cur === L.Branca.id,
+    'cenário: agendada cancelada antes de acontecer (sem faixa gravada), aluno hoje na branca');
+  const inB = await EF(`status=cancelada&level=${L.Branca.id}`);
+  ok(inB.some(v => v.id === AG1.id) && inB.every(v => v.status === 'cancelada'), 'status=cancelada&level=branca: a cancelada aparece (pela faixa atual do aluno)');
+  ok(!(await EF(`status=cancelada&level=${L.Roxa.id}`)).some(v => v.id === AG1.id) && (await EF(`status=cancelada&level=${L.Preta.id}`)).length === 0, 'status=cancelada com outra faixa: não aparece; faixa vazia: nenhuma'); }
 
 console.log('-- integridade --');
 ok(throws(`INSERT INTO grad_enrollments (id, student_id, system_id, level_id, degree, since, record_id) VALUES ('e0000000-0000-4000-8000-000000000001', '${HEN}', '${JUDO.id}', '${L.Azul.id}', 0, '2024-01-01', 'x')`), 'trajetória com faixa de outro sistema: recusada (gatilho)');

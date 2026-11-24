@@ -215,7 +215,11 @@ await step('correção administrativa: registro novo, original preservado e marc
   assert.equal(await b.inputValue('#grd-kf [name=effective_date]'), dates.d, 'outra graduação: sugere a data do registro corrigido');
   await b.selectOption('#grd-kf [name=target]', { label: 'Azul · 3º grau' });
   assert.equal(await b.inputValue('#grd-kf [name=effective_date]'), dates.pd, 'de volta à anterior: data do registro anterior de novo');
-  await b.fill('#grd-kf [name=effective_date]', plusDays(-1)); await b.selectOption('#grd-kf [name=target]', { label: 'Azul · 4º grau' });
+  // Seletor de data que só dispara "change" (sem "input"), como alguns nativos do celular: a data escolhida também fica.
+  await b.evaluate(d => { const el = document.querySelector('#grd-kf [name=effective_date]'); el.value = d; el.dispatchEvent(new Event('change', { bubbles: true })); }, plusDays(-2));
+  await b.selectOption('#grd-kf [name=target]', { label: 'Azul · 4º grau' });
+  assert.equal(await b.inputValue('#grd-kf [name=effective_date]'), plusDays(-2), 'data escolhida só com "change" não é trocada pela sugestão');
+  await b.fill('#grd-kf [name=effective_date]', plusDays(-1)); await b.selectOption('#grd-kf [name=target]', { label: 'Azul · 3º grau' }); await b.selectOption('#grd-kf [name=target]', { label: 'Azul · 4º grau' });
   assert.equal(await b.inputValue('#grd-kf [name=effective_date]'), plusDays(-1), 'data digitada pela pessoa não é trocada');
   await b.fill('#grd-kf [name=effective_date]', today);
   await b.click('#grd-kf [type=submit]'); assert.match(await b.textContent('#grd-kf-err'), /motivo/);
