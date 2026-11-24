@@ -202,8 +202,8 @@ await step('autoria e prazo: tarefa de outra pessoa e tarefa própria com mais d
   await p.click('[data-act=close-sheet]');
 });
 await step('ficha do aluno: aba Tarefas com a de quando era interessado, sem duplicar, e criar', async () => {
-  await p.goto(`https://tatame.test/#aluno/${PEDRO}`); await p.waitForSelector('[data-act=detail-tab][data-id=tarefas]');
-  await p.click('[data-act=detail-tab][data-id=tarefas]'); await p.waitForSelector('#crm-tasks .crm-tk');
+  await p.goto(`https://tatame.test/#aluno/${PEDRO}`); await p.waitForSelector('[data-act=detail-tab][data-id=acompanhamento]');
+  await p.click('[data-act=detail-tab][data-id=acompanhamento]'); await p.waitForSelector('#crm-tasks .crm-tk');
   assert.deepEqual(await ids(p, '#crm-tasks'), [T_CONV]);
   assert.match(await p.textContent(`#crm-tasks .crm-tk[data-id="${T_CONV}"] .crm-tk-who`), /Pedro Lima\s*· quando era interessado/);
   assert.match(await p.textContent('.crm-tk-note'), /Não são presença/);
