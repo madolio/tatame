@@ -1,5 +1,6 @@
 -- Reversão da 007 (CRM, numeração provisória): apaga TODOS os dados do CRM (interessados, interações, tarefas e etapas).
 -- Alunos, equipe, aulas e presenças ficam como estão. Fazer backup antes (docs/operacao-banco.md).
+DROP INDEX IF EXISTS crm_tasks_open;
 DROP INDEX IF EXISTS crm_tasks_student;
 DROP INDEX IF EXISTS crm_tasks_lead;
 DROP INDEX IF EXISTS crm_tasks_assignee;

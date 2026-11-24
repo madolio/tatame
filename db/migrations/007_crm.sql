@@ -108,24 +108,30 @@ CREATE TABLE crm_interactions (
 CREATE INDEX crm_interactions_lead ON crm_interactions (lead_id, occurred_at) WHERE lead_id IS NOT NULL;
 CREATE INDEX crm_interactions_student ON crm_interactions (student_id, occurred_at) WHERE student_id IS NOT NULL;
 
--- Retornos e lembretes (API na CRM-05). De um interessado OU de um aluno.
+-- Retornos e lembretes (API na CRM-05). De um interessado OU de um aluno, nunca dos dois. Tarefa NÃO é presença nem histórico de aula.
+-- Depois da conversão a tarefa continua no interessado; a ficha do aluno a encontra por crm_leads.student_id (nada é copiado).
+-- Vencimento: data e, opcionalmente, horário LOCAIS da academia (America/Sao_Paulo). Sem horário = vence no fim do dia.
 CREATE TABLE crm_tasks (
   id TEXT PRIMARY KEY,
   lead_id TEXT REFERENCES crm_leads (id) ON DELETE CASCADE,
   student_id TEXT REFERENCES students (id) ON DELETE CASCADE,
   title TEXT NOT NULL CHECK (length(trim(title)) BETWEEN 2 AND 120),
+  notes TEXT CHECK (notes IS NULL OR length(notes) BETWEEN 1 AND 1000),   -- descrição (CRM-05)
   due_date TEXT NOT NULL CHECK (due_date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
+  due_time TEXT CHECK (due_time IS NULL OR (due_time GLOB '[0-2][0-9]:[0-5][0-9]' AND due_time <= '23:59')),
   assignee_id TEXT REFERENCES staff (id) ON DELETE SET NULL,
   done_at TEXT,
   done_by TEXT REFERENCES staff (id) ON DELETE SET NULL,
   created_by TEXT REFERENCES staff (id) ON DELETE SET NULL,
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  updated_at TEXT,   -- última edição (autor em até 7 dias, ou o administrador)
   CHECK ((lead_id IS NULL) <> (student_id IS NULL)),
   CHECK (done_by IS NULL OR done_at IS NOT NULL)
 );
 CREATE INDEX crm_tasks_assignee ON crm_tasks (assignee_id, done_at, due_date);
 CREATE INDEX crm_tasks_lead ON crm_tasks (lead_id) WHERE lead_id IS NOT NULL;
 CREATE INDEX crm_tasks_student ON crm_tasks (student_id) WHERE student_id IS NOT NULL;
+CREATE INDEX crm_tasks_open ON crm_tasks (due_date, due_time) WHERE done_at IS NULL;
 
 -- Etapas iniciais (CRM-01, D7). IDs fixos: iguais em db/schema.sql e nesta migração. Editáveis pelo administrador (CRM-04).
 INSERT INTO crm_stages (id, name, position, outcome) VALUES

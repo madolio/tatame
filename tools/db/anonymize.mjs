@@ -67,7 +67,7 @@ export const RULES = {
     created_by: 'keep', created_at: dayOnly('created_at'), updated_at: dayOnly('updated_at'), archived_at: 'keep', archived_by: 'keep' } },
   crm_interactions: { columns: { id: 'keep', lead_id: 'keep', student_id: 'keep', kind: 'keep', body: REDACTED, occurred_at: 'keep', staff_id: 'keep', lesson_id: 'keep',
     from_stage_id: 'keep', to_stage_id: 'keep', created_at: 'keep', updated_at: 'keep' } },
-  crm_tasks: { columns: { id: 'keep', lead_id: 'keep', student_id: 'keep', title: REDACTED, due_date: 'keep', assignee_id: 'keep', done_at: 'keep', done_by: 'keep', created_by: 'keep', created_at: 'keep' } },
+  crm_tasks: { columns: { id: 'keep', lead_id: 'keep', student_id: 'keep', title: REDACTED, notes: ifSet('notes', REDACTED), due_date: 'keep', due_time: 'keep', assignee_id: 'keep', done_at: 'keep', done_by: 'keep', created_by: 'keep', created_at: 'keep', updated_at: 'keep' } },
   student_instructors: { columns: { id: 'keep', student_id: 'keep', staff_id: 'keep', since: 'keep', ended_at: 'keep', created_by: 'keep', created_at: 'keep' } },
   attendance: { columns: { lesson_id: 'keep', student_id: 'keep' } },
   techniques: { columns: { id: 'keep', name: 'scan', category: 'keep', min_belt: 'keep', difficulty: 'keep', description: 'scan', active: 'keep' } },
@@ -97,7 +97,7 @@ function sensitiveValues(db, tables) {
   grab('staff', ['name', 'email', 'pass_hash', 'pass_salt'], ['name']);
   grab('students', ['name', 'nickname', 'phone', 'email', 'goals', 'notes'], ['name', 'nickname']);
   grab('crm_leads', ['name', 'contact_name', 'phone', 'email', 'interest', 'source_detail', 'lost_reason'], ['name', 'contact_name']);
-  grab('crm_interactions', ['body']); grab('crm_tasks', ['title']);
+  grab('crm_interactions', ['body']); grab('crm_tasks', ['title', 'notes']);
   grab('lessons', ['title', 'notes']); grab('agenda_exceptions', ['reason']); grab('promotions', ['notes']); grab('skills', ['note']); grab('audit_log', ['detail']);
   grab('auth_sessions', ['token_hash']); grab('password_resets', ['code_hash']); grab('login_attempts', ['key']);
   if (tables.includes('settings')) for (const r of db.prepare("SELECT value FROM settings WHERE key IN ('academy_name', 'setup_token')").all()) add(r.value, false);
