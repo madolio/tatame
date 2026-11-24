@@ -64,6 +64,14 @@ const stkCat = (await call(admin, 'POST', '/api/stock/categories', { name: 'Quim
 const stkProd = (await call(admin, 'POST', '/api/stock/products', { name: 'Quimono Matriz', category_id: stkCat.id, variants: [{ name: 'A2', initial_qty: 50 }, { name: 'A3', initial_qty: 5 }] })).body.product_id;
 const [stkA2, stkA3] = (await call(admin, 'GET', `/api/stock/products/${stkProd}`)).body.variants;
 const stkMov = (await call(admin, 'POST', '/api/stock/movements', { request_id: 'req-matriz-0001', variant_id: stkA2.id, kind: 'compra', quantity: 2 })).body.movement;
+// GRD-01: um sistema (com uma faixa sem uso), duas trajetórias, três avaliações agendadas e uma realizada.
+const grdSys = (await call(admin, 'POST', '/api/grad/systems', { modality: 'Jiu-jitsu', name: 'Matriz', levels: [{ name: 'Branca', degrees: 4 }, { name: 'Azul', degrees: 4 }, { name: 'Sobra' }], criteria: [{ name: 'Técnica' }] })).body.system;
+const [grdB, grdA, grdS] = grdSys.levels, grdC = grdSys.criteria[0];
+const grdE1 = (await call(admin, 'POST', '/api/grad/enrollments', { request_id: 'req-grd-mat-0001', student_id: stu.id, system_id: grdSys.id, level_id: grdB.id, since: ago(100) })).body.enrollment;
+const grdE2 = (await call(admin, 'POST', '/api/grad/enrollments', { request_id: 'req-grd-mat-0002', student_id: stuOff.id, system_id: grdSys.id, level_id: grdB.id, since: ago(100) })).body.enrollment;
+const grdEv = async b => (await call(admin, 'POST', '/api/grad/evaluations', { enrollment_id: grdE1.id, ...b })).body.evaluation;
+const grdA1 = await grdEv({ request_id: 'req-grd-mat-0003', status: 'agendada', scheduled_for: ago(-5) }), grdA2 = await grdEv({ request_id: 'req-grd-mat-0004', status: 'agendada', scheduled_for: ago(-6) });
+const grdA3 = await grdEv({ request_id: 'req-grd-mat-0005', status: 'agendada', scheduled_for: ago(-7) }), grdR1 = await grdEv({ request_id: 'req-grd-mat-0006', result: 'aprovado' });
 const retAdmin = (await call(admin, 'POST', `/api/students/${stuRet.id}/interactions`, { kind: 'ligacao', body: 'ligação da matriz', occurred_at: NOW, outcome: 'sem_resposta' })).body.interaction;
 
 // ---------- tabela ----------
@@ -213,6 +221,35 @@ const T = [
   ['GET', '/api/stock/overview', null, [401, 'ok', 'ok']],
   ['GET', `/api/students/${stu.id}/materials`, null, [401, 'ok', 'ok']],
   ['GET', '/api/stock/nada', null, [401, 404, 404]],
+  // GRD-01: os dois perfis consultam, incluem aluno, promovem, anotam e avaliam; configuração, correção e anulação só o administrador.
+  ['GET', '/api/grad/systems', null, [401, 'ok', 'ok']],
+  ['POST', '/api/grad/systems', { modality: 'Karatê', name: 'Matriz', levels: [{ name: 'Branca' }] }, [401, 403, 'ok']],
+  ['GET', `/api/grad/systems/${grdSys.id}`, null, [401, 'ok', 'ok']],
+  ['PUT', `/api/grad/systems/${grdSys.id}`, { modality: 'Jiu-jitsu', name: 'Matriz', description: 'Faixas da matriz' }, [401, 403, 'ok']],
+  ['PUT', `/api/grad/systems/${grdSys.id}/order`, { level_ids: [grdB.id, grdA.id, grdS.id] }, [401, 403, 'ok']],
+  ['POST', `/api/grad/systems/${grdSys.id}/levels`, { name: 'Roxa', degrees: 4 }, [401, 403, 'ok']],
+  ['PUT', `/api/grad/levels/${grdA.id}`, { name: 'Azul', degrees: 4, color: '#2050c0' }, [401, 403, 'ok']],
+  ['DELETE', `/api/grad/levels/${grdS.id}`, null, [401, 403, 'ok']],
+  ['POST', `/api/grad/systems/${grdSys.id}/criteria`, { name: 'Defesa' }, [401, 403, 'ok']],
+  ['PUT', `/api/grad/criteria/${grdC.id}`, { name: 'Técnica', description: 'Execução' }, [401, 403, 'ok']],
+  ['POST', '/api/grad/enrollments', { request_id: 'req-grd-mat-0101', student_id: stuProf.id, system_id: grdSys.id, level_id: grdB.id, since: ago(10) }, [401, 'ok', 'skip']],
+  ['POST', '/api/grad/enrollments', { request_id: 'req-grd-mat-0102', student_id: stuRet.id, system_id: grdSys.id, level_id: grdB.id, since: ago(10) }, [401, 'skip', 'ok']],
+  ['GET', `/api/grad/enrollments/${grdE1.id}`, null, [401, 'ok', 'ok']],
+  ['PUT', `/api/grad/enrollments/${grdE1.id}/notes`, { notes: 'Boa base' }, [401, 'ok', 'ok']],
+  ['POST', `/api/grad/enrollments/${grdE1.id}/promote`, { request_id: 'req-grd-mat-0103', level_id: grdB.id, degree: 1 }, [401, 'ok', 'skip']],
+  ['POST', `/api/grad/enrollments/${grdE1.id}/promote`, { request_id: 'req-grd-mat-0104', level_id: grdB.id, degree: 2 }, [401, 'skip', 'ok']],
+  ['POST', `/api/grad/records/${grdE2.record_id}/correct`, { request_id: 'req-grd-mat-0105', level_id: grdB.id, degree: 1, effective_date: ago(100), justification: 'Já tinha um grau' }, [401, 403, 'ok']],
+  ['GET', '/api/grad/records', null, [401, 'ok', 'ok']],
+  ['GET', '/api/grad/evaluations', null, [401, 'ok', 'ok']],
+  ['POST', '/api/grad/evaluations', { request_id: 'req-grd-mat-0106', enrollment_id: grdE1.id, result: 'em_desenvolvimento' }, [401, 'ok', 'skip']],
+  ['POST', '/api/grad/evaluations', { request_id: 'req-grd-mat-0107', enrollment_id: grdE1.id, result: 'aprovado' }, [401, 'skip', 'ok']],
+  ['POST', `/api/grad/evaluations/${grdA1.id}/record`, { result: 'aprovado' }, [401, 'ok', 'skip']],
+  ['POST', `/api/grad/evaluations/${grdA2.id}/record`, { result: 'aprovado' }, [401, 'skip', 'ok']],
+  ['POST', `/api/grad/evaluations/${grdA3.id}/cancel`, { reason: 'Remarcar' }, [401, 'ok', 'skip']],
+  ['POST', `/api/grad/evaluations/${grdR1.id}/cancel`, { reason: 'Aluno errado' }, [401, 403, 'ok']],
+  ['GET', '/api/grad/overview', null, [401, 'ok', 'ok']],
+  ['GET', `/api/students/${stu.id}/evolution`, null, [401, 'ok', 'ok']],
+  ['GET', '/api/grad/nada', null, [401, 404, 404]],
   ['GET', '/api/nao-existe', null, [401, 404, 404]]
 ];
 const who = [['anônimo', ''], ['professor', prof], ['administrador', admin]];

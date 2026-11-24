@@ -416,6 +416,15 @@ const AFTER_KEYS = 'class_id,date,start_time,end_time,modality,instructor_id,rol
   ok(throws(() => V('stock_adjusted', { actor: id, detail: { movimento: id, variacao: id2, motivo: 'compra', quantidade: 1 } }), /motivo/)
     && throws(() => V('stock_adjusted', { actor: id, detail: { movimento: id, variacao: id2, motivo: 'ajuste_saida', quantidade: 1, nota: 'contagem' } }), /nota/)
     && throws(() => V('stock_product_updated', { actor: id, detail: { produto: id, campos: ['qty'] } }), /campos/), 'estoque: motivo fechado, sem texto livre, saldo não é campo editável');
+  // GRD-01: configuração, promoções, correções e avaliações (ids, etapas, resultado; nunca nomes, observações ou justificativas)
+  ok(!throws(() => V('grad_promoted', { actor: id, target: ['student', id2], detail: { sistema: id, trajetoria: id2, registro: id, etapas: 2, salto: true } }), /./)
+    && !throws(() => V('grad_corrected', { actor: id, target: ['student', id2], detail: { sistema: id, trajetoria: id2, registro: id, corrige: id2 } }), /./)
+    && !throws(() => V('grad_evaluation_saved', { actor: id, target: ['student', id2], detail: { sistema: id, avaliacao: id2, situacao: 'agendada', resultado: null, criterios: 0 } }), /./), 'grad_promoted, grad_corrected e grad_evaluation_saved: ids, etapas e resultado');
+  ok(throws(() => V('grad_promoted', { actor: id, target: ['student', id2], detail: { sistema: id, trajetoria: id2, registro: id, etapas: 1, salto: false, justificativa: 'banca' } }), /justificativa/)
+    && throws(() => V('grad_promoted', { actor: id, target: ['student', id2], detail: { sistema: id, trajetoria: id2, registro: id, etapas: 1, salto: 'sim' } }), /salto/)
+    && throws(() => V('grad_evaluation_saved', { actor: id, target: ['student', id2], detail: { sistema: id, avaliacao: id2, situacao: 'realizada', resultado: 'otimo', criterios: 1 } }), /resultado/)
+    && throws(() => V('grad_level_updated', { actor: id, detail: { sistema: id, faixa: id2, campos: ['position'] } }), /campos/)
+    && throws(() => V('grad_promoted', { actor: id, target: null, detail: { sistema: id, trajetoria: id2, registro: id, etapas: 1, salto: false } }), /alvo/), 'graduação: sem texto livre, domínios fechados, aluno como alvo');
   // CRM-08: exportação do relatório (linhas e QUAIS filtros; nada de nomes ou valores)
   ok(!throws(() => V('crm_report_exported', { actor: id, target: ['export', 'crm_relatorio.csv'], detail: { linhas: 120, todo_periodo: false, filtros: ['responsavel', 'etapa'] } }), /./), 'crm_report_exported: linhas e filtros');
   ok(throws(() => V('crm_report_exported', { actor: id, target: ['export', 'crm_relatorio.csv'], detail: { linhas: 1, todo_periodo: true, filtros: ['Ana'] } }), /filtros/)
