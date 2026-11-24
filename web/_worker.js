@@ -321,7 +321,7 @@ const CRM_LOST = { preco: 'Preço', horario: 'Horário das aulas', distancia: 'D
 const DENY_ACTIONS = ['student_delete', 'student_graduation_fix', 'promotion_undo', 'lesson_update', 'lesson_delete', 'class_delete',
   'technique_create', 'technique_update', 'technique_delete', 'rules_update', 'settings_update', 'staff_create', 'staff_update', 'students_export',
   'lesson_cancel', 'agenda_holiday', 'portal_link_revoke', 'portal_account_revoke', 'journal_save', 'crm_lead_delete', 'crm_interaction_update', 'crm_interaction_delete',
-  'crm_task_update', 'crm_task_delete', 'crm_task_done', 'crm_reports', 'crm_reports_export'];
+  'crm_task_update', 'crm_task_delete', 'crm_task_done', 'crm_reports', 'crm_reports_export', 'stock_admin', 'stock_adjust'];
 const TARGET_ID = { staff: AUD_ID, student: AUD_ID, lesson: AUD_ID, promotion: AUD_ID, class: AUD_ID, technique: v => typeof v === 'string' && /^\d{1,10}$/.test(v),
   rules: v => v === null, settings: AUD_ONE('academy_name', 'risk_days'), export: AUD_ONE('alunos.csv', 'crm_relatorio.csv') };
 const PROMO = { aluno: AUD_ID, tipo: AUD_ONE('grau', 'faixa'), de_faixa: AUD_ONE(...BELTS), de_graus: AUD_INT(0, 6), para_faixa: AUD_ONE(...BELTS), para_graus: AUD_INT(0, 6) };
@@ -411,7 +411,16 @@ const AUDIT_EVENTS = {
   // CRM-06: conversão. Ids, o modo (aluno novo ou já cadastrado), a etapa de onde saiu e se estava perdido; nenhum dado pessoal.
   crm_lead_converted: { target: [null], outcomes: ['ok'], detail: { lead: AUD_ID, aluno: AUD_ID, modo: AUD_ONE('novo', 'vincular'), etapa: AUD_ID, perdido: AUD_BOOL } },
   // CRM-08: exportação do relatório do CRM. Só o número de linhas e QUAIS filtros (nunca nomes, ids escolhidos ou valores).
-  crm_report_exported: { target: ['export'], outcomes: ['ok'], detail: { linhas: AUD_INT(0, 100000), todo_periodo: AUD_BOOL, filtros: AUD_LIST(AUD_ONE('responsavel', 'etapa', 'situacao'), 3) } }
+  crm_report_exported: { target: ['export'], outcomes: ['ok'], detail: { linhas: AUD_INT(0, 100000), todo_periodo: AUD_BOOL, filtros: AUD_LIST(AUD_ONE('responsavel', 'etapa', 'situacao'), 3) } },
+  // EST-01 (migração 008): catálogo, ajustes e correções. Alvo nulo (o CHECK de target_type é fechado), ids e campos; nunca nomes
+  // de produto, observações ou dados do aluno. Entradas, saídas e entregas comuns já ficam registradas em stock_movements (imutável).
+  stock_category_created: { target: [null], outcomes: ['ok'], detail: { categoria: AUD_ID } },
+  stock_category_updated: { target: [null], outcomes: ['ok'], detail: { categoria: AUD_ID, campos: AUD_LIST(AUD_ONE('name', 'active'), 2) } },
+  stock_product_created: { target: [null], outcomes: ['ok'], detail: { produto: AUD_ID, variacoes: AUD_INT(1, 60), categoria: AUD_NULL(AUD_ID) } },
+  stock_product_updated: { target: [null], outcomes: ['ok'], detail: { produto: AUD_ID, campos: AUD_LIST(AUD_ONE('name', 'description', 'category_id', 'active'), 4) } },
+  stock_variant_created: { target: [null], outcomes: ['ok'], detail: { produto: AUD_ID, variacao: AUD_ID, saldo_inicial: AUD_INT(0, 1000000) } },
+  stock_variant_updated: { target: [null], outcomes: ['ok'], detail: { produto: AUD_ID, variacao: AUD_ID, campos: AUD_LIST(AUD_ONE('name', 'size', 'color', 'sku', 'min_qty', 'active'), 6) } },
+  stock_adjusted: { target: [null], outcomes: ['ok'], detail: { movimento: AUD_ID, variacao: AUD_ID, motivo: AUD_ONE('ajuste_entrada', 'ajuste_saida', 'correcao'), quantidade: AUD_INT(1, 100000), corrige: AUD_ID } }
 };
 // Valores da linha, já conferidos. target = [tipo, id] ou null. targetSql: id do alvo calculado no banco (técnica recém-criada).
 function auditValues(event, { actor = null, target = null, outcome = 'ok', detail = null } = {}, targetSql = false) {
@@ -1844,6 +1853,77 @@ const RPT_SRC = { indicacao: 'Indicação', instagram: 'Instagram', whatsapp: 'W
 const RPT_KIND = { ligacao: 'Ligação', whatsapp: 'WhatsApp', email: 'E-mail', visita: 'Visita', aula_experimental: 'Aula experimental', nota: 'Nota' };
 const RPT_OUT = { sem_resposta: 'Sem resposta', conversou: 'Conversou', quer_voltar: 'Quer voltar', nao_volta: 'Não pretende voltar', null: 'Sem resultado registrado' };
 
+// =====================================================================
+// EST-01: produtos e estoque (docs/estoque.md). Sem preço, venda, cobrança ou fornecedor: só quantidade.
+// Saldo = stock_variants.qty (>= 0 pelo CHECK). Toda mudança de saldo é uma linha de stock_movements no MESMO batch, com o saldo
+// anterior e o posterior lidos e gravados pelo próprio banco (INSERT ... SELECT v.qty), e o UPDATE do saldo só acontece se a
+// linha da movimentação foi inserida. Duas movimentações ao mesmo tempo: cada batch é uma transação; a segunda vê o saldo já
+// alterado pela primeira e, se não houver saldo, não grava nada (409).
+// =====================================================================
+const STK_IN = ['compra', 'devolucao', 'ajuste_entrada'], STK_OUT = ['entrega', 'uso_interno', 'perda', 'ajuste_saida'];
+const STK_ADJUST = ['ajuste_entrada', 'ajuste_saida'];
+const STK_PRODUCT_FIELDS = ['name', 'description', 'category_id', 'active'];
+const STK_VARIANT_FIELDS = ['name', 'size', 'color', 'sku', 'min_qty', 'active'];
+const STK_NOW = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
+// Situação do saldo: zerado (0), baixo (no mínimo ou abaixo, quando há mínimo) ou ok.
+const stkStatus = v => v.qty === 0 ? 'zerado' : v.min_qty > 0 && v.qty <= v.min_qty ? 'baixo' : 'ok';
+const stkVariantOut = v => ({ id: v.id, product_id: v.product_id, name: v.name, size: v.size, color: v.color, sku: v.sku, min_qty: v.min_qty, qty: v.qty,
+  active: !!v.active, status: stkStatus(v), created_at: v.created_at, updated_at: v.updated_at });
+function stkVariantFields(b) {
+  const o = {
+    name: str(b.name, { min: 1, max: 60, field: 'Identificação da variação', required: true }),
+    size: str(b.size, { max: 20, field: 'Tamanho' }) || null,
+    color: str(b.color, { max: 30, field: 'Cor' }) || null,
+    sku: str(b.sku, { max: 40, field: 'Código (SKU)' }) || null,
+    min_qty: int(b.min_qty ?? 0, 0, 100000, 'Estoque mínimo') ?? 0
+  };
+  return o;
+}
+async function stkProductFields(db, b) {
+  const o = {
+    name: str(b.name, { min: 2, max: 80, field: 'Nome do produto', required: true }),
+    description: str(b.description, { max: 1000, field: 'Descrição' }) || null,
+    category_id: idOf(b.category_id, 'Categoria')
+  };
+  if (o.category_id && !(await first(db, 'SELECT 1 x FROM stock_categories WHERE id = ?', o.category_id))) bad('Categoria não encontrada.');
+  return o;
+}
+const STK_MOV_SELECT = `SELECT m.*, v.name variant_name, v.size variant_size, v.color variant_color, p.id product_id, p.name product_name, c.name category_name,
+    s.name staff_name, st.name student_name, (SELECT x.id FROM stock_movements x WHERE x.corrects_id = m.id) corrected_by,
+    (SELECT o.kind FROM stock_movements o WHERE o.id = m.corrects_id) corrects_kind
+  FROM stock_movements m JOIN stock_variants v ON v.id = m.variant_id JOIN stock_products p ON p.id = v.product_id
+  LEFT JOIN stock_categories c ON c.id = p.category_id LEFT JOIN staff s ON s.id = m.staff_id LEFT JOIN students st ON st.id = m.student_id`;
+const stkMovOut = (r, me) => ({ id: r.id, direction: r.direction, kind: r.kind, quantity: r.quantity, qty_before: r.qty_before, qty_after: r.qty_after, note: r.note,
+  occurred_at: r.occurred_at, product: { id: r.product_id, name: r.product_name, category: r.category_name || null },
+  variant: { id: r.variant_id, name: r.variant_name, size: r.variant_size, color: r.variant_color },
+  staff: r.staff_id ? { id: r.staff_id, name: r.staff_name } : null, student: r.student_id ? { id: r.student_id, name: r.student_name } : null,
+  corrects: r.corrects_id ? { id: r.corrects_id, kind: r.corrects_kind } : null, corrected_by: r.corrected_by || null,
+  can_correct: me.role === 'admin' && r.kind !== 'correcao' && r.kind !== 'saldo_inicial' && !r.corrected_by });
+// Comandos de uma movimentação para entrar num batch: a linha (com saldo anterior e posterior calculados pelo banco) e o saldo.
+// `extra`: condição SQL a mais (com parâmetros) avaliada no mesmo INSERT. active=false: vale mesmo com variação/produto inativos (correção).
+function stkMoveStmts(db, m, { active = true, expected = null, extra = '', extraP = [] } = {}) {
+  const delta = m.direction === 'entrada' ? m.quantity : -m.quantity;
+  const cond = `v.id = ?${active ? ' AND v.active = 1 AND p.active = 1' : ''} AND v.qty + ? BETWEEN 0 AND 1000000${expected != null ? ' AND v.qty = ?' : ''}${extra}`;
+  return [
+    db.prepare(`INSERT INTO stock_movements (id, variant_id, direction, kind, quantity, qty_before, qty_after, note, student_id, corrects_id, request_id, staff_id)
+        SELECT ?, v.id, ?, ?, ?, v.qty, v.qty + ?, ?, ?, ?, ?, ? FROM stock_variants v JOIN stock_products p ON p.id = v.product_id WHERE ${cond}`)
+      .bind(m.id, m.direction, m.kind, m.quantity, delta, m.note || null, m.student_id || null, m.corrects_id || null, m.request_id || null, m.staff_id,
+        m.variant_id, delta, ...(expected != null ? [expected] : []), ...extraP),
+    db.prepare(`UPDATE stock_variants SET qty = qty + ?, updated_at = ${STK_NOW} WHERE id = ? AND EXISTS (SELECT 1 FROM stock_movements WHERE id = ?)`).bind(delta, m.variant_id, m.id)
+  ];
+}
+// Por que uma movimentação não entrou (depois do batch): a resposta diz o que mudou, com o saldo atual.
+async function stkWhyNot(db, vid, m, expected, active = true) {
+  const v = await first(db, 'SELECT v.qty, v.active, p.active p_active FROM stock_variants v JOIN stock_products p ON p.id = v.product_id WHERE v.id = ?', vid);
+  if (!v) throw new HttpError(404, 'Variação não encontrada.');
+  if (active && (!v.active || !v.p_active)) throw new HttpError(409, 'Produto ou variação inativa: reative antes de movimentar o estoque.');
+  if (expected != null && v.qty !== expected) throw new HttpError(409, `O saldo mudou enquanto você registrava: agora é ${v.qty}. Confira e tente de novo.`);
+  if (m.direction === 'saida' && v.qty < m.quantity) throw new HttpError(409, `Saldo insuficiente: há ${v.qty} em estoque. O saldo não pode ficar negativo.`);
+  if (m.direction === 'entrada' && v.qty + m.quantity > 1000000) bad('Saldo máximo de 1.000.000 unidades.');
+  throw new HttpError(409, 'O estoque mudou enquanto você registrava. Recarregue e tente de novo.');
+}
+const stkUnique = e => { const s = String(e && (e.message || e)); return /UNIQUE/i.test(s) ? s : null; };
+
 async function route(req, env, url, ctx) {
   const db = env.DB;
   if (!db) throw new HttpError(500, 'Banco de dados não configurado (binding DB).');
@@ -2134,9 +2214,12 @@ async function route(req, env, url, ctx) {
       // Histórico criado em paralelo (chamada gravada ao mesmo tempo) ou outra exclusão simultânea: nada apagado, nenhum evento.
       const noHistory = `EXISTS (SELECT 1 FROM students WHERE id = ?) AND NOT EXISTS (SELECT 1 FROM attendance WHERE student_id = ?)
         AND NOT EXISTS (SELECT 1 FROM promotions WHERE student_id = ?) AND NOT EXISTS (SELECT 1 FROM skills WHERE student_id = ?)
-        AND NOT EXISTS (SELECT 1 FROM skill_history WHERE student_id = ?) AND NOT EXISTS (SELECT 1 FROM crm_leads WHERE student_id = ?)`, NH = Array(6).fill(id);
+        AND NOT EXISTS (SELECT 1 FROM skill_history WHERE student_id = ?) AND NOT EXISTS (SELECT 1 FROM crm_leads WHERE student_id = ?)
+        AND NOT EXISTS (SELECT 1 FROM stock_movements WHERE student_id = ?)`, NH = Array(7).fill(id);
       // CRM-06: aluno que veio de um interessado convertido guarda o histórico comercial (a conversão é definitiva): inativar.
       if (await first(db, 'SELECT 1 x FROM crm_leads WHERE student_id = ?', id)) throw new HttpError(409, 'Este aluno veio de um interessado convertido e tem histórico comercial: não pode ser excluído. Marque como inativo.');
+      // EST-01: material entregue fica no histórico do estoque (movimentação não se apaga): inativar.
+      if (await first(db, 'SELECT 1 x FROM stock_movements WHERE student_id = ?', id)) throw new HttpError(409, 'Este aluno recebeu materiais do estoque e esse histórico fica: não pode ser excluído. Marque como inativo.');
       // Formato do evento aprovado na 6.4-C mantido: as contagens são 0 por construção (a mesma condição as garante).
       const res = await db.batch([
         audit(db, 'student_deleted', { actor: me.id, target: T, detail: { presencas: 0, graduacoes: 0, avaliacoes: 0 } }, { where: noHistory, params: NH }),
@@ -2976,6 +3059,243 @@ async function route(req, env, url, ctx) {
     ]);
     if (res[2].meta?.changes !== 1) throw new HttpError(409, 'O cadastro mudou enquanto você reativava. Recarregue e tente de novo.');
     return json({ ok: true, status: 'ativo' });
+  }
+
+  // ---------- EST-01: produtos e estoque (docs/estoque.md) ----------
+  // Matriz: consultar = os dois perfis; entrada (compra, devolução), saída (uso interno, perda) e entrega a aluno = os dois
+  // perfis; catálogo (categorias, produtos, variações, saldo inicial), ajustes e correções = só administrador (action_denied).
+  if (path.startsWith('/api/stock/')) {
+    const isAdm = me.role === 'admin';
+    // ----- categorias -----
+    if (path === '/api/stock/categories' && method === 'GET') {
+      return json({ items: (await all(db, `SELECT c.*, (SELECT count(*) FROM stock_products p WHERE p.category_id = c.id) products FROM stock_categories c ORDER BY c.active DESC, c.name COLLATE NOCASE`))
+        .map(c => ({ id: c.id, name: c.name, active: !!c.active, products: c.products })) });
+    }
+    if (path === '/api/stock/categories' && method === 'POST') {
+      await admin('stock_admin');
+      const name = str((await body()).name, { min: 2, max: 40, field: 'Nome da categoria', required: true }), id = uuid();
+      if (await first(db, 'SELECT 1 x FROM stock_categories WHERE name = ? COLLATE NOCASE', name)) throw new HttpError(409, 'Já existe uma categoria com esse nome.');
+      try {
+        await db.batch([audit(db, 'stock_category_created', { actor: me.id, detail: { categoria: id } }), db.prepare('INSERT INTO stock_categories (id, name) VALUES (?, ?)').bind(id, name)]);
+      } catch (e) { if (stkUnique(e)) throw new HttpError(409, 'Já existe uma categoria com esse nome.'); throw e; }
+      return json({ category: { id, name, active: true, products: 0 } }, 201);
+    }
+    if ((m = path.match(/^\/api\/stock\/categories\/([0-9a-f-]{36})$/)) && method === 'PUT') {
+      await admin('stock_admin');
+      const id = m[1], c = await first(db, 'SELECT * FROM stock_categories WHERE id = ?', id);
+      if (!c) throw new HttpError(404, 'Categoria não encontrada.');
+      const b = await body(), o = { name: str(b.name ?? c.name, { min: 2, max: 40, field: 'Nome da categoria', required: true }), active: flag(b.active, 'Ativa', c.active) };
+      const campos = ['name', 'active'].filter(k => o[k] !== c[k]);
+      if (campos.length) {
+        try {
+          await db.batch([audit(db, 'stock_category_updated', { actor: me.id, detail: { categoria: id, campos } }),
+            db.prepare(`UPDATE stock_categories SET name = ?, active = ?, updated_at = ${STK_NOW} WHERE id = ?`).bind(o.name, o.active, id)]);
+        } catch (e) { if (stkUnique(e)) throw new HttpError(409, 'Já existe uma categoria com esse nome.'); throw e; }
+      }
+      return json({ category: { id, name: o.name, active: !!o.active } });
+    }
+    // ----- produtos -----
+    if (path === '/api/stock/products' && method === 'GET') {
+      const q = url.searchParams, st = oneOf(q.get('status'), ['ativos', 'inativos', 'todos'], 'Situação', 'ativos');
+      const cat = q.get('category') || null; if (cat && cat !== 'nenhuma') idOf(cat, 'Categoria');
+      const level = oneOf(q.get('stock'), ['baixo', 'zerado', 'alerta'], 'Estoque', null);
+      const term = str(q.get('q'), { max: 80, field: 'Busca' });
+      const w = [], p = [];
+      if (st !== 'todos') { w.push('p.active = ?'); p.push(st === 'ativos' ? 1 : 0); }
+      if (cat) { if (cat === 'nenhuma') w.push('p.category_id IS NULL'); else { w.push('p.category_id = ?'); p.push(cat); } }
+      if (term) { w.push("(p.name LIKE ? ESCAPE '\\' OR EXISTS (SELECT 1 FROM stock_variants x WHERE x.product_id = p.id AND (x.name LIKE ? ESCAPE '\\' OR x.sku LIKE ? ESCAPE '\\')))"); const l = likeOf(term); p.push(l, l, l); }
+      const rows = await all(db, `SELECT p.*, c.name category_name,
+          (SELECT count(*) FROM stock_variants v WHERE v.product_id = p.id AND v.active = 1) variants,
+          (SELECT coalesce(sum(v.qty), 0) FROM stock_variants v WHERE v.product_id = p.id AND v.active = 1) total_qty,
+          (SELECT count(*) FROM stock_variants v WHERE v.product_id = p.id AND v.active = 1 AND v.qty = 0) zero,
+          (SELECT count(*) FROM stock_variants v WHERE v.product_id = p.id AND v.active = 1 AND v.qty > 0 AND v.min_qty > 0 AND v.qty <= v.min_qty) low
+        FROM stock_products p LEFT JOIN stock_categories c ON c.id = p.category_id ${w.length ? 'WHERE ' + w.join(' AND ') : ''} ORDER BY p.name COLLATE NOCASE`, ...p);
+      const items = rows.map(r => ({ id: r.id, name: r.name, description: r.description, category: r.category_id ? { id: r.category_id, name: r.category_name } : null, active: !!r.active,
+        variants: r.variants, total_qty: r.total_qty, low: r.low, zero: r.zero, updated_at: r.updated_at }))
+        .filter(r => !level || (level === 'baixo' ? r.low : level === 'zerado' ? r.zero : r.low || r.zero));
+      return json({ items });
+    }
+    if (path === '/api/stock/products' && method === 'POST') {
+      await admin('stock_admin');
+      const b = await body(), o = await stkProductFields(db, b), pid = uuid();
+      const vs = Array.isArray(b.variants) ? b.variants : [];
+      if (vs.length > 60) bad('No máximo 60 variações por vez.');
+      const variants = vs.map(x => ({ ...stkVariantFields(x || {}), id: uuid(), initial: int((x || {}).initial_qty ?? 0, 0, 1000000, 'Saldo inicial') ?? 0 }));
+      if (!variants.length) variants.push({ name: 'Único', size: null, color: null, sku: null, min_qty: 0, id: uuid(), initial: 0 });   // produto sem variação: uma, "Único"
+      const dupe = (list, k) => { const seen = new Set(); for (const v of list) { const key = v[k] && v[k].toLowerCase(); if (key && seen.has(key)) return v[k]; seen.add(key); } return null; };
+      if (dupe(variants, 'name')) bad(`Variação repetida: ${dupe(variants, 'name')}.`);
+      if (dupe(variants, 'sku')) bad(`Código (SKU) repetido: ${dupe(variants, 'sku')}.`);
+      if (await first(db, 'SELECT 1 x FROM stock_products WHERE name = ? COLLATE NOCASE', o.name)) throw new HttpError(409, 'Já existe um produto com esse nome. Abra o produto e acrescente a variação.');
+      for (const v of variants) if (v.sku && await first(db, 'SELECT 1 x FROM stock_variants WHERE sku = ? COLLATE NOCASE', v.sku)) throw new HttpError(409, `O código ${v.sku} já é de outra variação.`);
+      const stmts = [audit(db, 'stock_product_created', { actor: me.id, detail: { produto: pid, variacoes: variants.length, categoria: o.category_id } }),
+        db.prepare('INSERT INTO stock_products (id, name, description, category_id, created_by) VALUES (?, ?, ?, ?, ?)').bind(pid, o.name, o.description, o.category_id, me.id)];
+      for (const v of variants) {
+        stmts.push(db.prepare('INSERT INTO stock_variants (id, product_id, name, size, color, sku, min_qty) VALUES (?, ?, ?, ?, ?, ?, ?)').bind(v.id, pid, v.name, v.size, v.color, v.sku, v.min_qty));
+        if (v.initial) stmts.push(...stkMoveStmts(db, { id: uuid(), variant_id: v.id, direction: 'entrada', kind: 'saldo_inicial', quantity: v.initial, staff_id: me.id }));
+      }
+      try { await db.batch(stmts); }
+      catch (e) { const u = stkUnique(e); if (u) throw new HttpError(409, /sku/.test(u) ? 'Código (SKU) já usado por outra variação.' : 'Já existe um produto com esse nome.'); throw e; }
+      return json({ product_id: pid }, 201);
+    }
+    if ((m = path.match(/^\/api\/stock\/products\/([0-9a-f-]{36})$/)) && ['GET', 'PUT'].includes(method)) {
+      const id = m[1], p = await first(db, 'SELECT p.*, c.name category_name FROM stock_products p LEFT JOIN stock_categories c ON c.id = p.category_id WHERE p.id = ?', id);
+      if (!p) throw new HttpError(404, 'Produto não encontrado.');
+      if (method === 'PUT') {
+        await admin('stock_admin');
+        const b = await body(), o = { ...(await stkProductFields(db, b)), active: flag(b.active, 'Ativo', p.active) };
+        const campos = STK_PRODUCT_FIELDS.filter(k => (o[k] ?? null) !== (p[k] ?? null));
+        if (campos.length) {
+          if (o.name.toLowerCase() !== p.name.toLowerCase() && await first(db, 'SELECT 1 x FROM stock_products WHERE name = ? COLLATE NOCASE AND id <> ?', o.name, id)) throw new HttpError(409, 'Já existe um produto com esse nome.');
+          try {
+            await db.batch([audit(db, 'stock_product_updated', { actor: me.id, detail: { produto: id, campos } }),
+              db.prepare(`UPDATE stock_products SET name = ?, description = ?, category_id = ?, active = ?, updated_at = ${STK_NOW} WHERE id = ?`).bind(o.name, o.description, o.category_id, o.active, id)]);
+          } catch (e) { if (stkUnique(e)) throw new HttpError(409, 'Já existe um produto com esse nome.'); throw e; }
+        }
+      }
+      const r = await first(db, 'SELECT p.*, c.name category_name, s.name creator FROM stock_products p LEFT JOIN stock_categories c ON c.id = p.category_id LEFT JOIN staff s ON s.id = p.created_by WHERE p.id = ?', id);
+      const variants = await all(db, 'SELECT * FROM stock_variants WHERE product_id = ? ORDER BY active DESC, created_at, name COLLATE NOCASE', id);
+      return json({ product: { id: r.id, name: r.name, description: r.description, category: r.category_id ? { id: r.category_id, name: r.category_name } : null, active: !!r.active,
+        created_by: r.creator || null, created_at: r.created_at, updated_at: r.updated_at }, variants: variants.map(stkVariantOut) });
+    }
+    // ----- variações -----
+    if ((m = path.match(/^\/api\/stock\/products\/([0-9a-f-]{36})\/variants$/)) && method === 'POST') {
+      await admin('stock_admin');
+      const pid = m[1];
+      if (!(await first(db, 'SELECT 1 x FROM stock_products WHERE id = ?', pid))) throw new HttpError(404, 'Produto não encontrado.');
+      const b = await body(), v = stkVariantFields(b), vid = uuid(), initial = int(b.initial_qty ?? 0, 0, 1000000, 'Saldo inicial') ?? 0;
+      if (await first(db, 'SELECT 1 x FROM stock_variants WHERE product_id = ? AND name = ? COLLATE NOCASE', pid, v.name)) throw new HttpError(409, `Este produto já tem a variação ${v.name}.`);
+      if (v.sku && await first(db, 'SELECT 1 x FROM stock_variants WHERE sku = ? COLLATE NOCASE', v.sku)) throw new HttpError(409, `O código ${v.sku} já é de outra variação.`);
+      const stmts = [audit(db, 'stock_variant_created', { actor: me.id, detail: { produto: pid, variacao: vid, saldo_inicial: initial } }),
+        db.prepare('INSERT INTO stock_variants (id, product_id, name, size, color, sku, min_qty) VALUES (?, ?, ?, ?, ?, ?, ?)').bind(vid, pid, v.name, v.size, v.color, v.sku, v.min_qty)];
+      if (initial) stmts.push(...stkMoveStmts(db, { id: uuid(), variant_id: vid, direction: 'entrada', kind: 'saldo_inicial', quantity: initial, staff_id: me.id }, { active: false }));
+      try { await db.batch(stmts); }
+      catch (e) { const u = stkUnique(e); if (u) throw new HttpError(409, /sku/.test(u) ? 'Código (SKU) já usado por outra variação.' : 'Este produto já tem essa variação.'); throw e; }
+      return json({ variant: stkVariantOut(await first(db, 'SELECT * FROM stock_variants WHERE id = ?', vid)) }, 201);
+    }
+    // Editar a variação não mexe no saldo (saldo só muda por movimentação).
+    if ((m = path.match(/^\/api\/stock\/variants\/([0-9a-f-]{36})$/)) && method === 'PUT') {
+      await admin('stock_admin');
+      const vid = m[1], cur = await first(db, 'SELECT * FROM stock_variants WHERE id = ?', vid);
+      if (!cur) throw new HttpError(404, 'Variação não encontrada.');
+      const b = await body();
+      if (b.qty !== undefined || b.initial_qty !== undefined) bad('O saldo não se edita: registre uma entrada, saída ou ajuste.');
+      const o = { ...stkVariantFields(b), active: flag(b.active, 'Ativa', cur.active) };
+      const campos = STK_VARIANT_FIELDS.filter(k => (o[k] ?? null) !== (cur[k] ?? null));
+      if (campos.length) {
+        if (o.name.toLowerCase() !== cur.name.toLowerCase() && await first(db, 'SELECT 1 x FROM stock_variants WHERE product_id = ? AND name = ? COLLATE NOCASE AND id <> ?', cur.product_id, o.name, vid)) throw new HttpError(409, `Este produto já tem a variação ${o.name}.`);
+        if (o.sku && await first(db, 'SELECT 1 x FROM stock_variants WHERE sku = ? COLLATE NOCASE AND id <> ?', o.sku, vid)) throw new HttpError(409, `O código ${o.sku} já é de outra variação.`);
+        try {
+          await db.batch([audit(db, 'stock_variant_updated', { actor: me.id, detail: { produto: cur.product_id, variacao: vid, campos } }),
+            db.prepare(`UPDATE stock_variants SET name = ?, size = ?, color = ?, sku = ?, min_qty = ?, active = ?, updated_at = ${STK_NOW} WHERE id = ?`).bind(o.name, o.size, o.color, o.sku, o.min_qty, o.active, vid)]);
+        } catch (e) { const u = stkUnique(e); if (u) throw new HttpError(409, /sku/.test(u) ? 'Código (SKU) já usado por outra variação.' : 'Este produto já tem essa variação.'); throw e; }
+      }
+      return json({ variant: stkVariantOut(await first(db, 'SELECT * FROM stock_variants WHERE id = ?', vid)) });
+    }
+    // ----- movimentações -----
+    if (path === '/api/stock/movements' && method === 'GET') {
+      const q = url.searchParams, w = [], p = [];
+      const idf = (k, col, field) => { const v = idOf(q.get(k), field); if (v) { w.push(`${col} = ?`); p.push(v); } };
+      idf('product', 'p.id', 'Produto'); idf('variant', 'm.variant_id', 'Variação'); idf('category', 'p.category_id', 'Categoria'); idf('student', 'm.student_id', 'Aluno');
+      const staff = q.get('staff'); if (staff) { idOf(staff, 'Responsável'); w.push('m.staff_id = ?'); p.push(staff); }
+      const dir = oneOf(q.get('direction'), ['entrada', 'saida'], 'Tipo', null); if (dir) { w.push('m.direction = ?'); p.push(dir); }
+      const kind = oneOf(q.get('kind'), ['saldo_inicial', ...STK_IN, ...STK_OUT, 'correcao'], 'Motivo', null); if (kind) { w.push('m.kind = ?'); p.push(kind); }
+      const from = date(q.get('from'), 'Início do período'), to = date(q.get('to'), 'Fim do período');
+      if (from && to && from > to) bad('O início do período deve ser antes do fim.');
+      if (from) { w.push("date(m.occurred_at, '-3 hours') >= ?"); p.push(from); }
+      if (to) { w.push("date(m.occurred_at, '-3 hours') <= ?"); p.push(to); }
+      const limit = int(q.get('limit') || 50, 1, 200, 'Limite'), offset = int(q.get('offset') || 0, 0, 1000000, 'Início') || 0;
+      const rows = await all(db, `${STK_MOV_SELECT} ${w.length ? 'WHERE ' + w.join(' AND ') : ''} ORDER BY m.occurred_at DESC, m.id DESC LIMIT ? OFFSET ?`, ...p, limit + 1, offset);
+      return json({ items: rows.slice(0, limit).map(r => stkMovOut(r, me)), next_offset: rows.length > limit ? offset + limit : null });
+    }
+    // Entrada, saída, entrega ou ajuste. request_id (gerado pela tela ao abrir o formulário) torna a operação idempotente:
+    // repetir a mesma requisição devolve a movimentação já gravada, sem mexer no saldo de novo.
+    if (path === '/api/stock/movements' && method === 'POST') {
+      const b = await body();
+      const kind = oneOf(b.kind, [...STK_IN, ...STK_OUT], 'Motivo da movimentação', null);
+      if (!kind) bad('Escolha o motivo da movimentação.');
+      if (STK_ADJUST.includes(kind)) await admin('stock_adjust');
+      const rid = str(b.request_id, { min: 8, max: 64, field: 'Identificador da requisição', required: true });
+      const mv = { id: uuid(), variant_id: idOf(b.variant_id, 'Variação', true), direction: STK_IN.includes(kind) ? 'entrada' : 'saida', kind,
+        quantity: int(b.quantity, 1, 100000, 'Quantidade', true), note: str(b.note, { max: 500, field: 'Observação' }) || null,
+        student_id: kind === 'entrega' ? idOf(b.student_id, 'Aluno', true) : null, request_id: rid, staff_id: me.id };
+      if (kind !== 'entrega' && b.student_id) bad('Aluno só vale para entrega.');
+      if (STK_ADJUST.includes(kind) && !mv.note) bad('Ajuste precisa de justificativa (observação).');
+      const expected = b.expected_qty === undefined || b.expected_qty === null || b.expected_qty === '' ? null : int(b.expected_qty, 0, 1000000, 'Saldo esperado');
+      const replay = async () => {
+        const r = await first(db, `${STK_MOV_SELECT} WHERE m.request_id = ?`, rid);
+        if (!r) return null;
+        if (r.staff_id !== me.id || r.variant_id !== mv.variant_id || r.kind !== kind || r.quantity !== mv.quantity || (r.student_id || null) !== mv.student_id)
+          throw new HttpError(409, 'Esta requisição já foi usada para outra movimentação.');
+        return json({ movement: stkMovOut(r, me), replay: true });
+      };
+      const prev = await replay(); if (prev) return prev;
+      if (mv.student_id && !(await first(db, 'SELECT 1 x FROM students WHERE id = ?', mv.student_id))) throw new HttpError(404, 'Aluno não encontrado.');
+      const stmts = stkMoveStmts(db, mv, { expected, ...(mv.student_id ? { extra: ' AND EXISTS (SELECT 1 FROM students WHERE id = ?)', extraP: [mv.student_id] } : {}) });
+      if (STK_ADJUST.includes(kind)) stmts.push(audit(db, 'stock_adjusted', { actor: me.id, detail: { movimento: mv.id, variacao: mv.variant_id, motivo: kind, quantidade: mv.quantity } },
+        { where: 'EXISTS (SELECT 1 FROM stock_movements WHERE id = ?)', params: [mv.id] }));
+      let res;
+      try { res = await db.batch(stmts); }
+      catch (e) { if (stkUnique(e)) { const again = await replay(); if (again) return again; } throw e; }
+      if (res[0].meta?.changes !== 1) {
+        if (mv.student_id && !(await first(db, 'SELECT 1 x FROM students WHERE id = ?', mv.student_id))) throw new HttpError(404, 'Aluno não encontrado.');
+        await stkWhyNot(db, mv.variant_id, mv, expected);
+      }
+      return json({ movement: stkMovOut(await first(db, `${STK_MOV_SELECT} WHERE m.id = ?`, mv.id), me) }, 201);
+    }
+    // Correção (só administrador): movimentação oposta, mesma quantidade, apontando para a original. A original fica.
+    if ((m = path.match(/^\/api\/stock\/movements\/([0-9a-f-]{36})\/correct$/)) && method === 'POST') {
+      await admin('stock_adjust');
+      const oid = m[1], o = await first(db, 'SELECT * FROM stock_movements WHERE id = ?', oid);
+      if (!o) throw new HttpError(404, 'Movimentação não encontrada.');
+      if (o.kind === 'correcao') throw new HttpError(409, 'Correção não se corrige: registre uma nova movimentação.');
+      if (o.kind === 'saldo_inicial') throw new HttpError(409, 'Saldo inicial não se corrige: registre um ajuste com justificativa.');
+      const b = await body(), rid = str(b.request_id, { min: 8, max: 64, field: 'Identificador da requisição', required: true });
+      const note = str(b.note, { min: 3, max: 500, field: 'Motivo da correção', required: true });
+      const done = await first(db, `${STK_MOV_SELECT} WHERE m.request_id = ?`, rid);
+      if (done) { if (done.corrects_id !== oid || done.staff_id !== me.id) throw new HttpError(409, 'Esta requisição já foi usada para outra movimentação.'); return json({ movement: stkMovOut(done, me), replay: true }); }
+      if (await first(db, 'SELECT 1 x FROM stock_movements WHERE corrects_id = ?', oid)) throw new HttpError(409, 'Esta movimentação já foi corrigida.');
+      const mv = { id: uuid(), variant_id: o.variant_id, direction: o.direction === 'entrada' ? 'saida' : 'entrada', kind: 'correcao', quantity: o.quantity, note,
+        student_id: o.student_id, corrects_id: oid, request_id: rid, staff_id: me.id };
+      const stmts = [...stkMoveStmts(db, mv, { active: false, extra: ' AND NOT EXISTS (SELECT 1 FROM stock_movements WHERE corrects_id = ?)', extraP: [oid] }),
+        audit(db, 'stock_adjusted', { actor: me.id, detail: { movimento: mv.id, variacao: mv.variant_id, motivo: 'correcao', quantidade: mv.quantity, corrige: oid } },
+          { where: 'EXISTS (SELECT 1 FROM stock_movements WHERE id = ?)', params: [mv.id] })];
+      let res;
+      try { res = await db.batch(stmts); }
+      catch (e) { if (stkUnique(e)) throw new HttpError(409, 'Esta movimentação já foi corrigida.'); throw e; }
+      if (res[0].meta?.changes !== 1) {
+        if (await first(db, 'SELECT 1 x FROM stock_movements WHERE corrects_id = ?', oid)) throw new HttpError(409, 'Esta movimentação já foi corrigida.');
+        await stkWhyNot(db, mv.variant_id, mv, null, false);
+      }
+      return json({ movement: stkMovOut(await first(db, `${STK_MOV_SELECT} WHERE m.id = ?`, mv.id), me) }, 201);
+    }
+    // ----- painel -----
+    if (path === '/api/stock/overview' && method === 'GET') {
+      const q = url.searchParams, to = date(q.get('to') || todayStr(), 'Fim do período', true), from = date(q.get('from') || addDays(to, -29), 'Início do período', true);
+      if (from > to) bad('O início do período deve ser antes do fim.');
+      const live = 'v.active = 1 AND p.active = 1';
+      const [k, flow, low, recent] = await Promise.all([
+        first(db, `SELECT (SELECT count(*) FROM stock_products WHERE active = 1) produtos,
+            (SELECT count(*) FROM stock_variants v JOIN stock_products p ON p.id = v.product_id WHERE ${live}) variacoes,
+            (SELECT count(*) FROM stock_variants v JOIN stock_products p ON p.id = v.product_id WHERE ${live} AND v.qty > 0 AND v.min_qty > 0 AND v.qty <= v.min_qty) baixo,
+            (SELECT count(*) FROM stock_variants v JOIN stock_products p ON p.id = v.product_id WHERE ${live} AND v.qty = 0) zerado,
+            (SELECT count(DISTINCT p.id) FROM stock_variants v JOIN stock_products p ON p.id = v.product_id WHERE ${live} AND (v.qty = 0 OR (v.min_qty > 0 AND v.qty <= v.min_qty))) produtos_alerta`),
+        all(db, `SELECT m.direction d, m.kind k, count(*) n, sum(m.quantity) q FROM stock_movements m WHERE date(m.occurred_at, '-3 hours') BETWEEN ? AND ? GROUP BY m.direction, m.kind`, from, to),
+        all(db, `SELECT v.*, p.name product_name FROM stock_variants v JOIN stock_products p ON p.id = v.product_id WHERE ${live} AND (v.qty = 0 OR (v.min_qty > 0 AND v.qty <= v.min_qty))
+          ORDER BY v.qty, p.name COLLATE NOCASE, v.name COLLATE NOCASE LIMIT 50`),
+        all(db, `${STK_MOV_SELECT} ORDER BY m.occurred_at DESC, m.id DESC LIMIT 10`)
+      ]);
+      const sum = d => ({ movimentos: flow.filter(r => r.d === d).reduce((t, r) => t + r.n, 0), unidades: flow.filter(r => r.d === d).reduce((t, r) => t + r.q, 0) });
+      return json({ period: { from, to }, kpis: { ...k, entradas: sum('entrada'), saidas: sum('saida') },
+        por_motivo: flow.map(r => ({ direction: r.d, kind: r.k, movimentos: r.n, unidades: r.q })),
+        alerta: low.map(v => ({ ...stkVariantOut(v), product_name: v.product_name })), recentes: recent.map(r => stkMovOut(r, me)) });
+    }
+    throw new HttpError(404, 'Rota não encontrada.');
+  }
+  // Materiais recebidos pelo aluno (entregas e as correções delas). Separado de presença, tarefas e CRM.
+  if ((m = path.match(/^\/api\/students\/([0-9a-f-]{36})\/materials$/)) && method === 'GET') {
+    if (!(await first(db, 'SELECT 1 x FROM students WHERE id = ?', m[1]))) throw new HttpError(404, 'Aluno não encontrado.');
+    const rows = await all(db, `${STK_MOV_SELECT} WHERE m.student_id = ? ORDER BY m.occurred_at DESC, m.id DESC LIMIT 200`, m[1]);
+    return json({ items: rows.map(r => stkMovOut(r, me)) });
   }
 
   // ---------- CRM-08: relatórios do CRM (docs/crm.md §14) ----------

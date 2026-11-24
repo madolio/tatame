@@ -59,6 +59,11 @@ const stuConv = (await call(admin, 'POST', '/api/students', { name: 'Aluno Para 
 // CRM-07: retenção. Um contato do administrador com um aluno (o professor não é autor) e um aluno inativo para reativar.
 const stuRet = (await call(admin, 'POST', '/api/students', { name: 'Aluno Retencao', start_date: ago(30) })).body.student;
 const stuOff = (await call(admin, 'POST', '/api/students', { name: 'Aluno Inativo', start_date: ago(60), status: 'inativo' })).body.student;
+// EST-01: uma categoria, um produto com duas variações (saldo inicial) e uma compra do administrador.
+const stkCat = (await call(admin, 'POST', '/api/stock/categories', { name: 'Quimonos' })).body.category;
+const stkProd = (await call(admin, 'POST', '/api/stock/products', { name: 'Quimono Matriz', category_id: stkCat.id, variants: [{ name: 'A2', initial_qty: 50 }, { name: 'A3', initial_qty: 5 }] })).body.product_id;
+const [stkA2, stkA3] = (await call(admin, 'GET', `/api/stock/products/${stkProd}`)).body.variants;
+const stkMov = (await call(admin, 'POST', '/api/stock/movements', { request_id: 'req-matriz-0001', variant_id: stkA2.id, kind: 'compra', quantity: 2 })).body.movement;
 const retAdmin = (await call(admin, 'POST', `/api/students/${stuRet.id}/interactions`, { kind: 'ligacao', body: 'ligação da matriz', occurred_at: NOW, outcome: 'sem_resposta' })).body.interaction;
 
 // ---------- tabela ----------
@@ -189,6 +194,25 @@ const T = [
   ['GET', '/api/crm/reports', null, [401, 403, 'ok']],
   ['GET', '/api/crm/reports?status=x', null, [401, 403, 400]],
   ['GET', '/api/crm/reports.csv', null, [401, 403, 'ok']],
+  // EST-01: os dois perfis consultam, registram entrada, saída e entrega; catálogo, ajuste e correção só o administrador.
+  ['GET', '/api/stock/categories', null, [401, 'ok', 'ok']],
+  ['POST', '/api/stock/categories', { name: 'Faixas' }, [401, 403, 'ok']],
+  ['PUT', `/api/stock/categories/${stkCat.id}`, { name: 'Quimonos e kimonos' }, [401, 403, 'ok']],
+  ['GET', '/api/stock/products', null, [401, 'ok', 'ok']],
+  ['POST', '/api/stock/products', { name: 'Camiseta Matriz' }, [401, 403, 'ok']],
+  ['GET', `/api/stock/products/${stkProd}`, null, [401, 'ok', 'ok']],
+  ['PUT', `/api/stock/products/${stkProd}`, { name: 'Quimono Matriz', category_id: stkCat.id, description: 'Trançado' }, [401, 403, 'ok']],
+  ['POST', `/api/stock/products/${stkProd}/variants`, { name: 'A4' }, [401, 403, 'ok']],
+  ['PUT', `/api/stock/variants/${stkA3.id}`, { name: 'A3', min_qty: 2 }, [401, 403, 'ok']],
+  ['GET', '/api/stock/movements', null, [401, 'ok', 'ok']],
+  ['POST', '/api/stock/movements', { request_id: 'req-matriz-prof-1', variant_id: stkA2.id, kind: 'compra', quantity: 1 }, [401, 'ok', 'skip']],
+  ['POST', '/api/stock/movements', { request_id: 'req-matriz-adm-1', variant_id: stkA2.id, kind: 'perda', quantity: 1 }, [401, 'skip', 'ok']],
+  ['POST', '/api/stock/movements', { request_id: 'req-matriz-prof-2', variant_id: stkA2.id, kind: 'entrega', quantity: 1, student_id: stu.id }, [401, 'ok', 'skip']],
+  ['POST', '/api/stock/movements', { request_id: 'req-matriz-aj-1', variant_id: stkA2.id, kind: 'ajuste_saida', quantity: 1, note: 'contagem' }, [401, 403, 'ok']],
+  ['POST', `/api/stock/movements/${stkMov.id}/correct`, { request_id: 'req-matriz-cor-1', note: 'lançado errado' }, [401, 403, 'ok']],
+  ['GET', '/api/stock/overview', null, [401, 'ok', 'ok']],
+  ['GET', `/api/students/${stu.id}/materials`, null, [401, 'ok', 'ok']],
+  ['GET', '/api/stock/nada', null, [401, 404, 404]],
   ['GET', '/api/nao-existe', null, [401, 404, 404]]
 ];
 const who = [['anônimo', ''], ['professor', prof], ['administrador', admin]];
