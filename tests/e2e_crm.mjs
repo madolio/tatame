@@ -243,11 +243,12 @@ await step('o servidor decide: arquivado por outra pessoa com a ficha aberta, a 
   await api(admin, 'POST', `/api/crm/leads/${DIEGO}/archive`, { archived: false });
   await p.click('.back'); await p.fill('#crm-q', ''); await until(p, s => s.names.length === 50, 'lista');
 });
-await step('Acompanhamento: subaba preparada, sem funções inventadas; volta para Alunos', async () => {
+// Desde a CRM-05 a subaba é a central de tarefas (testada a fundo em e2e_crm_tarefas.mjs): aqui, só que abre vazia e sem dados inventados.
+await step('Acompanhamento: subaba abre a central de tarefas (vazia, sem dados inventados); volta para Alunos', async () => {
   await p.click('[data-act=alunos-tab][data-id=acompanhamento]'); await p.waitForFunction(() => location.hash === '#acompanhamento');
-  await p.waitForSelector('.crm-soon');
-  assert.match(await p.textContent('.crm-soon'), /em construção: nada é registrado por aqui/);
-  assert.equal(await p.locator('#main form, #main input, #main .crm-row').count(), 0, 'Acompanhamento com campos ou dados fictícios');
+  await p.waitForSelector('#crm-tk-results[aria-busy=false] .crm-tk-empty');
+  assert.match(await p.textContent('.crm-tk-empty'), /Nenhuma tarefa pendente com você/);
+  assert.equal(await p.locator('#main .crm-tk, #main .crm-row').count(), 0, 'Acompanhamento com dados fictícios');
   assert.ok(await noHScroll(p)); await shot(p, 'acompanhamento-390');
   await p.click('[data-act=alunos-tab][data-id=alunos]'); await p.waitForSelector('#stu-list');
   assert.equal(await p.getAttribute('[data-act=alunos-tab][data-id=alunos]', 'aria-selected'), 'true');

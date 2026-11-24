@@ -181,7 +181,7 @@ await step(`atualização (${CUR} → ${NEXT}): "Atualizar" recarrega uma vez, o
   const fs_ = await page.$$eval('#main input, #main select', els => els.map(e => parseFloat(getComputedStyle(e).fontSize)));
   assert.ok(fs_.length === 4 && fs_.every(s => s >= 16), 'busca e filtros dos interessados: ' + fs_.join(','));
   await page.waitForTimeout(600); await shot('interessados-depois-da-atualizacao');   // depois da animação de entrada da tela
-  await page.click('[data-act=alunos-tab][data-id=acompanhamento]'); await page.waitForSelector('.crm-soon');
+  await page.click('[data-act=alunos-tab][data-id=acompanhamento]'); await page.waitForSelector('#crm-tk-results[aria-busy=false] .crm-tk-empty');
   await page.click('.nav a[data-tab=aulas]'); await page.waitForSelector('#main h1:has-text("Agenda")');
 });
 
