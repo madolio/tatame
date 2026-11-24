@@ -410,6 +410,12 @@ const AFTER_KEYS = 'class_id,date,start_time,end_time,modality,instructor_id,rol
     && throws(() => V('crm_task_updated', { actor: id, detail: { tarefa: id, campos: ['done_at'] } }), /campos/), 'crm_task_updated: só campos editáveis');
   ok(!throws(() => V('crm_task_done', { actor: id, detail: { tarefa: id, concluida: false } }), /./) && throws(() => V('crm_task_done', { actor: id, detail: { tarefa: id, concluida: 'sim' } }), /concluida/), 'crm_task_done: concluída ou reaberta (booleano)');
   ok(throws(() => V('crm_task_deleted', { detail: { tarefa: id, concluida: true } }), /ator/), 'crm_task_deleted: exige ator');
+  // EST-01: catálogo, ajustes e correções (ids, campos e quantidades; nunca nomes ou observações)
+  ok(!throws(() => V('stock_adjusted', { actor: id, detail: { movimento: id, variacao: id2, motivo: 'correcao', quantidade: 3, corrige: id2 } }), /./)
+    && !throws(() => V('stock_product_created', { actor: id, detail: { produto: id, variacoes: 5, categoria: null } }), /./), 'stock_adjusted e stock_product_created: ids, motivo e quantidades');
+  ok(throws(() => V('stock_adjusted', { actor: id, detail: { movimento: id, variacao: id2, motivo: 'compra', quantidade: 1 } }), /motivo/)
+    && throws(() => V('stock_adjusted', { actor: id, detail: { movimento: id, variacao: id2, motivo: 'ajuste_saida', quantidade: 1, nota: 'contagem' } }), /nota/)
+    && throws(() => V('stock_product_updated', { actor: id, detail: { produto: id, campos: ['qty'] } }), /campos/), 'estoque: motivo fechado, sem texto livre, saldo não é campo editável');
   // CRM-08: exportação do relatório (linhas e QUAIS filtros; nada de nomes ou valores)
   ok(!throws(() => V('crm_report_exported', { actor: id, target: ['export', 'crm_relatorio.csv'], detail: { linhas: 120, todo_periodo: false, filtros: ['responsavel', 'etapa'] } }), /./), 'crm_report_exported: linhas e filtros');
   ok(throws(() => V('crm_report_exported', { actor: id, target: ['export', 'crm_relatorio.csv'], detail: { linhas: 1, todo_periodo: true, filtros: ['Ana'] } }), /filtros/)
