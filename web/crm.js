@@ -817,6 +817,7 @@ function crmTkBind() {
 }
 VIEWS.acompanhamento = sub => {
   if (sub === 'retencao') return crmRetencaoView();   // CRM-07
+  if (sub === 'relatorios') return crmRelatoriosView();   // CRM-08 (só administrador)
   if (TK.stale && !TK.loading) crmTkLoad(false);
   const risk = S.dashboard.risk_list.length;
   return {
@@ -1245,7 +1246,7 @@ function crmRtBind() {
   qi.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); clearTimeout(RT.qt); crmRtLoad(); } };
   for (const [id, k] of [['prof', 'professor'], ['sit', 'situacao'], ['cad', 'cadastro'], ['per', 'period']]) { const s = $('#crm-rt-' + id); s.onchange = () => { RT.f[k] = s.value; crmRtLoad(); }; }
 }
-const crmAcSeg = cur => `<div class="seg crm-ac-seg" role="group" aria-label="Acompanhamento">${[['tarefas', 'check', 'Tarefas'], ['retencao', 'users', 'Retenção']].map(([v, ic, l]) => `<button type="button" data-act="crm-ac" data-v="${v}" class="${cur === v ? 'on' : ''}" aria-pressed="${cur === v}">${I(ic, 15)} ${l}</button>`).join('')}</div>`;
+const crmAcSeg = cur => `<div class="seg crm-ac-seg" role="group" aria-label="Acompanhamento">${[['tarefas', 'check', 'Tarefas'], ['retencao', 'users', 'Retenção'], ...(S.me.role === 'admin' ? [['relatorios', 'list', 'Relatórios']] : [])].map(([v, ic, l]) => `<button type="button" data-act="crm-ac" data-v="${v}" class="${cur === v ? 'on' : ''}" aria-pressed="${cur === v}">${I(ic, 15)} ${l}</button>`).join('')}</div>`;
 const crmRtNote = () => `<p class="muted small crm-rt-note">Pela chamada oficial: só a presença confirmada pelo professor conta. Em risco a partir de <b id="crm-rt-limit">${crmRiskDays()} dias</b> sem presença.${S.me.role === 'admin' ? ' <button class="link" data-act="crm-rt-limit">Alterar limite</button>' : ''}</p>`;
 function crmRetencaoView() {
   if (lastRoute !== 'acompanhamento/retencao') RT.stale = true;
@@ -1388,7 +1389,7 @@ async function crmReactivate(id, btn) {
 }
 
 Object.assign(ACT, {
-  'crm-ac': el => { location.hash = el.dataset.v === 'retencao' ? 'acompanhamento/retencao' : 'acompanhamento'; },
+  'crm-ac': el => { location.hash = el.dataset.v === 'tarefas' ? 'acompanhamento' : 'acompanhamento/' + el.dataset.v; },
   'crm-rt-b': el => { RT.f.bucket = el.dataset.id; crmRtLoad(); },
   'crm-rt-retry': () => crmRtLoad(),
   'crm-rt-limit': () => crmRtLimitSheet(),
@@ -1397,4 +1398,164 @@ Object.assign(ACT, {
   'crm-ret-new': el => { const s = stuById(el.dataset.id); if (s) crmRetSheet(s, null); },
   'crm-ret-more': () => crmRetLoad(true),
   'crm-ret-retry': () => { if (RTS) { RTS.error = ''; crmRetLoad(); crmRetPaint(); } }
+});
+
+// =====================================================================
+// CRM-08: relatórios do CRM (#acompanhamento/relatorios, só administrador). Todos os números vêm agregados do servidor
+// (GET /api/crm/reports); a tela só desenha. A exportação (CSV) usa os mesmos filtros.
+// =====================================================================
+const RP_PER = [['7', '7 dias'], ['30', '30 dias'], ['90', '90 dias'], ['total', 'Todo o período'], ['custom', 'Personalizado']];
+const RP_UNIT = { dia: 'dia', semana: 'semana', mes: 'mês' };
+const RP = { f: { period: '30', from: '', to: '', owner: '', stage: '', status: '' }, data: null, loading: false, error: '', seq: 0, stale: true };
+const rpPct = v => v == null ? '–' : `${String(v).replace('.', ',')}<small>%</small>`;
+const rpNum = v => v == null ? '–' : String(v).replace('.', ',');
+const rpDays = v => v == null ? '–' : `${rpNum(v)}<small>dia${v === 1 ? '' : 's'}</small>`;
+const rpFullDate = s => s ? `${sd(s)} de ${s.slice(0, 4)}` : '–';
+function rpRange() {
+  const f = RP.f;
+  if (f.period === 'total') return { from: '', to: S.today };
+  if (f.period === 'custom') return { from: f.from, to: f.to || S.today };
+  return { from: crmAddDays(S.today, -(+f.period - 1)), to: S.today };
+}
+function rpQuery() {
+  const f = RP.f, { from, to } = rpRange(), p = new URLSearchParams();
+  if (from) p.set('from', from); p.set('to', to);
+  for (const k of ['owner', 'stage', 'status']) if (f[k]) p.set(k, f[k]);
+  return p.toString();
+}
+// Mesmo nome que o servidor manda no Content-Disposition.
+const rpFile = () => { const { from, to } = rpRange(); return `crm-relatorio-${from || 'inicio'}-a-${to}.csv`; };
+async function rpLoad() {
+  const seq = ++RP.seq; RP.loading = true; RP.stale = false; rpPaint();
+  try { const r = await api('GET', '/api/crm/reports?' + rpQuery()); if (seq !== RP.seq) return; RP.data = r; RP.error = ''; }
+  catch (e) { if (seq !== RP.seq) return; if (e.status !== 401) RP.error = e.message; }
+  RP.loading = false; rpPaint();
+}
+function rpPaint() {
+  const b = $('#crm-rp-body'); if (!b) return;
+  b.innerHTML = rpBody(); b.setAttribute('aria-busy', String(RP.loading));
+  const ex = $('#crm-rp-export'); if (ex) { ex.href = '/api/crm/reports.csv?' + rpQuery(); ex.download = rpFile(); }
+  if (RP.data && !RP.error) rpCharts();
+}
+// ---------- peças ----------
+const rpStat = (key, label, value, sub = '', cls = '') => `<div class="stat crm-rp-k${cls}" data-k="${key}"><div class="stat-label">${label}</div><div class="stat-value">${value}</div>${sub ? `<div class="delta">${sub}</div>` : ''}</div>`;
+// Barras horizontais: [{ label, value, note }]. Proporcionais ao maior valor; o número aparece sempre.
+function rpHBars(items, empty) {
+  if (!items.length || items.every(i => !i.value)) return `<p class="muted small crm-rp-none">${empty}</p>`;
+  const max = Math.max(...items.map(i => i.value || 0)) || 1;
+  return `<ul class="crm-rp-hbars">${items.map(i => `<li><span class="crm-rp-hl">${i.label}</span><span class="crm-rp-hv num">${i.value}${i.note ? ` <span class="muted">${i.note}</span>` : ''}</span>
+    <span class="crm-rp-track" aria-hidden="true"><span style="width:${Math.round((i.value || 0) / max * 100)}%"></span></span></li>`).join('')}</ul>`;
+}
+const rpTable = (head, rows, empty, cls = '') => rows.length ? `<div class="crm-rp-tw"><table class="crm-rp-table${cls}"><thead><tr>${head.map((h, i) => `<th${i ? ' class="num"' : ''}>${h}</th>`).join('')}</tr></thead>
+  <tbody>${rows.map(r => `<tr>${r.map((c, i) => `<td${i ? ' class="num"' : ''}>${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>` : `<p class="muted small crm-rp-none">${empty}</p>`;
+const rpSec = (id, title, def, body) => `<section class="crm-rp-sec" id="rp-${id}" aria-labelledby="rp-${id}-h"><div class="section-title"><h2 id="rp-${id}-h">${title}</h2></div>
+  ${def ? `<p class="muted xs crm-rp-def">${def}</p>` : ''}${body}</section>`;
+const rpChart = (id, label) => `<div class="crm-rp-chart"><div class="muted xs crm-rp-cl">${label}</div><div class="chart-host" id="${id}"></div></div>`;
+const rpDelta = (cur, prev, pct) => {
+  if (!prev || !prev.suficiente || cur == null || prev[pct] == null) return '';
+  const d = Math.round((cur - prev[pct]) * 10) / 10;
+  return `${d > 0 ? '+' : ''}${rpNum(d)} ${pct.startsWith('taxa') ? 'p.p.' : ''} vs. período anterior`;
+};
+// ---------- corpo ----------
+function rpBody() {
+  if (RP.error) return `<div class="card empty"><b>Não foi possível carregar os relatórios</b>${esc(RP.error)}<div class="crm-empty-act"><button class="btn ghost sm" data-act="crm-rp-retry">Tentar de novo</button></div></div>`;
+  if (!RP.data) return `<div class="crm-skel" aria-hidden="true">${'<div class="skeleton" style="height:120px"></div>'.repeat(3)}</div>`;
+  const d = RP.data, per = d.periodo, F = d.funil, P = d.perdas, A = d.atividades, C = d.conversao, T = d.retencao, prev = F.anterior;
+  const unit = RP_UNIT[per.agrupamento];
+  const range = per.total ? (per.inicio_dados ? `todo o período: de ${rpFullDate(per.inicio_dados)} a ${rpFullDate(per.to)}` : `todo o período até ${rpFullDate(per.to)} (nenhum interessado cadastrado)`) : `de ${rpFullDate(per.from)} a ${rpFullDate(per.to)}`;
+  const kindL = k => CRM_KIND[k] || esc(k), srcL = k => k === 'nao_informada' ? 'Não informada' : CRM_SRC[k] || esc(k), who = n => n ? esc(n) : 'pessoa removida';
+  const funil = rpSec('funil', 'Funil', 'Interessados cadastrados no período, pela situação de hoje (cada um conta uma vez). Taxa de conversão = convertidos ÷ cadastrados no período; taxa de perda = perdidos ÷ cadastrados. Arquivados ficam fora.',
+    `<div class="stats crm-rp-stats" style="--n:6">${rpStat('total', 'Cadastrados', F.total, prev && prev.suficiente ? `${prev.total} no período anterior` : '')}${rpStat('aberto', 'Em aberto', F.aberto)}
+      ${rpStat('convertido', 'Convertidos em aluno', F.convertido)}${rpStat('perdido', 'Perdidos', F.perdido)}
+      ${rpStat('taxa_conversao', 'Taxa de conversão', rpPct(F.taxa_conversao), rpDelta(F.taxa_conversao, prev, 'taxa_conversao'), ' good')}${rpStat('taxa_perda', 'Taxa de perda', rpPct(F.taxa_perda), rpDelta(F.taxa_perda, prev, 'taxa_perda'))}</div>
+    ${prev ? `<p class="muted xs crm-rp-cmp">Período anterior (${rpFullDate(prev.from)} a ${rpFullDate(prev.to)}): ${prev.suficiente ? `${prev.total} cadastrado${prev.total === 1 ? '' : 's'}, ${rpNum(prev.taxa_conversao)}% de conversão, ${rpNum(prev.taxa_perda)}% de perda.` : 'nenhum interessado cadastrado, sem comparação.'}</p>` : '<p class="muted xs crm-rp-cmp">Sem comparação: escolha um período definido para comparar com o anterior.</p>'}
+    ${F.arquivados_fora ? `<p class="muted xs">${F.arquivados_fora} arquivado${F.arquivados_fora === 1 ? '' : 's'} no período, fora dos cálculos.</p>` : ''}
+    <div class="crm-rp-grid"><div><h3 class="crm-rp-h3">Por etapa atual</h3>${rpHBars(F.etapas.map(s => ({ label: esc(s.name) + (s.active ? '' : ' <span class="muted">(inativa)</span>'), value: s.count })), 'Nenhum interessado cadastrado no período.')}</div>
+      ${rpChart('rp-ch-funil', `Cadastrados por ${unit}`)}</div>`);
+  const origem = rpSec('origem', 'Origem', 'Como o interessado chegou, na mesma coorte do funil. Taxa = convertidos ÷ interessados da origem. "Não informada" tem linha própria; o cadastro exige origem, então ela só aparece com dados importados.',
+    rpTable(['Origem', 'Interessados', 'Convertidos', 'Taxa'], d.origem.map(o => [srcL(o.source), o.total, o.convertidos, o.taxa_conversao == null ? '–' : rpNum(o.taxa_conversao) + '%']), 'Sem dados.'));
+  const perdas = rpSec('perdas', 'Perdas', 'Interessados perdidos hoje com a data da perda no período. Motivo e etapa como foram registrados. Quem foi reaberto ou convertido depois não conta.',
+    `<div class="stats crm-rp-stats one">${rpStat('perdas', 'Perdidos no período', P.total)}</div>
+    <div class="crm-rp-grid"><div><h3 class="crm-rp-h3">Motivos</h3>${rpHBars(P.motivos.map(m => ({ label: esc(m.label), value: m.count })), 'Nenhuma perda no período.')}
+      <h3 class="crm-rp-h3">Etapa em que perdeu</h3>${rpHBars(P.etapas.map(e => ({ label: e.name ? esc(e.name) : 'Não registrada', value: e.count })), 'Nenhuma perda no período.')}</div>
+      ${rpChart('rp-ch-perdas', `Perdidos por ${unit}`)}</div>`);
+  const out = { sem_resposta: 'Sem resposta', conversou: 'Conversou', quer_voltar: 'Quer voltar', nao_volta: 'Não pretende voltar', null: 'Sem resultado' };
+  const atividades = rpSec('atividades', 'Atividades', 'Registros com data no período, de interessados e de alunos. Movimentações automáticas do funil não contam. Resultado do contato existe só nos contatos com aluno (CRM-07). Tarefa concluída não é conversão.',
+    `<div class="stats crm-rp-stats" style="--n:4">${rpStat('atividades', 'Registros no período', A.total)}${rpStat('pendentes', 'Tarefas pendentes', A.tarefas.pendentes, 'agora')}
+      ${rpStat('atrasadas', 'Tarefas atrasadas', A.tarefas.atrasadas, 'agora', A.tarefas.atrasadas ? ' late' : '')}${rpStat('concluidas', 'Tarefas concluídas', A.tarefas.concluidas, 'no período')}</div>
+    <div class="crm-rp-grid"><div><h3 class="crm-rp-h3">Por tipo</h3>${rpTable(['Tipo', 'Interessados', 'Alunos'], A.tipos.filter(t => t.total).map(t => [kindL(t.kind), t.interessados, t.alunos]), 'Nenhum registro no período.')}</div>
+      ${rpChart('rp-ch-ativ', `Registros por ${unit}`)}</div>
+    <div class="crm-rp-grid"><div><h3 class="crm-rp-h3">Por pessoa</h3>${rpTable(['Pessoa', 'Interessados', 'Alunos', 'Total'], A.pessoas.map(p => [who(p.name), p.interessados, p.alunos, p.total]), 'Nenhum registro no período.')}</div>
+      <div><h3 class="crm-rp-h3">Resultado dos contatos com aluno</h3>${rpHBars(A.resultados.map(o => ({ label: out[o.outcome], value: o.count })), 'Nenhum contato com aluno no período.')}</div></div>
+    <h3 class="crm-rp-h3">Tarefas por responsável</h3>${rpTable(['Responsável', 'Pendentes', 'Atrasadas', 'Concluídas'], A.tarefas.pessoas.map(p => [p.name ? esc(p.name) : 'Sem responsável', p.pendentes, p.atrasadas, p.concluidas]), 'Nenhuma tarefa.')}`);
+  const cmp = C.comparacao;
+  const conversao = rpSec('conversao', 'Conversão e tempo', `Convertidos pela data da conversão. Tempo = dias corridos entre a data de cadastro e a data de conversão, no fuso da academia; média e mediana só com datas válidas${C.ignorados ? ` (${C.ignorados} ignorado${C.ignorados === 1 ? '' : 's'}: conversão antes do cadastro)` : ''}.`,
+    `<div class="stats crm-rp-stats" style="--n:4">${rpStat('convertidos', 'Convertidos no período', C.total)}${rpStat('media', 'Tempo médio', rpDays(C.media_dias), C.com_tempo ? `${C.com_tempo} com datas válidas` : '')}
+      ${rpStat('mediana', 'Mediana', rpDays(C.mediana_dias))}${rpStat('faixa', 'Menor e maior', C.min_dias == null ? '–' : `${C.min_dias}–${C.max_dias}<small>dias</small>`)}</div>
+    <div class="crm-rp-grid"><div><h3 class="crm-rp-h3">Tempo até a conversão</h3>${rpHBars(C.faixas.map(x => ({ label: x.label, value: x.count })), 'Nenhuma conversão com datas válidas no período.')}
+      <h3 class="crm-rp-h3">Convertidos e perdidos no período</h3>${rpTable(['', 'Convertidos', 'Perdidos'], [['Quantidade', cmp.convertidos.total, cmp.perdidos.total], ['Dias até a conversão ou perda (média)', rpNum(cmp.convertidos.media_dias), rpNum(cmp.perdidos.media_dias)], ['Interações por interessado (média)', rpNum(cmp.convertidos.media_interacoes), rpNum(cmp.perdidos.media_interacoes)]], '')}</div>
+      ${rpChart('rp-ch-conv', `Conversões por ${unit}`)}</div>
+    <h3 class="crm-rp-h3">Tempo na etapa atual (em aberto, hoje)</h3>
+    <p class="muted xs crm-rp-def">Desde a última entrada na etapa (registro do funil) ou, sem movimentação, desde o cadastro. "Estimado": a etapa foi trocada na edição, que não deixa registro; conta desde a última movimentação.</p>
+    ${rpTable(['Etapa', 'Em aberto', 'Média de dias', 'Maior'], C.etapas.map(s => [esc(s.name), s.count, rpNum(s.media_dias), s.max_dias == null ? '–' : s.max_dias]), 'Nenhuma etapa aberta.')}
+    ${C.parados.length ? `<h3 class="crm-rp-h3">Há mais tempo na mesma etapa${C.parados_total > C.parados.length ? ` <span class="muted">(${C.parados.length} de ${C.parados_total})</span>` : ''}</h3>
+      <div class="list crm-rp-stuck">${C.parados.map(p => `<a class="item crm-rp-p" href="#interessado/${p.id}"><span class="grow"><b class="ellipsis">${esc(p.name)}</b><span class="muted xs ellipsis">${esc(p.stage || '')} · ${p.owner ? esc(p.owner) : 'sem responsável'}${p.exato ? '' : ' · estimado'}</span></span><span class="crm-rt-days"><b class="num">${p.dias}</b><span>dia${p.dias === 1 ? '' : 's'}</span></span></a>`).join('')}</div>` : ''}`);
+  const retencao = rpSec('retencao', 'Retenção', `Os mesmos números de Retenção (CRM-07). Em risco: ativos há ${T.risk_days}+ dias sem presença confirmada (agora). Contatados: alunos com contato de retenção no período. Retornaram: desses, os que tiveram presença confirmada na chamada depois do contato. Taxa = retornaram ÷ contatados. Reativação, tarefa concluída e "quer voltar" não contam.`,
+    `<div class="stats crm-rp-stats" style="--n:6">${rpStat('em_risco', 'Em risco agora', T.em_risco, '', T.em_risco ? ' warn' : '')}${rpStat('contatados', 'Contatados', T.contatados)}${rpStat('retornaram', 'Retornaram', T.retornaram)}
+      ${rpStat('taxa', 'Taxa de recuperação', rpPct(T.taxa.pct), `${T.taxa.retornaram} de ${T.taxa.contatados}`)}${rpStat('ret_pend', 'Tarefas de alunos pendentes', T.pendentes)}${rpStat('ret_late', 'Tarefas de alunos atrasadas', T.atrasadas, '', T.atrasadas ? ' late' : '')}</div>
+    <a class="link" href="#acompanhamento/retencao">Abrir Retenção</a>`);
+  return `<p class="crm-rp-range" id="crm-rp-range"><b>Período:</b> ${range}. <span class="muted">Datas no horário da academia. Séries por ${unit}.</span></p>${funil}${origem}${perdas}${atividades}${conversao}${retencao}`;
+}
+function rpCharts() {
+  const d = RP.data, lab = s => d.periodo.agrupamento === 'mes' ? `${MONTHS[pd(s.start).getMonth()]}` : sd(s.start), unit = d.periodo.agrupamento;
+  const tipOf = (s, n, what) => `<b>${n} ${what}</b><br>${unit === 'dia' ? sd(s.start) : unit === 'semana' ? `semana de ${sd(s.start)}` : `${MONTHS[pd(s.start).getMonth()]} de ${s.start.slice(0, 4)}`}`;
+  const draw = (id, serie, k, what, empty, color) => { const h = $('#' + id); if (h) Charts.bars(h, serie.map(s => ({ label: lab(s), value: s[k], tip: tipOf(s, s[k], what) })), { empty, color, label: what, fmt: v => Number.isInteger(v) ? String(v) : '' }); };
+  draw('rp-ch-funil', d.funil.serie, 'cadastrados', 'cadastrados', 'Nenhum interessado cadastrado no período');
+  draw('rp-ch-perdas', d.perdas.serie, 'perdidos', 'perdidos', 'Nenhuma perda no período', 'var(--warn)');
+  draw('rp-ch-ativ', d.atividades.serie, 'contatos', 'registros', 'Nenhum registro no período');
+  draw('rp-ch-conv', d.conversao.serie, 'convertidos', 'conversões', 'Nenhuma conversão no período', 'var(--good)');
+}
+// ---------- filtros e tela ----------
+function rpToolbar() {
+  const f = RP.f, stages = (CRM.stages || []);
+  return `<div class="crm-toolbar crm-rp-tools">
+    <div class="chips crm-rp-per" role="group" aria-label="Período">${RP_PER.map(([k, l]) => `<button class="chip${f.period === k ? ' on' : ''}" data-act="crm-rp-per" data-id="${k}" aria-pressed="${f.period === k}">${l}</button>`).join('')}</div>
+    <div class="crm-rp-dates"${f.period === 'custom' ? '' : ' hidden'}><label class="field"><span>De</span><input class="input" type="date" id="crm-rp-from" value="${esc(f.from)}" max="${S.today}"></label>
+      <label class="field"><span>Até</span><input class="input" type="date" id="crm-rp-to" value="${esc(f.to || S.today)}" max="${S.today}"></label></div>
+    <div class="crm-filters">
+      <select class="input" id="crm-rp-owner" aria-label="Responsável">${crmOpt('', 'Toda a equipe', f.owner)}${crmOpt('nenhum', 'Sem responsável', f.owner)}${S.staff.map(s => crmOpt(s.id, esc(s.name) + (s.active ? '' : ' (inativo)'), f.owner)).join('')}</select>
+      <select class="input" id="crm-rp-stage" aria-label="Etapa">${crmOpt('', 'Todas as etapas', f.stage)}${stages.map(s => crmOpt(s.id, esc(s.name) + (s.active ? '' : ' (inativa)'), f.stage)).join('')}</select>
+      <select class="input" id="crm-rp-status" aria-label="Situação">${crmOpt('', 'Todas as situações', f.status)}${Object.entries(CRM_ST).map(([k, l]) => crmOpt(k, l, f.status)).join('')}</select>
+      <a class="btn ghost sm crm-rp-csv" id="crm-rp-export" href="/api/crm/reports.csv?${rpQuery()}" download="${rpFile()}">${I('download', 15)} Exportar CSV</a>
+    </div>
+    <p class="muted xs crm-rp-fnote">Responsável vale para os quadros de interessados, atividades (quem registrou) e tarefas (responsável). Etapa e situação valem para o funil, a origem e o tempo na etapa. A retenção não usa esses filtros.</p></div>`;
+}
+function rpBind() {
+  for (const [id, k] of [['owner', 'owner'], ['stage', 'stage'], ['status', 'status']]) { const s = $('#crm-rp-' + id); s.onchange = () => { RP.f[k] = s.value; rpLoad(); }; }
+  const fi = $('#crm-rp-from'), ti = $('#crm-rp-to'), err = () => $('#crm-rp-derr');
+  const go = () => {
+    RP.f.from = fi.value; RP.f.to = ti.value;
+    const e = !fi.value ? 'Informe a data inicial.' : ti.value && fi.value > ti.value ? 'A data inicial deve ser antes da final.' : '';
+    let box = err(); if (!box) { box = document.createElement('div'); box.className = 'err'; box.id = 'crm-rp-derr'; box.setAttribute('role', 'alert'); fi.closest('.crm-rp-dates').after(box); }
+    box.textContent = e; if (!e) rpLoad();
+  };
+  fi.onchange = go; ti.onchange = go;
+}
+function crmRelatoriosView() {
+  if (S.me.role !== 'admin') return { html: `${crmTop('acompanhamento')}${alunosTabs('acompanhamento')}<div class="tab-body">${crmAcSeg('relatorios')}<div class="card empty"><b>Relatórios do CRM</b>Só o administrador vê os relatórios.</div></div>` };
+  if (lastRoute !== 'acompanhamento/relatorios') RP.stale = true;
+  if (!CRM.stages) crmLoadStages().then(() => { if (route()[1] === 'relatorios' && !$('#sheet')) render(); });
+  if (RP.stale && !RP.loading && (RP.f.period !== 'custom' || RP.f.from)) rpLoad();
+  return {
+    html: `${crmTop('acompanhamento')}${alunosTabs('acompanhamento')}<div class="tab-body">${crmAcSeg('relatorios')}${rpToolbar()}<div id="crm-rp-body" aria-busy="${RP.loading}">${rpBody()}</div></div>`,
+    after: () => { rpBind(); if (RP.data && !RP.error) rpCharts(); }
+  };
+}
+Object.assign(ACT, {
+  'crm-rp-per': el => {
+    RP.f.period = el.dataset.id;
+    if (el.dataset.id === 'custom') { if (!RP.f.from) RP.f.from = crmAddDays(S.today, -29); if (!RP.f.to) RP.f.to = S.today; }
+    RP.stale = true; render();
+  },
+  'crm-rp-retry': () => rpLoad()
 });
