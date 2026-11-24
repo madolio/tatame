@@ -1,8 +1,8 @@
 # CRM do Tatame
 
 Estado: **CRM-02** (banco e API de interessados), **CRM-03** (telas, seção 9), **CRM-04** (funil, perda e histórico, seção
-10) e **CRM-05** (tarefas e lembretes, seção 11) implementados na branch `crm-02-nucleo`. Conversão (CRM-06), retenção
-(CRM-07) e indicadores (CRM-08) a seguir. Nada publicado.
+10), **CRM-05** (tarefas e lembretes, seção 11) e **CRM-06** (conversão em aluno, seção 12) implementados na branch
+`crm-02-nucleo`. Retenção (CRM-07) e indicadores (CRM-08) a seguir. Nada publicado.
 Especificação de origem: relatório CRM-01 (auditoria arquitetural), com as decisões D1 a D7 abaixo.
 
 ## 1. Numeração PROVISÓRIA da migração
@@ -138,14 +138,11 @@ A sessão do Portal (`tatame_pid`) nunca abre rotas da equipe. Matriz em `tests/
 
 - **Configurar as etapas (administrador):** previsto para a CRM-04 no CRM-01, mas fora do pedido da CRM-04. As etapas
   continuam as sete iniciais.
-- **CRM-06 (conversão transacional):** a exclusão de aluno (`DELETE /api/students/:id`) ainda não conhece o CRM. Um aluno
-  vindo de um interessado convertido é protegido pela chave estrangeira (`RESTRICT`), mas a API devolveria um 400 genérico
-  em vez do 409 "tem histórico". Ajustar junto com a conversão, que é quando esse vínculo passa a existir.
 - **Integração com a base de casa:** renumerar a migração (seção 1) e reconciliar a matriz de permissões com as regras de
   equipe de casa. O CRM não toca em `attendance`, `lessons`, `staff` nem senhas.
 - **Telas, fora da CRM-03:**
   - a exclusão definitiva (só administrador) existe na API e não está na tela; arquivar cobre o uso do dia a dia;
-  - conversão fica para a CRM-06 (histórico de interações: CRM-04; tarefas e a subaba Acompanhamento: CRM-05).
+  - histórico de interações: CRM-04; tarefas e a subaba Acompanhamento: CRM-05; conversão: CRM-06 (seção 12).
 
 ## 9. Telas (CRM-03)
 
@@ -339,3 +336,76 @@ com a mesma condição sobre o estado lido (se alguém mexeu no meio, 409 e nada
 - sem tarefas recorrentes;
 - o "hoje" da tela é o do carregamento do app: aberta além da meia-noite, os rótulos relativos só se atualizam ao recarregar.
   A situação "atrasada" vem sempre do servidor.
+
+## 12. Conversão em aluno (CRM-06)
+
+**Banco.** Nada novo: a 007 já tinha `student_id`, `converted_at` e `converted_by` em `crm_leads`, o índice único (um aluno
+para no máximo um interessado), o gatilho `crm_leads_conversion_final` (a conversão não se desfaz) e
+`crm_leads_converted_no_delete` (convertido não é excluído).
+
+**API:** `POST /api/crm/leads/:id/convert` (sessão da equipe, `x-tatame`; os dois perfis; o Portal recebe 401).
+
+| Corpo | O que faz |
+|---|---|
+| `{ mode: 'novo', student: { ... } }` | Cria o aluno pelo **mesmo** cadastro de alunos (`STUDENT_FIELDS`: nome, nascimento, telefone, e-mail, início, faixa, graus e as mesmas validações) |
+| `{ mode: 'vincular', student_id }` | Aponta para um aluno que já existe. Nenhum cadastro novo. Aluno já ligado a outro interessado: 409 |
+
+- **Uma transação**, condicionada ao estado lido do interessado (situação, etapa, fora do arquivo e ainda sem aluno). Todos
+  os comandos levam a mesma condição:
+  - `crm_lead_converted` e, no modo novo, `student_created`;
+  - o aluno novo;
+  - o registro `sistema` no histórico ("Convertido em aluno: …", da etapa de origem para a de ganho);
+  - o interessado convertido, com data, quem converteu e o aluno, na etapa de ganho.
+- **Concorrência e repetição:** se outra conversão ou mudança chegou antes, nada é gravado (409). Converter de novo também
+  é 409, sem aluno a mais. Dois interessados para o mesmo aluno ao mesmo tempo: o índice único barra o segundo (409, não
+  500). Uma falha no meio do batch desfaz tudo, e a nova tentativa funciona.
+- **Quem converte:** aberto ou perdido (os dados da perda saem da ficha e o registro da perda fica no histórico). Arquivado:
+  409 (restaure antes). Etapa de ganho inativa: 409.
+- **Não se desfaz:** mover, perder, editar e excluir um convertido dá 409, e o banco também recusa (gatilho). O aluno vindo de
+  uma conversão não é excluído (`DELETE /api/students/:id`: 409 claro, "inative"); antes era um erro genérico da chave
+  estrangeira.
+- **Duplicidade:** a tela consulta `GET /api/crm/duplicates` (telefone, e-mail, nome) e mostra os alunos parecidos como
+  aviso, com "Vincular". O servidor não bloqueia.
+- **Ficha do aluno:** `GET /api/students/:id` traz `crm_lead` (o interessado de origem, quando e por quem). Interações e
+  tarefas continuam no interessado. A ficha do aluno as mostra por esse vínculo, sem cópia e sem duplicar.
+
+**O que a conversão NÃO faz:**
+- não cria conta no Portal nem acesso de responsável (convite continua manual, pela ficha do aluno);
+- não grava presença;
+- não toca no financeiro;
+- não muda permissões da equipe;
+- o contato do interessado (pai, mãe, outra pessoa) não vira responsável legal nem financeiro, e a tela avisa para conferir
+  telefone e e-mail quando quem fez o contato não foi a própria pessoa;
+- para menores, as regras atuais continuam: caminho de faixas infantil pela idade e conta própria no Portal bloqueada
+  (`PORTAL_MINOR_POLICY`).
+
+**Indicadores:** o funil conta os convertidos na etapa de ganho e no total `convertido`. A lista tem o filtro "Convertidos".
+
+**Telas:**
+- **Botão "Converter em aluno":** no cartão de etapas e no aviso de perdido.
+- **Folha:**
+  - aviso de possível cadastro da mesma pessoa, com "Vincular";
+  - "Cadastrar aluno novo", com os dados do interessado para conferir e completar;
+  - ou "Aluno já cadastrado";
+  - "Continuar" mostra o resumo, e só "Confirmar conversão" envia ("Voltar" volta ao formulário).
+- **Convertido:**
+  - aviso com o aluno, a data e quem converteu;
+  - botão "Ficha do aluno";
+  - histórico e tarefas preservados, só para consulta;
+  - nenhuma ação de funil.
+- **Ficha do aluno:** a aba "Acompanhamento" (antes "Tarefas") tem as tarefas e o histórico comercial do interessado de
+  origem, só para consulta, com o link para a ficha do interessado.
+- **PWA:** o service worker subiu para `tatame-pwa-6`.
+
+**Testes:**
+- `tests/crm_conversao.mjs` (API, no `npm test`). A corrida é de verdade: as duas requisições fazem todas as leituras antes de
+  qualquer escrita, e a segunda é barrada pela condição do batch ou pelo índice único. Cobre também a falha simulada no meio
+  do batch.
+- `tests/e2e_crm_conversao.mjs` (no `npm run test:e2e:crm`).
+- Matriz de permissões e catálogo de auditoria atualizados.
+
+**Limitações:**
+- os dados do aluno novo na folha são os essenciais (nome, nascimento, início, telefone, e-mail, faixa e graus); o resto se
+  completa na ficha do aluno;
+- a lista de alunos para vincular é a da tela (todos os alunos), com as duplicidades no topo;
+- a exclusão de um aluno vindo de conversão continua impossível (por decisão: o histórico comercial fica).

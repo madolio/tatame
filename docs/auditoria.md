@@ -140,6 +140,13 @@ CRM-05 (tarefas). Alvo nulo, só ids e marcadores. O título e a descrição da 
 Negação (`action_denied`, motivo `autoria_ou_prazo`): `crm_task_update` e `crm_task_delete` (tarefa de outra pessoa ou criada
 há 7 dias ou mais) e `crm_task_done` (concluir sem ser responsável nem autor; reabrir sem ter concluído ou depois de 7 dias).
 
+CRM-06 (conversão). Alvo nulo, só ids e marcadores; nenhum dado pessoal. No modo novo, o `student_created` do aluno entra no
+mesmo batch (alvo: o aluno), com a mesma condição.
+
+| Evento | Alvo | `detail` |
+|---|---|---|
+| `crm_lead_converted` | — | `lead`, `aluno`, `modo` (`novo` ou `vincular`), `etapa` (id da etapa de onde saiu), `perdido` (se estava perdido) |
+
 ## O que nunca é registrado
 
 Senha, hash, sal, token ou cookie de sessão, cookie de aparelho, código de recuperação ou de ativação; nome, apelido, e-mail,
