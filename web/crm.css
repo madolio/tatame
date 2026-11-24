@@ -255,3 +255,59 @@
 /* Ficha do aluno: histórico comercial */
 .crm-orig { margin-top: 18px; }
 .crm-orig-sub { margin: -4px 0 12px; }
+
+/* ---------- CRM-07: retenção ---------- */
+.crm-ac-seg { align-self: flex-start; display: inline-flex; margin-bottom: 14px; }
+.crm-ac-seg button { white-space: nowrap; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+@media (max-width: 899px) { .crm-ac-seg { display: flex; } }
+.crm-rt-note { margin: 0 0 12px; }
+.crm-rt-note .link { font-size: inherit; }
+.crm-rt-stats { margin-bottom: 8px; }
+.crm-rt-k.warn .stat-value { color: var(--warn); }
+.crm-rt-k.late .delta { color: var(--bad); }
+@media (max-width: 899px) {
+  .crm-rt-stats > .crm-rt-rate { grid-column: 1 / -1; }
+  .crm-rt-stats .stat-value { font-size: 28px; }
+}
+@media (min-width: 900px) { .crm-rt-stats { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
+.crm-rt-def { margin: 0 0 18px; max-width: 78ch; }
+#crm-rt-results[aria-busy="true"] .crm-rt-list, #crm-rt-results[aria-busy="true"] .crm-status { opacity: .55; transition: opacity .2s; }
+.crm-rt-tools .crm-filters select.input { min-width: 0; }
+/* linha: aluno | dias | o que se sabe | ações */
+.crm-rt { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "who days" "meta meta" "acts acts"; gap: 8px 12px; align-items: center; padding: 12px 10px; }
+.crm-rt-who { grid-area: who; display: flex; align-items: center; gap: 10px; min-width: 0; color: inherit; text-decoration: none; }
+.crm-rt-who .grow { display: flex; flex-direction: column; min-width: 0; }
+@media (hover: hover) { .crm-rt-who:hover b { text-decoration: underline; text-underline-offset: 3px; } }
+.crm-rt-days { grid-area: days; display: flex; flex-direction: column; align-items: flex-end; line-height: 1.1; color: var(--muted); font-size: 11.5px; }
+.crm-rt-days b { font-family: var(--display); font-size: 22px; font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; }
+.crm-rt-days.risk b { color: var(--warn); }
+.crm-rt-days.back b { font-size: 16px; color: var(--good); }
+.crm-rt-meta { grid-area: meta; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: 13px; color: var(--text-2); min-width: 0; }
+.crm-rt-meta > span { overflow-wrap: anywhere; }
+.crm-rt-tk { display: inline-flex; align-items: center; gap: 4px; color: var(--accent-fg); }
+.crm-rt-tk.late { color: var(--bad); }
+.crm-rt-acts { grid-area: acts; display: flex; flex-wrap: wrap; gap: 8px; }
+@media (min-width: 900px) {
+  .crm-rt { grid-template-columns: minmax(200px, 1.1fr) 64px minmax(0, 2fr) auto; grid-template-areas: "who days meta acts"; }
+  .crm-rt-acts { justify-content: flex-end; }
+}
+/* ficha do aluno */
+.crm-ret { margin-bottom: 18px; }
+.crm-ret-st { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px 14px; padding: 12px 14px; margin-bottom: 6px; border: 1px solid var(--line-2); border-radius: var(--r); background: var(--surface-2); }
+.crm-ret-st.risk { border-color: rgba(232,180,76,.35); }
+.crm-ret-st > .grow { flex: 1 1 240px; min-width: 0; }
+.crm-ret-h { margin: 0; overflow-wrap: anywhere; }
+.crm-ret-h b { font-weight: 600; }
+.crm-ret-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.crm-ret-back { display: flex; align-items: flex-start; gap: 6px; margin: 8px 0 0; color: var(--good); font-size: 13.5px; }
+.crm-ret-back svg { flex: none; margin-top: 3px; }
+.crm-ret-prof { margin: 6px 0 0; }
+.crm-ret-none { margin: 10px 0; }
+/* folha de contato */
+.crm-ret-out[hidden], .crm-ret-task[hidden] { display: none; }
+.crm-ret-l { display: block; margin-bottom: 6px; color: var(--muted); font-size: 12.5px; font-weight: 500; }
+.crm-outs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (min-width: 520px) { .crm-outs { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.crm-ret-mk { display: flex; flex-direction: row; align-items: center; gap: 10px; margin-bottom: 12px; cursor: pointer; }
+.crm-ret-mk input { width: 18px; height: 18px; margin: 0; flex: none; }
+.crm-ret-mk span { display: inline; margin: 0; color: var(--text); font-size: 14px; }

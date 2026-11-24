@@ -235,7 +235,7 @@ function crmBindList() {
   }
 }
 
-const crmTop = tab => `<div class="top"><div><h1>Alunos</h1><div class="sub">${tab === 'interessados' ? 'Quem procurou a academia para treinar' : 'Tarefas e retornos de interessados e alunos'}</div></div>
+const crmTop = tab => `<div class="top"><div><h1>Alunos</h1><div class="sub">${tab === 'interessados' ? 'Quem procurou a academia para treinar' : 'Tarefas, retornos e retenção de alunos'}</div></div>
   ${tab === 'interessados' ? `<button class="btn ghost sm" data-act="crm-new">${I('plus', 15)} Novo interessado</button>` : `<button class="btn ghost sm" data-act="crm-tk-new">${I('plus', 15)} Nova tarefa</button>`}</div>`;
 
 // #interessados = lista; #interessados/funil = funil (CRM-04). Ao entrar, lista e contadores vêm sempre do servidor.
@@ -331,7 +331,7 @@ const crmLocal = iso => { const p = Object.fromEntries(TZ_FMT.formatToParts(new 
 const crmDateTime = iso => { const { date, time } = crmLocal(iso), n = dayDiff(date); return `${n === 0 ? 'hoje' : n === 1 ? 'ontem' : sd(date) + (date.slice(0, 4) !== S.today.slice(0, 4) ? ` de ${date.slice(0, 4)}` : '')}, ${time}`; };
 const crmInputAt = iso => { const { date, time } = crmLocal(iso || new Date().toISOString()); return `${date}T${time}`; };   // valor de um datetime-local
 const crmLessonLabel = le => `${WDS[pd(le.date).getDay()]} ${sd(le.date)} · ${le.start_time}${le.class_name ? ` · ${esc(le.class_name)}` : le.title ? ` · ${esc(le.title)}` : ''}`;
-function crmEvHtml(i) {
+function crmEvHtml(i, scope = '') {
   const sys = i.kind === 'sistema';
   const st = id => (CRM.stages || []).find(s => s.id === id);
   const ic = !sys ? CRM_KIND_IC[i.kind] : i.to_stage && st(i.to_stage.id) && st(i.to_stage.id).outcome === 'perdido' ? 'x'
@@ -340,10 +340,11 @@ function crmEvHtml(i) {
   return `<li class="crm-ev${sys ? ' sys' : ''}" data-kind="${i.kind}" data-id="${i.id}">
     <span class="crm-ev-ic" aria-hidden="true">${I(ic, 15)}</span>
     <div class="crm-ev-main"><div class="crm-ev-h"><b>${sys ? esc(i.body) : CRM_KIND[i.kind] || esc(i.kind)}</b>
+      ${i.outcome ? `<span class="tag crm-ev-out${CRM_OUT_CLS[i.outcome] || ''}">${CRM_OUT[i.outcome]}</span>` : ''}
       <span class="muted xs crm-ev-meta"><time datetime="${esc(i.occurred_at)}">${crmDateTime(i.occurred_at)}</time> · por ${i.staff ? esc(i.staff.name) : 'pessoa removida da equipe'}${i.updated_at ? ' · editado' : ''}</span></div>
       ${sys ? '' : `<p class="crm-ev-b">${esc(i.body)}</p>`}
       ${i.lesson ? `<span class="crm-ev-l">${I('calendar', 13)} Aula ${crmLessonLabel(i.lesson)}</span>` : ''}</div>
-    ${i.can_edit ? `<span class="crm-ev-acts"><button class="icon-btn" data-act="crm-int-edit" data-id="${i.id}" aria-label="Editar interação" title="Editar">${I('edit', 15)}</button><button class="icon-btn" data-act="crm-int-del" data-id="${i.id}" aria-label="Excluir interação" title="Excluir">${I('trash', 15)}</button></span>` : ''}
+    ${i.can_edit ? `<span class="crm-ev-acts"><button class="icon-btn" data-act="crm-int-edit" data-id="${i.id}"${scope ? ` data-scope="${scope}"` : ''} aria-label="Editar interação" title="Editar">${I('edit', 15)}</button><button class="icon-btn" data-act="crm-int-del" data-id="${i.id}"${scope ? ` data-scope="${scope}"` : ''} aria-label="Excluir interação" title="Excluir">${I('trash', 15)}</button></span>` : ''}
   </li>`;
 }
 function crmHistHtml() {
@@ -671,10 +672,15 @@ Object.assign(ACT, {
   'crm-reopen': () => { if (CRM.detail) crmMoveSheet(CRM.detail.lead); },
   'crm-lose-open': el => { const l = crmLeadOf(el.dataset.lead); if (l) { closeSheet(); crmLoseSheet(l); } },
   'crm-int-new': () => { if (CRM.detail) crmIntSheet(null); },
-  'crm-int-edit': el => { const it = CRM.hist && CRM.hist.items.find(x => x.id === el.dataset.id); if (it) crmIntSheet(it); },
+  'crm-int-edit': el => {
+    if (el.dataset.scope === 'stu') { const it = RTS && RTS.items && RTS.items.find(x => x.id === el.dataset.id), s = RTS && stuById(RTS.sid); if (it && s) crmRetSheet(s, it); return; }
+    const it = CRM.hist && CRM.hist.items.find(x => x.id === el.dataset.id); if (it) crmIntSheet(it);
+  },
   'crm-int-del': async el => {
-    if (!(await confirmBox('Excluir interação?', 'O registro sai do histórico do interessado. A exclusão fica na auditoria.', 'Excluir'))) return;
-    await busy(null, () => api('DELETE', `/api/crm/interactions/${el.dataset.id}`), 'Interação excluída.');
+    const stu = el.dataset.scope === 'stu';
+    if (!(await confirmBox(stu ? 'Excluir contato?' : 'Excluir interação?', `O registro sai do histórico do ${stu ? 'aluno' : 'interessado'}. A exclusão fica na auditoria.`, 'Excluir'))) return;
+    await busy(null, () => api('DELETE', `/api/crm/interactions/${el.dataset.id}`), stu ? 'Contato excluído.' : 'Interação excluída.');
+    if (stu) { crmRetChanged(false); return; }
     crmLoadHist();   // excluída ou recusada (autoria, prazo, mudança): o histórico mostra o que está no servidor
   },
   'crm-hist-more': () => crmLoadHist(true),
@@ -717,7 +723,7 @@ const TK = {
   dash: null    // resumo do Painel (tarefas da própria pessoa)
 };
 // Ao trocar de tela (app.js, hashchange), tudo volta a vir do servidor na próxima vez.
-function crmOnNav() { TK.box = null; TK.dash = null; TK.stale = true; CRM.orig = null; }
+function crmOnNav() { TK.box = null; TK.dash = null; TK.stale = true; CRM.orig = null; RTS = null; }
 
 // ---------- vencimento ----------
 function crmTkWhen(d, time) {
@@ -809,12 +815,13 @@ function crmTkBind() {
   const per = $('#crm-tk-period'); per.onchange = () => { TK.f.period = per.value; crmTkReload(); };
   const as = $('#crm-tk-assignee'); if (as) as.onchange = () => { TK.f.assignee = as.value; crmTkReload(); };
 }
-VIEWS.acompanhamento = () => {
+VIEWS.acompanhamento = sub => {
+  if (sub === 'retencao') return crmRetencaoView();   // CRM-07
   if (TK.stale && !TK.loading) crmTkLoad(false);
   const risk = S.dashboard.risk_list.length;
   return {
-    html: `${crmTop('acompanhamento')}${alunosTabs('acompanhamento')}<div class="tab-body">${crmTkToolbar()}<div id="crm-tk-results" aria-busy="${TK.loading}">${crmTkResults()}</div>
-      <p class="muted small crm-tk-risk">${risk ? `<a class="link" href="#alunos" data-act="filter-risk">${risk} aluno${risk === 1 ? '' : 's'} sem treinar há 14+ dias</a>: um bom motivo para uma tarefa de contato.` : 'Todos os alunos ativos treinaram nas últimas duas semanas.'}</p></div>`,
+    html: `${crmTop('acompanhamento')}${alunosTabs('acompanhamento')}<div class="tab-body">${crmAcSeg('tarefas')}${crmTkToolbar()}<div id="crm-tk-results" aria-busy="${TK.loading}">${crmTkResults()}</div>
+      <p class="muted small crm-tk-risk">${risk ? `<a class="link" href="#acompanhamento/retencao">${risk} aluno${risk === 1 ? '' : 's'} sem treinar há ${crmRiskDays()}+ dias</a>: veja em Retenção e registre o contato.` : `Todos os alunos ativos treinaram nos últimos ${crmRiskDays()} dias.`}</p></div>`,
     after: crmTkBind
   };
 };
@@ -855,7 +862,8 @@ function crmBoxSection(type, id, canNew, note = '') {
 }
 // Ficha do aluno (aba Tarefas, app.js): as do aluno e as de quando ele era interessado, sem misturar com presenças.
 // CRM-06: se o aluno veio de um interessado convertido, o histórico comercial dele aparece logo abaixo (só consulta).
-const crmStudentTasks = (s, lead) => crmBoxSection('student', s.id, true, 'Retornos e contatos com o aluno. Não são presença: a frequência continua sendo só a chamada.') + (lead ? crmOrigSection(lead) : '');
+// CRM-07: a seção Retenção (situação, contatos e reativação) vem antes das tarefas.
+const crmStudentTasks = (s, lead) => crmRetSection(s) + crmBoxSection('student', s.id, true, 'Retornos e contatos com o aluno. Não são presença: a frequência continua sendo só a chamada.') + (lead ? crmOrigSection(lead) : '');
 
 // ---------- Painel: o que vence para a própria pessoa ----------
 function crmDashSection() {
@@ -1127,4 +1135,266 @@ function crmOrigSection(lead) {
 
 Object.assign(ACT, {
   'crm-convert': el => { const l = CRM.detail && CRM.detail.lead; if (l && crmCanConvert(l)) crmConvertSheet(l, el); }
+});
+
+// =====================================================================
+// CRM-07: retenção e recuperação de alunos. Alunos › Acompanhamento › Retenção (#acompanhamento/retencao) e a seção Retenção
+// na ficha do aluno (aba Acompanhamento). Toda regra é do servidor: ausência pela chamada oficial (attendance), limite de risco,
+// situação, retorno efetivo e indicadores. Nada aqui grava presença; reativar o cadastro também não é retorno.
+// =====================================================================
+const CRM_OUT = { sem_resposta: 'Sem resposta', conversou: 'Conversou', quer_voltar: 'Quer voltar', nao_volta: 'Não pretende voltar' };
+const CRM_OUT_CLS = { quer_voltar: ' good', nao_volta: ' warn' };
+const CRM_SIT = { sem_contato: 'Sem contato', contatado: 'Contatado', quer_voltar: 'Quer voltar', nao_volta: 'Não pretende voltar' };
+const CRM_SIT_CLS = { contatado: ' accent', quer_voltar: ' good', nao_volta: ' warn' };
+const CRM_RT_KINDS = ['ligacao', 'whatsapp', 'email', 'visita', 'nota'];
+const CRM_RT_PER = { '7': 'Últimos 7 dias', '30': 'Últimos 30 dias', '90': 'Últimos 90 dias' };
+const crmRiskDays = () => (S.retention && S.retention.risk_days) || 14;
+const crmRtBuckets = () => [['todos', 'Todos'], ['7', '7 a 13 dias'], ['14', '14 a 20'], ['21', '21 a 29'], ['30', '30 ou mais'], ['risco', `Em risco (${crmRiskDays()}+)`], ['retornaram', 'Retornaram']];
+const RT = { f: { bucket: 'todos', cadastro: 'ativo', situacao: '', professor: '', q: '', period: '30' }, data: null, loading: false, error: '', seq: 0, stale: true, qt: 0 };
+let RTS = null;   // ficha do aluno: { sid, items, next, retention, error, more }
+
+// ---------- painel ----------
+function crmRtQuery() {
+  const f = RT.f, p = new URLSearchParams({ bucket: f.bucket, cadastro: f.cadastro, from: crmAddDays(S.today, -(+f.period - 1)), to: S.today });
+  if (f.situacao) p.set('situacao', f.situacao);
+  if (f.professor) p.set('professor', f.professor);
+  if (f.q.trim()) p.set('q', f.q.trim());
+  return '/api/crm/retention?' + p;
+}
+async function crmRtLoad() {
+  const seq = ++RT.seq; RT.loading = true; RT.stale = false; crmRtPaint();
+  try { const r = await api('GET', crmRtQuery()); if (seq !== RT.seq) return; RT.data = r; RT.error = ''; }
+  catch (e) { if (seq !== RT.seq) return; if (e.status !== 401) RT.error = e.message; }
+  RT.loading = false; crmRtPaint();
+}
+function crmRtPaint() {
+  const b = $('#crm-rt-results'); if (b) { b.innerHTML = crmRtResults(); b.setAttribute('aria-busy', String(RT.loading)); }
+  const k = $('#crm-rt-kpis'); if (k) k.innerHTML = crmRtKpis();
+  const c = $('#crm-rt-chips'); if (c) { c.innerHTML = crmRtChips(); crmRtChipShow(); }
+}
+// No celular a fileira de faixas rola de lado: a escolhida fica sempre à vista.
+function crmRtChipShow() {
+  const on = $('.crm-rt-chips .chip.on'); if (!on) return;
+  const box = on.parentElement, l = on.offsetLeft - box.offsetLeft;
+  if (l < box.scrollLeft || l + on.offsetWidth > box.scrollLeft + box.clientWidth) box.scrollLeft = Math.max(0, l - 16);
+}
+// Indicadores: "em risco" e pendentes são de agora; contatados, retornaram e a taxa são do período escolhido.
+function crmRtKpis() {
+  const d = RT.data;
+  if (!d) return '<div class="skeleton" style="height:104px"></div>';
+  const k = d.kpis, per = `${sd(d.period.from)} a ${sd(d.period.to)}`;
+  const t = (key, label, v, sub, cls = '') => `<div class="stat crm-rt-k${cls}" data-k="${key}"><div class="stat-label">${label}</div><div class="stat-value">${v}</div><div class="delta">${sub}</div></div>`;
+  return `<div class="stats crm-rt-stats">
+    ${t('em_risco', 'Em risco agora', k.em_risco, `ativos há ${d.risk_days}+ dias sem presença`, k.em_risco ? ' warn' : '')}
+    ${t('pendentes', 'Acompanhamentos pendentes', k.pendentes, k.atrasadas ? `${k.atrasadas} atrasada${k.atrasadas === 1 ? '' : 's'}` : 'tarefas abertas de alunos', k.atrasadas ? ' late' : '')}
+    ${t('contatados', 'Contatados', k.contatados, `${k.contatados === 1 ? 'aluno' : 'alunos'}, de ${per}`)}
+    ${t('retornaram', 'Retornaram', k.retornaram, 'presença confirmada depois do contato')}
+    ${t('taxa', 'Taxa de recuperação', k.taxa.pct == null ? '–' : `${k.taxa.pct}<small>%</small>`, `${k.taxa.retornaram} de ${k.taxa.contatados} ${k.taxa.contatados === 1 ? 'aluno contatado' : 'alunos contatados'} de ${per} ${k.taxa.retornaram === 1 ? 'voltou' : 'voltaram'} a treinar`, ' crm-rt-rate')}
+  </div>
+  <p class="muted xs crm-rt-def">Contato de retenção: ligação, WhatsApp, e-mail ou visita com um aluno que estava há 7 dias ou mais sem presença. Retorno: a primeira presença confirmada na chamada depois desse contato. Tarefa concluída, “quer voltar” e reativação do cadastro não contam como retorno.</p>`;
+}
+function crmRtChips() {
+  const c = RT.data ? RT.data.counts : {};
+  return `<div class="chips crm-rt-chips" role="group" aria-label="Tempo sem treinar">${crmRtBuckets().map(([k, l]) => `<button class="chip${RT.f.bucket === k ? ' on' : ''}" data-act="crm-rt-b" data-id="${k}" aria-pressed="${RT.f.bucket === k}">${l}${c[k] != null ? ` <span class="muted num">${c[k]}</span>` : ''}</button>`).join('')}</div>`;
+}
+function crmRtToolbar() {
+  const f = RT.f;
+  return `<div class="crm-toolbar crm-rt-tools">
+    <div id="crm-rt-chips">${crmRtChips()}</div>
+    <label class="search">${I('search', 15)}<input class="input" id="crm-rt-q" maxlength="80" placeholder="Nome do aluno" value="${esc(f.q)}" aria-label="Buscar aluno pelo nome" autocomplete="off" enterkeyhint="search"></label>
+    <div class="crm-filters">
+      <select class="input" id="crm-rt-prof" aria-label="Professor">${crmOpt('', 'Professores', f.professor)}${crmOpt('nenhum', 'Sem professor', f.professor)}${S.staff.map(s => crmOpt(s.id, esc(s.name) + (s.active ? '' : ' (inativo)'), f.professor)).join('')}</select>
+      <select class="input" id="crm-rt-sit" aria-label="Situação do acompanhamento">${crmOpt('', 'Qualquer situação', f.situacao)}${Object.entries(CRM_SIT).map(([k, l]) => crmOpt(k, l, f.situacao)).join('')}</select>
+      <select class="input" id="crm-rt-cad" aria-label="Cadastro">${crmOpt('ativo', 'Cadastro ativo', f.cadastro)}${crmOpt('afastado', 'Trancados e inativos', f.cadastro)}</select>
+      <select class="input" id="crm-rt-per" aria-label="Período dos indicadores">${Object.entries(CRM_RT_PER).map(([k, l]) => crmOpt(k, l, f.period)).join('')}</select>
+    </div></div>`;
+}
+const crmRtProf = r => r.instructors.length ? `${r.instructor_source === 'ultima_aula' ? 'Última aula com' : 'Professor:'} ${r.instructors.map(i => esc(i.name)).join(', ')}` : 'Sem professor';
+function crmRtRow(r) {
+  const back = RT.f.bucket === 'retornaram';
+  const lc = r.last_contact ? `${CRM_KIND[r.last_contact.kind] || esc(r.last_contact.kind)} ${crmWhen(r.last_contact.occurred_at)}${r.last_contact.staff ? ` · ${esc(r.last_contact.staff.name)}` : ''}` : '';
+  const days = back ? `<span class="crm-rt-days back"><b>${sd(r.returned_on)}</b><span>voltou</span></span>`
+    : `<span class="crm-rt-days${r.at_risk ? ' risk' : ''}" title="${r.days_absent} dias sem presença"><b class="num">${r.days_absent}</b><span>dia${r.days_absent === 1 ? '' : 's'}</span></span>`;
+  const meta = back ? `<span>Contato em ${sd(r.contacted_on)}, com ${r.absent_at_contact} dias sem treinar</span>`
+    : `<span class="crm-rt-last">${r.last_attendance ? `Última presença ${sd(r.last_attendance)}` : `Nunca treinou · início ${sd(r.start_date)}`}</span>
+      ${r.status !== 'ativo' ? `<span class="tag">${STATUS[r.status] || esc(r.status)}</span>` : ''}<span class="tag crm-rt-sit${CRM_SIT_CLS[r.situacao] || ''}">${CRM_SIT[r.situacao]}</span>
+      ${lc ? `<span class="muted crm-rt-lc">${lc}</span>` : ''}`;
+  return `<div class="item crm-rt" data-id="${r.id}">
+    <a class="crm-rt-who" href="#aluno/${r.id}"><span class="avatar">${esc(initials(r.name))}</span><span class="grow"><b class="ellipsis">${esc(r.name)}</b><span class="muted xs ellipsis">${crmRtProf(r)}</span></span></a>
+    ${days}
+    <div class="crm-rt-meta">${meta}${r.open_tasks ? `<span class="crm-rt-tk${r.late_tasks ? ' late' : ''}">${I('check', 13)} ${r.open_tasks} tarefa${r.open_tasks === 1 ? '' : 's'}${r.late_tasks ? `, ${r.late_tasks} atrasada${r.late_tasks === 1 ? '' : 's'}` : ''}</span>` : ''}</div>
+    <div class="crm-rt-acts">${r.status !== 'ativo' && !back ? `<button class="btn ghost sm" data-act="crm-rt-reactivate" data-id="${r.id}">${I('undo', 15)} Reativar</button>` : ''}<button class="btn ghost sm" data-act="crm-rt-contact" data-id="${r.id}" aria-label="Registrar contato com ${esc(r.name)}">${I('phone', 15)} Registrar contato</button></div>
+  </div>`;
+}
+function crmRtResults() {
+  if (RT.error) return `<div class="card empty"><b>Não foi possível carregar a retenção</b>${esc(RT.error)}<div class="crm-empty-act"><button class="btn ghost sm" data-act="crm-rt-retry">Tentar de novo</button></div></div>`;
+  if (!RT.data) return `<div class="crm-skel">${'<div class="skeleton"></div>'.repeat(4)}</div>`;
+  const d = RT.data, f = RT.f, filtered = !!(f.q.trim() || f.professor || f.situacao);
+  if (!d.items.length) {
+    const b = f.bucket === 'retornaram' ? ['Nenhum retorno no período', 'Retorno é a primeira presença confirmada na chamada depois de um contato de retenção.']
+      : f.cadastro === 'afastado' ? ['Nenhum aluno trancado ou inativo nesta lista', '']
+      : f.bucket === 'todos' ? ['Ninguém sem treinar há 7 dias ou mais', 'Todos os alunos ativos têm presença confirmada na última semana.'] : ['Nenhum aluno nesta faixa', ''];
+    return `<div class="card empty crm-rt-empty"><b>${b[0]}</b>${filtered ? 'Mude a busca ou os filtros para ver outros alunos.' : b[1]}</div>`;
+  }
+  return `<div class="crm-status"><span class="muted xs" id="crm-rt-count">${d.total} aluno${d.total === 1 ? '' : 's'}${d.total > d.items.length ? ` · mostrando ${d.items.length}` : ''}</span></div>
+    <div class="list crm-rt-list" id="crm-rt-list">${d.items.map(crmRtRow).join('')}</div>`;
+}
+function crmRtBind() {
+  const qi = $('#crm-rt-q');
+  qi.oninput = () => { RT.f.q = qi.value; clearTimeout(RT.qt); RT.qt = setTimeout(crmRtLoad, 350); };
+  qi.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); clearTimeout(RT.qt); crmRtLoad(); } };
+  for (const [id, k] of [['prof', 'professor'], ['sit', 'situacao'], ['cad', 'cadastro'], ['per', 'period']]) { const s = $('#crm-rt-' + id); s.onchange = () => { RT.f[k] = s.value; crmRtLoad(); }; }
+}
+const crmAcSeg = cur => `<div class="seg crm-ac-seg" role="group" aria-label="Acompanhamento">${[['tarefas', 'check', 'Tarefas'], ['retencao', 'users', 'Retenção']].map(([v, ic, l]) => `<button type="button" data-act="crm-ac" data-v="${v}" class="${cur === v ? 'on' : ''}" aria-pressed="${cur === v}">${I(ic, 15)} ${l}</button>`).join('')}</div>`;
+const crmRtNote = () => `<p class="muted small crm-rt-note">Pela chamada oficial: só a presença confirmada pelo professor conta. Em risco a partir de <b id="crm-rt-limit">${crmRiskDays()} dias</b> sem presença.${S.me.role === 'admin' ? ' <button class="link" data-act="crm-rt-limit">Alterar limite</button>' : ''}</p>`;
+function crmRetencaoView() {
+  if (lastRoute !== 'acompanhamento/retencao') RT.stale = true;
+  if (RT.stale && !RT.loading) crmRtLoad();
+  return {
+    html: `${crmTop('acompanhamento')}${alunosTabs('acompanhamento')}<div class="tab-body">${crmAcSeg('retencao')}${crmRtNote()}<div id="crm-rt-kpis">${crmRtKpis()}</div>
+      ${crmRtToolbar()}<div id="crm-rt-results" aria-busy="${RT.loading}">${crmRtResults()}</div></div>`,
+    after: () => { crmRtBind(); crmRtChipShow(); }
+  };
+}
+function crmRtLimitSheet() {
+  const w = sheet(`${sheetHead('Limite de risco')}<form id="crm-rt-lim" novalidate>
+    <p class="muted small" style="margin:0 0 14px">Aluno ativo sem presença confirmada há este número de dias ou mais aparece como em risco no Painel, na lista de alunos, na ficha e na retenção. Padrão: 14 dias.</p>
+    <label class="field"><span>Dias sem treinar (de 7 a 60)</span><input class="input" type="number" name="d" min="7" max="60" step="1" inputmode="numeric" value="${crmRiskDays()}"></label>
+    <div class="err" id="crm-rt-lim-err" role="alert"></div><button class="btn full" type="submit">Salvar</button></form>`);
+  const f = $('#crm-rt-lim', w), err = $('#crm-rt-lim-err', w);
+  f.oninput = () => { err.textContent = ''; };
+  f.onsubmit = async e => {
+    e.preventDefault();
+    const v = f.elements.namedItem('d').value.trim();
+    if (!/^\d+$/.test(v) || +v < 7 || +v > 60) { err.textContent = 'Informe um número inteiro de 7 a 60.'; return; }
+    const sub = f.querySelector('[type=submit]'); sub.classList.add('loading');
+    try {
+      await api('PUT', '/api/settings/retention', { risk_days: +v });
+      await refresh(); closeSheet(); toast('Limite de risco atualizado.', 'success'); RT.stale = true; render();
+    } catch (e2) { if (e2.status !== 401) err.textContent = e2.message; }
+    finally { sub.classList.remove('loading'); }
+  };
+}
+
+// ---------- ficha do aluno: retenção e histórico de acompanhamento ----------
+function crmRetEnsure(sid) { if (!RTS || RTS.sid !== sid) { RTS = { sid, items: null, next: null, retention: null, error: '', more: false }; crmRetLoad(); } }
+async function crmRetLoad(more = false) {
+  const o = RTS; if (!o) return;
+  if (more) { if (!o.next || o.more) return; o.more = true; crmRetPaint(); }
+  try {
+    const r = await api('GET', `/api/students/${o.sid}/interactions?limit=20${more ? '&cursor=' + encodeURIComponent(o.next) : ''}`);
+    if (RTS !== o) return;
+    o.items = more ? [...o.items, ...r.items] : r.items; o.next = r.next_cursor; if (r.retention) o.retention = r.retention; o.error = '';
+  } catch (e) { if (RTS !== o) return; if (e.status !== 401) o.error = e.message; }
+  o.more = false; crmRetPaint();
+}
+function crmRetStatus(t) {
+  if (!t) return '';
+  const head = t.days_absent == null ? '<b>Início no futuro</b> · a ausência ainda não conta'
+    : !t.last_attendance ? `<b>Ainda não treinou</b> · cadastro há ${t.days_absent} dia${t.days_absent === 1 ? '' : 's'}`
+    : t.days_absent < 7 ? `<b>Treinando</b> · última presença ${ago(t.last_attendance)}`
+    : `<b>${t.days_absent} dias sem treinar</b> · última presença em ${sd(t.last_attendance)}`;
+  const tags = `${t.status !== 'ativo' ? `<span class="tag">${STATUS[t.status] || esc(t.status)}</span>` : ''}${t.at_risk ? `<span class="tag warn">Em risco (${t.risk_days}+ dias)</span>` : ''}${t.bucket ? `<span class="tag crm-rt-sit${CRM_SIT_CLS[t.situacao] || ''}">${CRM_SIT[t.situacao]}</span>` : ''}`;
+  const ret = t.last_return ? `<p class="crm-ret-back">${I('check', 14)} Voltou a treinar em ${sd(t.last_return.returned_on)}, depois do contato de ${sd(t.last_return.contacted_on)} (presença confirmada na chamada).</p>` : '';
+  return `<div class="crm-ret-st${t.at_risk ? ' risk' : ''}"><div class="grow"><p class="crm-ret-h">${head}</p>${tags ? `<div class="crm-ret-tags">${tags}</div>` : ''}${ret}
+      <p class="muted xs crm-ret-prof">${crmRtProf(t)}</p></div>
+    ${t.status !== 'ativo' ? `<button class="btn sm" data-act="crm-rt-reactivate" data-id="${t.id}">${I('undo', 15)} Reativar cadastro</button>` : ''}</div>`;
+}
+function crmRetHtml() {
+  const o = RTS; if (!o) return '';
+  if (o.error && !o.items) return `<p class="muted small">${esc(o.error)} <button class="link" data-act="crm-ret-retry">Tentar de novo</button></p>`;
+  if (!o.items) return '<div class="skeleton" style="height:88px"></div>';
+  return `${crmRetStatus(o.retention)}
+    ${o.items.length ? `<ol class="crm-tl crm-ret-tl">${o.items.map(i => crmEvHtml(i, 'stu')).join('')}</ol>` : '<p class="muted small crm-ret-none">Nenhum contato registrado com o aluno.</p>'}
+    ${o.next ? `<button class="btn ghost sm${o.more ? ' loading' : ''}" data-act="crm-ret-more">Carregar mais antigos</button>` : ''}`;
+}
+function crmRetPaint() { const el = $('#crm-ret'); if (el && RTS && el.dataset.sid === RTS.sid) { el.innerHTML = crmRetHtml(); el.setAttribute('aria-busy', String(!RTS.items || RTS.more)); } }
+function crmRetSection(s) {
+  crmRetEnsure(s.id);
+  return `<section class="crm-ret" aria-label="Retenção"><div class="section-title"><h2>Retenção</h2>
+      <button class="btn ghost sm" data-act="crm-ret-new" data-id="${s.id}">${I('plus', 15)} Registrar contato</button></div>
+    <p class="muted xs crm-tk-note">Contatos com o aluno (ligação, WhatsApp, e-mail, visita) e notas. Não são presença: a volta conta só com a chamada.</p>
+    <div id="crm-ret" data-sid="${s.id}" aria-busy="${!RTS.items}">${crmRetHtml()}</div></section>`;
+}
+// Depois de registrar, editar, excluir ou reativar: o que está na tela volta do servidor.
+function crmRetChanged(task) {
+  RT.stale = true;
+  if ($('#crm-rt-results')) crmRtLoad();
+  if ($('#crm-ret') && RTS) crmRetLoad();
+  if (task) crmTasksChanged();
+}
+
+// ---------- folha: registrar ou editar um contato com o aluno ----------
+function crmRetSheet(s, it) {
+  const n = !it, kind = it ? it.kind : 'ligacao', now = crmInputAt(), first = s.name.split(/\s+/)[0];
+  const w = sheet(`${sheetHead(n ? 'Registrar contato' : 'Editar contato')}
+    <p class="muted small crm-conv-sub">${esc(s.name)}</p>
+    <form id="crm-ret-form" class="crm-int-form" novalidate>
+      <div class="crm-kinds" role="radiogroup" aria-label="Tipo de contato">${CRM_RT_KINDS.map(k => `<label class="crm-kind"><input type="radio" name="kind" value="${k}"${k === kind ? ' checked' : ''}><span>${I(CRM_KIND_IC[k], 15)}${CRM_KIND[k]}</span></label>`).join('')}</div>
+      <div class="crm-ret-out" data-ret-out${kind === 'nota' ? ' hidden' : ''}><span class="crm-ret-l">Resultado</span>
+        <div class="crm-kinds crm-outs" role="radiogroup" aria-label="Resultado do contato">${Object.entries(CRM_OUT).map(([k, v]) => `<label class="crm-kind"><input type="radio" name="outcome" value="${k}"${it && it.outcome === k ? ' checked' : ''}><span>${v}</span></label>`).join('')}</div></div>
+      <label class="field"><span>O que aconteceu *</span><textarea class="input" name="body" maxlength="2000" rows="3" placeholder="Ex.: disse que volta depois das férias">${esc(it ? it.body : '')}</textarea></label>
+      <label class="field"><span>Quando</span><input class="input" type="datetime-local" name="occurred_at" value="${it ? crmInputAt(it.occurred_at) : now}" max="${now}"></label>
+      ${n ? `<label class="crm-ret-mk"><input type="checkbox" name="mk_task"><span>Criar tarefa de retorno</span></label>
+      <div class="crm-ret-task" data-ret-task hidden>
+        <label class="field"><span>Tarefa</span><input class="input" name="t_title" maxlength="120" value="${esc('Retorno: ' + first)}"></label>
+        <div class="crm-conv-row"><label class="field"><span>Data</span><input class="input" type="date" name="t_due" value="${crmAddDays(S.today, 3)}" min="${S.today}"></label>
+          <label class="field"><span>Responsável</span><select class="input" name="t_as">${S.staff.filter(x => x.active).map(x => crmOpt(x.id, x.id === S.me.id ? 'Você' : esc(x.name), S.me.id)).join('')}</select></label></div></div>` : ''}
+      <p class="muted xs crm-hint">Registrar contato não marca presença. A volta só conta com a presença confirmada na chamada.</p>
+      <div class="err" id="crm-ret-err" role="alert"></div>
+      <button class="btn full" type="submit">${n ? 'Registrar' : 'Salvar'}</button></form>`);
+  const f = $('#crm-ret-form', w), err = $('#crm-ret-err', w), mk = f.elements.namedItem('mk_task'), box = $('[data-ret-task]', w);
+  let touched = false;
+  const syncTask = () => { if (box) box.hidden = !mk.checked; };
+  f.addEventListener('input', () => { err.textContent = ''; });
+  f.addEventListener('change', e => {
+    err.textContent = '';
+    if (e.target.name === 'kind') {
+      const nota = e.target.value === 'nota'; $('[data-ret-out]', w).hidden = nota;
+      if (nota) $$('[name=outcome]', f).forEach(x => { x.checked = false; });
+    }
+    // "Quer voltar" sugere a tarefa de acompanhamento (a pessoa pode desmarcar).
+    if (e.target.name === 'outcome' && mk && !touched && e.target.value === 'quer_voltar') { mk.checked = true; syncTask(); }
+    if (e.target === mk) { touched = true; syncTask(); }
+  });
+  f.onsubmit = async e => {
+    e.preventDefault();
+    const k = f.querySelector('[name=kind]:checked').value, oc = f.querySelector('[name=outcome]:checked');
+    const b = { kind: k, body: f.elements.namedItem('body').value.trim(), occurred_at: f.elements.namedItem('occurred_at').value, outcome: k === 'nota' || !oc ? null : oc.value };
+    if (!b.body) { err.textContent = 'Descreva o contato.'; f.elements.namedItem('body').focus(); return; }
+    if (!b.occurred_at) { err.textContent = 'Informe a data e a hora.'; return; }
+    if (mk && mk.checked) {
+      const title = f.elements.namedItem('t_title').value.trim(), due = f.elements.namedItem('t_due').value;
+      if (title.length < 2) { err.textContent = 'Dê um título à tarefa.'; f.elements.namedItem('t_title').focus(); return; }
+      if (!due) { err.textContent = 'Informe a data da tarefa.'; return; }
+      b.task = { title, due_date: due, assignee_id: f.elements.namedItem('t_as').value };
+    }
+    const sub = f.querySelector('[type=submit]'); sub.classList.add('loading');
+    try {
+      await (n ? api('POST', `/api/students/${s.id}/interactions`, b) : api('PUT', `/api/crm/interactions/${it.id}`, b));
+      closeSheet(); toast(n ? (b.task ? 'Contato e tarefa registrados.' : 'Contato registrado.') : 'Contato atualizado.', 'success'); crmRetChanged(!!b.task);
+    } catch (e2) { if (e2.status !== 401) { err.textContent = e2.message; if (e2.status === 403 || e2.status === 409) crmRetChanged(false); } }
+    finally { sub.classList.remove('loading'); }
+  };
+}
+async function crmReactivate(id, btn) {
+  const s = stuById(id) || (RT.data && RT.data.items.find(x => x.id === id)); if (!s) return;
+  if (!(await confirmBox('Reativar cadastro?', `${s.name} volta a ativo no mesmo cadastro e entra na chamada. O retorno só conta com a presença confirmada pelo professor.`, 'Reativar', false))) return;
+  const r = await busy(btn, () => api('POST', `/api/students/${id}/reactivate`), 'Cadastro reativado.');
+  try { await refresh(); } catch { /* a tela mostra o que der */ }
+  if (route()[0] === 'aluno' && route()[1] === id) { try { detail = await api('GET', '/api/students/' + id); } catch { detail = null; } render(); }
+  crmRetChanged(false);
+  return r;
+}
+
+Object.assign(ACT, {
+  'crm-ac': el => { location.hash = el.dataset.v === 'retencao' ? 'acompanhamento/retencao' : 'acompanhamento'; },
+  'crm-rt-b': el => { RT.f.bucket = el.dataset.id; crmRtLoad(); },
+  'crm-rt-retry': () => crmRtLoad(),
+  'crm-rt-limit': () => crmRtLimitSheet(),
+  'crm-rt-contact': el => { const s = stuById(el.dataset.id) || (RT.data && RT.data.items.find(x => x.id === el.dataset.id)); if (s) crmRetSheet(s, null); },
+  'crm-rt-reactivate': el => crmReactivate(el.dataset.id, el),
+  'crm-ret-new': el => { const s = stuById(el.dataset.id); if (s) crmRetSheet(s, null); },
+  'crm-ret-more': () => crmRetLoad(true),
+  'crm-ret-retry': () => { if (RTS) { RTS.error = ''; crmRetLoad(); crmRetPaint(); } }
 });
