@@ -66,7 +66,7 @@ export const RULES = {
     lost_stage_id: 'keep', student_id: 'keep', converted_at: 'keep', converted_by: 'keep',
     created_by: 'keep', created_at: dayOnly('created_at'), updated_at: dayOnly('updated_at'), archived_at: 'keep', archived_by: 'keep' } },
   crm_interactions: { columns: { id: 'keep', lead_id: 'keep', student_id: 'keep', kind: 'keep', body: REDACTED, occurred_at: 'keep', staff_id: 'keep', lesson_id: 'keep',
-    from_stage_id: 'keep', to_stage_id: 'keep', created_at: 'keep', updated_at: 'keep' } },
+    from_stage_id: 'keep', to_stage_id: 'keep', created_at: 'keep', updated_at: 'keep', outcome: 'keep' } },
   crm_tasks: { columns: { id: 'keep', lead_id: 'keep', student_id: 'keep', title: REDACTED, notes: ifSet('notes', REDACTED), due_date: 'keep', due_time: 'keep', assignee_id: 'keep', done_at: 'keep', done_by: 'keep', created_by: 'keep', created_at: 'keep', updated_at: 'keep' } },
   student_instructors: { columns: { id: 'keep', student_id: 'keep', staff_id: 'keep', since: 'keep', ended_at: 'keep', created_by: 'keep', created_at: 'keep' } },
   attendance: { columns: { lesson_id: 'keep', student_id: 'keep' } },

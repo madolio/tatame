@@ -101,9 +101,14 @@ CREATE TABLE crm_interactions (
   to_stage_id TEXT REFERENCES crm_stages (id),
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
   updated_at TEXT,   -- última edição (autor em até 7 dias, ou o administrador)
+  -- Retenção (CRM-07): resultado de um contato com ALUNO (ligação, WhatsApp, e-mail ou visita). Interessado e nota não têm.
+  -- "Quer voltar" é intenção: o retorno efetivo só existe com presença confirmada na chamada (attendance).
+  outcome TEXT CHECK (outcome IS NULL OR outcome IN ('sem_resposta', 'conversou', 'quer_voltar', 'nao_volta')),
   CHECK ((lead_id IS NULL) <> (student_id IS NULL)),
   CHECK (lesson_id IS NULL OR kind = 'aula_experimental'),
-  CHECK (kind = 'sistema' OR (from_stage_id IS NULL AND to_stage_id IS NULL))
+  CHECK (kind = 'sistema' OR (from_stage_id IS NULL AND to_stage_id IS NULL)),
+  CHECK (student_id IS NULL OR kind IN ('ligacao', 'whatsapp', 'email', 'visita', 'nota', 'sistema')),
+  CHECK (outcome IS NULL OR (student_id IS NOT NULL AND kind IN ('ligacao', 'whatsapp', 'email', 'visita')))
 );
 CREATE INDEX crm_interactions_lead ON crm_interactions (lead_id, occurred_at) WHERE lead_id IS NOT NULL;
 CREATE INDEX crm_interactions_student ON crm_interactions (student_id, occurred_at) WHERE student_id IS NOT NULL;

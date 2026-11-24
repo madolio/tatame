@@ -303,10 +303,18 @@ const CRM_RELATIONS = ['proprio', 'pai_mae', 'outro'];
 const CRM_LEAD_FIELDS = ['name', 'birth_date', 'phone', 'email', 'interest', 'contact_name', 'contact_relation', 'source', 'source_detail', 'referred_student_id', 'stage_id', 'owner_id'];
 // CRM-04: tipos de interação que a equipe registra ('sistema' é só do servidor: movimentações no funil) e motivos de perda.
 const CRM_KINDS = ['ligacao', 'whatsapp', 'email', 'visita', 'aula_experimental', 'nota'];
-const CRM_INTERACTION_FIELDS = ['kind', 'body', 'occurred_at', 'lesson_id'];
+const CRM_INTERACTION_FIELDS = ['kind', 'body', 'occurred_at', 'lesson_id', 'outcome'];
 // CRM-05: campos editáveis de uma tarefa (a auditoria registra quais mudaram) e situações da central de acompanhamento.
 const CRM_TASK_FIELDS = ['title', 'notes', 'due_date', 'due_time', 'assignee_id'];
 const CRM_TASK_STATUS = ['pendentes', 'atrasadas', 'hoje', 'proximas', 'concluidas', 'todas'];
+// CRM-07: retenção. Com o aluno a equipe registra contato (ligação, WhatsApp, e-mail, visita) ou nota; aula experimental é só
+// de interessado. O resultado vale para contato. Limite de risco configurável (padrão 14, o mesmo at_risk de sempre).
+const CRM_STUDENT_KINDS = ['ligacao', 'whatsapp', 'email', 'visita', 'nota'];
+const CRM_CONTACT_KINDS = ['ligacao', 'whatsapp', 'email', 'visita'];
+const CRM_OUTCOMES = ['sem_resposta', 'conversou', 'quer_voltar', 'nao_volta'];
+const RET_SITUATIONS = ['sem_contato', 'contatado', 'quer_voltar', 'nao_volta'];
+const RISK_DAYS_DEFAULT = 14, RISK_DAYS_MIN = 7, RISK_DAYS_MAX = 60, RET_MIN_DAYS = 7;
+const riskDaysOf = v => { const n = Number(v); return Number.isInteger(n) && n >= RISK_DAYS_MIN && n <= RISK_DAYS_MAX ? n : RISK_DAYS_DEFAULT; };
 const CRM_LOST = { preco: 'Preço', horario: 'Horário das aulas', distancia: 'Distância', sem_resposta: 'Parou de responder',
   outra_academia: 'Escolheu outra academia', desistiu: 'Desistiu de treinar', outro: 'Outro motivo' };
 const DENY_ACTIONS = ['student_delete', 'student_graduation_fix', 'promotion_undo', 'lesson_update', 'lesson_delete', 'class_delete',
@@ -314,7 +322,7 @@ const DENY_ACTIONS = ['student_delete', 'student_graduation_fix', 'promotion_und
   'lesson_cancel', 'agenda_holiday', 'portal_link_revoke', 'portal_account_revoke', 'journal_save', 'crm_lead_delete', 'crm_interaction_update', 'crm_interaction_delete',
   'crm_task_update', 'crm_task_delete', 'crm_task_done'];
 const TARGET_ID = { staff: AUD_ID, student: AUD_ID, lesson: AUD_ID, promotion: AUD_ID, class: AUD_ID, technique: v => typeof v === 'string' && /^\d{1,10}$/.test(v),
-  rules: v => v === null, settings: AUD_ONE('academy_name'), export: AUD_ONE('alunos.csv') };
+  rules: v => v === null, settings: AUD_ONE('academy_name', 'risk_days'), export: AUD_ONE('alunos.csv') };
 const PROMO = { aluno: AUD_ID, tipo: AUD_ONE('grau', 'faixa'), de_faixa: AUD_ONE(...BELTS), de_graus: AUD_INT(0, 6), para_faixa: AUD_ONE(...BELTS), para_graus: AUD_INT(0, 6) };
 //  target: tipos de alvo aceitos (null = sem alvo); outcomes: resultados aceitos; anon: aceita ator nulo; detail: allowlist;
 //  text: texto fixo do formato anterior (sem detail); max: tamanho máximo do JSON (padrão 1024 bytes).
@@ -358,7 +366,7 @@ const AUDIT_EVENTS = {
   technique_updated: { target: ['technique'], outcomes: ['ok'], detail: { campos: AUD_LIST(AUD_ONE(...TECH_EDIT_FIELDS), TECH_EDIT_FIELDS.length) } },
   technique_deleted: { target: ['technique'], outcomes: ['ok'] },
   rules_updated: { target: ['rules'], outcomes: ['ok'], detail: { faixas: AUD_LIST(AUD_ONE(...BELTS), BELTS.length) } },
-  settings_updated: { target: ['settings'], outcomes: ['ok'] },
+  settings_updated: { target: ['settings'], outcomes: ['ok'], detail: { de: AUD_INT(RISK_DAYS_MIN, RISK_DAYS_MAX), para: AUD_INT(RISK_DAYS_MIN, RISK_DAYS_MAX) } },
   students_exported: { target: ['export'], outcomes: ['ok'], detail: { linhas: AUD_INT(0, 1e6) } },
   action_denied: { target: [...Object.keys(TARGET_ID), null], outcomes: ['denied'], detail: { acao: AUD_ONE(...DENY_ACTIONS), motivo: AUD_ONE('requer_admin', 'autoria_ou_prazo', 'ultimo_admin') } },
   // ----- Portal do Aluno (P2). actor_id fica NULL (actor_id é sempre da equipe); a conta do portal vai em detail.conta.
@@ -391,9 +399,9 @@ const AUDIT_EVENTS = {
   // CRM-04: movimentação no funil, perda e interações. Ids e domínios fechados; o texto da interação e o detalhe da perda nunca entram.
   crm_lead_stage_moved: { target: [null], outcomes: ['ok'], detail: { lead: AUD_ID, de: AUD_ID, para: AUD_ID, reaberto: AUD_BOOL } },
   crm_lead_lost: { target: [null], outcomes: ['ok'], detail: { lead: AUD_ID, motivo: AUD_ONE(...Object.keys(CRM_LOST)), etapa: AUD_ID } },
-  crm_interaction_created: { target: [null], outcomes: ['ok'], detail: { lead: AUD_ID, interacao: AUD_ID, tipo: AUD_ONE(...CRM_KINDS), aula: AUD_BOOL } },
-  crm_interaction_updated: { target: [null], outcomes: ['ok'], detail: { lead: AUD_ID, interacao: AUD_ID, campos: AUD_LIST(AUD_ONE(...CRM_INTERACTION_FIELDS), CRM_INTERACTION_FIELDS.length) } },
-  crm_interaction_deleted: { target: [null], outcomes: ['ok'], detail: { lead: AUD_ID, interacao: AUD_ID, tipo: AUD_ONE(...CRM_KINDS) } },
+  crm_interaction_created: { target: [null], outcomes: ['ok'], detail: { lead: AUD_ID, aluno: AUD_ID, interacao: AUD_ID, tipo: AUD_ONE(...CRM_KINDS), aula: AUD_BOOL, resultado: AUD_ONE(...CRM_OUTCOMES), tarefa: AUD_ID } },
+  crm_interaction_updated: { target: [null], outcomes: ['ok'], detail: { lead: AUD_ID, aluno: AUD_ID, interacao: AUD_ID, campos: AUD_LIST(AUD_ONE(...CRM_INTERACTION_FIELDS), CRM_INTERACTION_FIELDS.length) } },
+  crm_interaction_deleted: { target: [null], outcomes: ['ok'], detail: { lead: AUD_ID, aluno: AUD_ID, interacao: AUD_ID, tipo: AUD_ONE(...CRM_KINDS) } },
   // CRM-05: tarefas. Ids, a ficha (interessado OU aluno), o responsável e marcadores; título e descrição nunca entram.
   crm_task_created: { target: [null], outcomes: ['ok'], detail: { tarefa: AUD_ID, lead: AUD_ID, aluno: AUD_ID, responsavel: AUD_ID, horario: AUD_BOOL } },
   crm_task_updated: { target: [null], outcomes: ['ok'], detail: { tarefa: AUD_ID, campos: AUD_LIST(AUD_ONE(...CRM_TASK_FIELDS), CRM_TASK_FIELDS.length) } },
@@ -844,15 +852,17 @@ async function portalProgress(db, sid) {
 // Cálculo dos indicadores
 // =====================================================================
 async function loadCore(db) {
-  const [students, att, skills, techniques, rules, classes] = await Promise.all([
+  const [students, att, skills, techniques, rules, classes, risk] = await Promise.all([
     all(db, 'SELECT * FROM students ORDER BY name COLLATE NOCASE'),
     all(db, `SELECT a.student_id, l.id lesson_id, l.date, l.start_time, l.end_time, l.class_id FROM attendance a JOIN lessons l ON l.id = a.lesson_id`),
     all(db, 'SELECT student_id, technique_id, level, updated_at FROM skills'),
     all(db, 'SELECT * FROM techniques ORDER BY category, name'),
     all(db, 'SELECT * FROM rules'),
-    all(db, 'SELECT * FROM classes ORDER BY weekday, start_time')
+    all(db, 'SELECT * FROM classes ORDER BY weekday, start_time'),
+    first(db, "SELECT value FROM settings WHERE key = 'risk_days'")
   ]);
-  return { students, att, skills, techniques, rules: Object.fromEntries(rules.map(r => [r.belt, r])), classes };
+  // CRM-07: limite de dias sem presença para "em risco" (configuração do administrador; padrão 14).
+  return { students, att, skills, techniques, rules: Object.fromEntries(rules.map(r => [r.belt, r])), classes, riskDays: riskDaysOf(risk ? risk.value : null) };
 }
 
 const adultEquivalent = belt => KIDS.includes(belt) ? 'branca' : belt;
@@ -938,7 +948,7 @@ function studentMetrics(st, core, today, attByStudent, skillsByStudent, lessonTe
   const daysAbsent = last ? Math.max(0, daysBetween(last, today)) : startFuture ? null : daysBetween(st.start_date, today);
   return {
     age, needs_profile: !st.birth_date, data_issues: [...(st.birth_date ? [] : ['sem_nascimento']), ...(startFuture ? ['inicio_futuro'] : [])], classes_total: total, last_attendance: last, days_absent: daysAbsent,
-    at_risk: st.status === 'ativo' && daysAbsent !== null && daysAbsent >= 14,
+    at_risk: st.status === 'ativo' && daysAbsent !== null && daysAbsent >= core.riskDays,   // CRM-07: limite configurável (padrão 14)
     classes_last_30d: last30, weekly_avg: Math.round(weekly * 10) / 10, mat_hours: Math.round(hours * 10) / 10,
     classes_since_degree: sinceDegree, classes_since_belt: sinceBelt,
     months_in_belt: Math.round(Math.max(0, monthsBetween(st.belt_since, today)) * 10) / 10,
@@ -1449,14 +1459,18 @@ function crmAt(v, field) {
   return new Date(t).toISOString();
 }
 // Campos de uma interação (POST e PUT). A aula ligada a uma aula experimental é só referência: NUNCA vira presença.
-async function crmInteractionFields(db, b) {
+async function crmInteractionFields(db, b, student = false) {
   const o = {
-    kind: oneOf(b.kind, CRM_KINDS, 'Tipo de interação', null),
+    kind: oneOf(b.kind, student ? CRM_STUDENT_KINDS : CRM_KINDS, 'Tipo de interação', null),
     body: str(b.body, { min: 1, max: 2000, field: 'Texto da interação', required: true }),
     occurred_at: crmAt(b.occurred_at, 'Data e hora da interação'),
-    lesson_id: idOf(b.lesson_id, 'Aula')
+    lesson_id: idOf(b.lesson_id, 'Aula'),
+    // CRM-07: resultado do contato, só com aluno (ligação, WhatsApp, e-mail, visita). "Quer voltar" não é retorno: só a presença é.
+    outcome: student ? oneOf(b.outcome, CRM_OUTCOMES, 'Resultado do contato', null) : null
   };
   if (!o.kind) bad('Escolha o tipo de interação.');
+  if (!student && b.outcome) bad('Resultado do contato é só para alunos.');
+  if (o.outcome && !CRM_CONTACT_KINDS.includes(o.kind)) bad('Nota não tem resultado: escolha ligação, WhatsApp, e-mail ou visita.');
   if (o.lesson_id) {
     if (o.kind !== 'aula_experimental') bad('Só a aula experimental aponta para uma aula.');
     if (!(await first(db, 'SELECT 1 x FROM lessons WHERE id = ?', o.lesson_id))) bad('Aula não encontrada.');
@@ -1472,7 +1486,7 @@ const crmInteractionOut = (r, canEdit) => ({ id: r.id, kind: r.kind, body: r.bod
   staff: r.staff_id ? { id: r.staff_id, name: r.staff_name } : null,
   lesson: r.lesson_id ? { id: r.lesson_id, date: r.lesson_date, start_time: r.lesson_time, class_name: r.lesson_class, title: r.lesson_title } : null,
   from_stage: r.from_stage_id ? { id: r.from_stage_id, name: r.from_name } : null, to_stage: r.to_stage_id ? { id: r.to_stage_id, name: r.to_name } : null,
-  can_edit: !!canEdit });
+  outcome: r.outcome ?? null, can_edit: !!canEdit });
 
 // ---------- CRM-05: tarefas e lembretes (docs/crm.md §11) ----------
 // Tarefa é gestão interna do próximo contato: nunca é presença, chamada ou histórico de aula. Vence numa data e, se informado,
@@ -1528,6 +1542,85 @@ async function crmTaskFields(db, b, now, cur = null) {
   if ((!cur || o.assignee_id !== cur.assignee_id) && !(await first(db, 'SELECT 1 x FROM staff WHERE id = ? AND active = 1', o.assignee_id))) bad('Responsável não encontrado na equipe ativa.');
   return o;
 }
+
+// =====================================================================
+// CRM-07: retenção e recuperação de alunos (docs/crm.md §13)
+// =====================================================================
+// Presença é SÓ attendance (a chamada confirmada pelo professor). Check-in, tarefa concluída, "quer voltar" e reativação do
+// cadastro nunca contam como presença nem como retorno.
+//   - Faixas: 7–13, 14–20, 21–29 e 30+ dias sem presença (days_absent, o mesmo número da ficha). "Em risco" é o at_risk de
+//     sempre, com o limite configurável (padrão 14).
+//   - Contato de retenção: ligação, WhatsApp, e-mail ou visita registrados com o aluno quando ele estava há RET_MIN_DAYS dias
+//     ou mais sem presença (contando da última presença antes do contato, ou do início se nunca treinou).
+//   - Retorno efetivo: a primeira presença oficial numa aula que começa no horário do contato ou depois.
+//   - Situação, enquanto ausente: o resultado mais recente desde a última presença ("quer voltar", "não pretende voltar"), ou
+//     "contatado" / "sem contato".
+const crmLocalKey = iso => { const p = Object.fromEntries(CRM_TZ_PARTS.formatToParts(new Date(iso)).map(x => [x.type, x.value])); return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}`; };
+const retBucket = d => d == null ? null : d >= 30 ? '30' : d >= 21 ? '21' : d >= 14 ? '14' : d >= RET_MIN_DAYS ? '7' : null;
+const retNorm = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+async function retentionData(db, C) {
+  const now = crmNowLocal();
+  const [ints, tasks, links, lessonsBy] = await Promise.all([
+    all(db, `SELECT i.id, i.student_id, i.kind, i.outcome, i.occurred_at, i.staff_id, s.name staff_name FROM crm_interactions i LEFT JOIN staff s ON s.id = i.staff_id
+      WHERE i.student_id IS NOT NULL AND i.kind <> 'sistema' ORDER BY i.occurred_at, i.created_at, i.id`),
+    // Acompanhamentos pendentes: tarefas abertas do aluno e as de quando ele era interessado (as mesmas da ficha).
+    all(db, `SELECT coalesce(t.student_id, l.student_id) sid, count(*) n, sum(CASE WHEN ${CRM_TASK_LATE} THEN 1 ELSE 0 END) late
+      FROM crm_tasks t LEFT JOIN crm_leads l ON l.id = t.lead_id WHERE t.done_at IS NULL AND coalesce(t.student_id, l.student_id) IS NOT NULL GROUP BY sid`, ...crmLateP(now)),
+    all(db, 'SELECT i.student_id, s.id, s.name FROM student_instructors i JOIN staff s ON s.id = i.staff_id WHERE i.ended_at IS NULL AND s.active = 1 ORDER BY i.since'),
+    all(db, 'SELECT l.id, l.instructor_id, s.name FROM lessons l JOIN staff s ON s.id = l.instructor_id')
+  ]);
+  const group = (list, k) => { const g = new Map(); for (const x of list) { if (!g.has(x[k])) g.set(x[k], []); g.get(x[k]).push(x); } return g; };
+  const byStu = group(ints.map(i => ({ ...i, key: crmLocalKey(i.occurred_at) })), 'student_id');
+  const instBy = group(links, 'student_id'), taskBy = new Map(tasks.map(t => [t.sid, t])), lessonInst = new Map(lessonsBy.map(l => [l.id, { id: l.instructor_id, name: l.name }]));
+  const rows = new Map();
+  for (const st of C.students) {
+    const att = (C.attByStudent.get(st.id) || []).filter(a => a.date <= C.today).map(a => ({ key: `${a.date} ${a.start_time}`, date: a.date, lesson_id: a.lesson_id }))
+      .sort((a, b) => a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
+    const lastAtt = att.length ? att[att.length - 1] : null, its = byStu.get(st.id) || [];
+    const contacts = [];
+    for (const i of its) {
+      if (!CRM_CONTACT_KINDS.includes(i.kind)) continue;
+      const idx = att.findIndex(a => a.key >= i.key);
+      const prev = idx === -1 ? lastAtt : idx > 0 ? att[idx - 1] : null, next = idx === -1 ? null : att[idx];
+      const absent = daysBetween(prev ? prev.date : st.start_date, i.key.slice(0, 10));
+      if (absent >= RET_MIN_DAYS) contacts.push({ on: i.key.slice(0, 10), absent, returned_on: next ? next.date : null });
+    }
+    const ep = lastAtt ? its.filter(i => i.key > lastAtt.key) : its, epContacts = ep.filter(i => CRM_CONTACT_KINDS.includes(i.kind));
+    const lastOut = [...ep].reverse().find(i => i.outcome), lc = epContacts[epContacts.length - 1];
+    const situacao = lastOut && ['quer_voltar', 'nao_volta'].includes(lastOut.outcome) ? lastOut.outcome : epContacts.length ? 'contatado' : 'sem_contato';
+    const linked = (instBy.get(st.id) || []).map(r => ({ id: r.id, name: r.name })), li = lastAtt ? lessonInst.get(lastAtt.lesson_id) : null, t = taskBy.get(st.id);
+    const ret = [...contacts].reverse().find(c => c.returned_on);
+    rows.set(st.id, {
+      id: st.id, name: st.name, nickname: st.nickname, belt: st.belt, degrees: st.degrees, status: st.status, start_date: st.start_date,
+      last_attendance: st.metrics.last_attendance, days_absent: st.metrics.days_absent, at_risk: st.metrics.at_risk, bucket: retBucket(st.metrics.days_absent),
+      // Professor: o vínculo do aluno (student_instructors) ou, sem vínculo, quem deu a última aula em que ele esteve.
+      instructors: linked.length ? linked : li ? [li] : [], instructor_source: linked.length ? 'vinculo' : li ? 'ultima_aula' : null,
+      situacao, contacts_since_last: epContacts.length,
+      last_contact: lc ? { occurred_at: lc.occurred_at, kind: lc.kind, outcome: lc.outcome, staff: lc.staff_id ? { id: lc.staff_id, name: lc.staff_name } : null } : null,
+      last_return: ret ? { contacted_on: ret.on, returned_on: ret.returned_on } : null,
+      open_tasks: t ? t.n : 0, late_tasks: t ? t.late || 0 : 0, _contacts: contacts
+    });
+  }
+  return { riskDays: C.core.riskDays, today: C.today, rows };
+}
+// Indicadores do período [from, to] (datas locais). Taxa de recuperação: dos alunos com contato de retenção no período
+// (denominador), quantos tiveram presença oficial depois de um desses contatos, até hoje (numerador).
+function retentionKpis(R, from, to) {
+  const returned = new Map();
+  let contacted = 0, risk = 0, pend = 0, late = 0;
+  for (const r of R.rows.values()) {
+    if (r.status === 'ativo' && r.at_risk) risk++;
+    pend += r.open_tasks; late += r.late_tasks;
+    const inP = r._contacts.filter(c => c.on >= from && c.on <= to);
+    if (!inP.length) continue;
+    contacted++;
+    const c = inP.find(x => x.returned_on);
+    if (c) returned.set(r.id, { contacted_on: c.on, returned_on: c.returned_on, absent_at_contact: c.absent });
+  }
+  return { returned, kpis: { em_risco: risk, contatados: contacted, retornaram: returned.size, pendentes: pend, atrasadas: late,
+    taxa: { retornaram: returned.size, contatados: contacted, pct: contacted ? Math.round(returned.size / contacted * 100) : null } } };
+}
+const retOut = ({ _contacts, ...r }) => r;
 
 async function route(req, env, url, ctx) {
   const db = env.DB;
@@ -1767,7 +1860,7 @@ async function route(req, env, url, ctx) {
     return json({
       me, settings, today: C.today, students: C.students, classes: C.core.classes, techniques: techniqueStats(C),
       rules: Object.values(C.core.rules), staff: me.role === 'admin' ? staff : staff.map(({ email, ...s }) => s),
-      dashboard: await dashboard(db, C), labels: { skills: SKILL_LABELS, experience: EXPERIENCE, learning: LEARNING }
+      retention: { risk_days: C.core.riskDays }, dashboard: await dashboard(db, C), labels: { skills: SKILL_LABELS, experience: EXPERIENCE, learning: LEARNING }
     });
   }
 
@@ -2536,34 +2629,131 @@ async function route(req, env, url, ctx) {
   // Registros automáticos do funil ('sistema') não são alterados nem apagados: são a trilha das movimentações.
   if ((m = path.match(/^\/api\/crm\/interactions\/([0-9a-f-]{36})$/)) && ['PUT', 'DELETE'].includes(method)) {
     const iid = m[1];
-    const it = await first(db, 'SELECT i.*, l.status lead_status, l.archived_at lead_archived FROM crm_interactions i JOIN crm_leads l ON l.id = i.lead_id WHERE i.id = ?', iid);
+    const it = await first(db, 'SELECT i.*, l.status lead_status, l.archived_at lead_archived FROM crm_interactions i LEFT JOIN crm_leads l ON l.id = i.lead_id WHERE i.id = ?', iid);
     if (!it) throw new HttpError(404, 'Interação não encontrada.');
     if (it.kind === 'sistema') throw new HttpError(409, 'Registros automáticos do funil não são alterados nem apagados.');
     await ownRecent(it.staff_id, it.created_at, 'interações', method === 'PUT' ? 'crm_interaction_update' : 'crm_interaction_delete', null);
-    if (it.lead_archived) throw new HttpError(409, 'Interessado arquivado: restaure antes de alterar o histórico.');
-    if (it.lead_status === 'convertido') throw new HttpError(409, 'Interessado já convertido em aluno.');
+    if (it.lead_id && it.lead_archived) throw new HttpError(409, 'Interessado arquivado: restaure antes de alterar o histórico.');
+    if (it.lead_id && it.lead_status === 'convertido') throw new HttpError(409, 'Interessado já convertido em aluno.');
     // Mesma condição no evento e na escrita. updated_at lido protege contra duas edições ao mesmo tempo.
-    const cond = "id = ? AND kind <> 'sistema' AND updated_at IS ? AND EXISTS (SELECT 1 FROM crm_leads WHERE id = ? AND archived_at IS NULL AND status <> 'convertido')";
-    const cp = [iid, it.updated_at, it.lead_id];
+    // CRM-07: interação de aluno (acompanhamento e retenção) segue as mesmas regras de autoria e prazo.
+    const cond = it.lead_id ? "id = ? AND kind <> 'sistema' AND updated_at IS ? AND EXISTS (SELECT 1 FROM crm_leads WHERE id = ? AND archived_at IS NULL AND status <> 'convertido')"
+      : "id = ? AND kind <> 'sistema' AND updated_at IS ? AND EXISTS (SELECT 1 FROM students WHERE id = ?)";
+    const cp = [iid, it.updated_at, it.lead_id || it.student_id], who = it.lead_id ? { lead: it.lead_id } : { aluno: it.student_id };
     if (method === 'DELETE') {
       const res = await db.batch([
-        audit(db, 'crm_interaction_deleted', { actor: me.id, detail: { lead: it.lead_id, interacao: iid, tipo: it.kind } }, { where: `EXISTS (SELECT 1 FROM crm_interactions WHERE ${cond})`, params: cp }),
+        audit(db, 'crm_interaction_deleted', { actor: me.id, detail: { ...who, interacao: iid, tipo: it.kind } }, { where: `EXISTS (SELECT 1 FROM crm_interactions WHERE ${cond})`, params: cp }),
         db.prepare(`DELETE FROM crm_interactions WHERE ${cond}`).bind(...cp)
       ]);
       if (res[1].meta?.changes !== 1) throw new HttpError(409, 'A interação mudou enquanto você excluía. Recarregue e tente de novo.');
       return json({ ok: true });
     }
-    const o = await crmInteractionFields(db, await body());
+    const o = await crmInteractionFields(db, await body(), !!it.student_id);
     const changed = CRM_INTERACTION_FIELDS.filter(k => (o[k] ?? null) !== (it[k] ?? null));
     if (changed.length) {
       const res = await db.batch([
-        audit(db, 'crm_interaction_updated', { actor: me.id, detail: { lead: it.lead_id, interacao: iid, campos: changed } }, { where: `EXISTS (SELECT 1 FROM crm_interactions WHERE ${cond})`, params: cp }),
-        db.prepare(`UPDATE crm_interactions SET kind = ?, body = ?, occurred_at = ?, lesson_id = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE ${cond}`)
-          .bind(o.kind, o.body, o.occurred_at, o.lesson_id, ...cp)
+        audit(db, 'crm_interaction_updated', { actor: me.id, detail: { ...who, interacao: iid, campos: changed } }, { where: `EXISTS (SELECT 1 FROM crm_interactions WHERE ${cond})`, params: cp }),
+        db.prepare(`UPDATE crm_interactions SET kind = ?, body = ?, occurred_at = ?, lesson_id = ?, outcome = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE ${cond}`)
+          .bind(o.kind, o.body, o.occurred_at, o.lesson_id, o.outcome, ...cp)
       ]);
       if (res[1].meta?.changes !== 1) throw new HttpError(409, 'A interação mudou enquanto você editava. Recarregue e tente de novo.');
     }
     return json({ interaction: crmInteractionOut(await first(db, `${CRM_INTERACTION_SELECT} WHERE i.id = ?`, iid), true) });
+  }
+
+  // ---------- CRM-07: retenção e recuperação de alunos (docs/crm.md §13) ----------
+  // Painel: alunos sem presença oficial há 7+ dias, por faixa, professor, situação e nome, e os indicadores do período.
+  // Os dois perfis veem; só leitura. Nada aqui grava presença.
+  if (path === '/api/crm/retention' && method === 'GET') {
+    const q = url.searchParams;
+    const view = oneOf(q.get('bucket'), ['todos', '7', '14', '21', '30', 'risco', 'retornaram'], 'Faixa', 'todos');
+    const cadastro = oneOf(q.get('cadastro'), ['ativo', 'afastado'], 'Cadastro', 'ativo');
+    const sit = oneOf(q.get('situacao'), RET_SITUATIONS, 'Situação', null);
+    const prof = q.get('professor') || null;
+    if (prof && prof !== 'nenhum') idOf(prof, 'Professor');
+    const term = retNorm(str(q.get('q'), { max: 80, field: 'Busca' }) || '').trim();
+    const to = date(q.get('to') || todayStr(), 'Fim do período', true);
+    const from = date(q.get('from') || addDays(to, -29), 'Início do período', true);
+    if (from > to) bad('O início do período deve ser antes do fim.');
+    if (daysBetween(from, to) > 366) bad('Período de no máximo 1 ano.');
+    const R = await retentionData(db, await computeAll(db)), rows = [...R.rows.values()], K = retentionKpis(R, from, to);
+    const match = r => (!prof || (prof === 'nenhum' ? !r.instructors.length : r.instructors.some(i => i.id === prof)))
+      && (!term || retNorm(`${r.name} ${r.nickname || ''}`).includes(term));
+    const pool = rows.filter(r => (cadastro === 'ativo' ? r.status === 'ativo' : r.status !== 'ativo') && r.bucket && match(r) && (!sit || r.situacao === sit));
+    const risky = r => r.days_absent >= R.riskDays, back = rows.filter(r => K.returned.has(r.id) && match(r));
+    const counts = { todos: pool.length, risco: pool.filter(risky).length, retornaram: back.length };
+    for (const b of ['7', '14', '21', '30']) counts[b] = pool.filter(r => r.bucket === b).length;
+    const items = view === 'retornaram'
+      ? back.map(r => ({ ...retOut(r), ...K.returned.get(r.id) })).sort((a, b) => a.returned_on < b.returned_on ? 1 : a.returned_on > b.returned_on ? -1 : a.name.localeCompare(b.name, 'pt-BR'))
+      : pool.filter(r => view === 'todos' || (view === 'risco' ? risky(r) : r.bucket === view))
+        .sort((a, b) => b.days_absent - a.days_absent || a.name.localeCompare(b.name, 'pt-BR')).map(retOut);
+    return json({ risk_days: R.riskDays, today: R.today, period: { from, to }, kpis: K.kpis, counts, items: items.slice(0, 300), total: items.length });
+  }
+  // Limite de dias para "em risco" (o at_risk de sempre). Só o administrador; padrão 14.
+  if (path === '/api/settings/retention' && method === 'PUT') {
+    await admin('settings_update', ['settings', 'risk_days']);
+    const b = await body();
+    const v = int(b.risk_days, RISK_DAYS_MIN, RISK_DAYS_MAX, 'Limite de dias sem treinar', true);
+    const cur = riskDaysOf((await first(db, "SELECT value FROM settings WHERE key = 'risk_days'"))?.value);
+    await db.batch([
+      ...(v !== cur ? [audit(db, 'settings_updated', { actor: me.id, target: ['settings', 'risk_days'], detail: { de: cur, para: v } },
+        { where: "NOT EXISTS (SELECT 1 FROM settings WHERE key = 'risk_days' AND value IS ?)", params: [String(v)] })] : []),
+      db.prepare("INSERT INTO settings (key, value) VALUES ('risk_days', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").bind(String(v))
+    ]);
+    return json({ risk_days: v });
+  }
+  // Histórico de acompanhamento do ALUNO (contatos de retenção, notas e reativações). O histórico comercial de quando ele era
+  // interessado continua no interessado (CRM-06) e não é copiado. A primeira página traz o resumo de retenção.
+  if ((m = path.match(/^\/api\/students\/([0-9a-f-]{36})\/interactions$/)) && ['GET', 'POST'].includes(method)) {
+    const sid = m[1];
+    if (!(await first(db, 'SELECT 1 x FROM students WHERE id = ?', sid))) throw new HttpError(404, 'Aluno não encontrado.');
+    const mayEdit = r => r.kind !== 'sistema' && (me.role === 'admin' || (r.staff_id === me.id && Date.now() - Date.parse(r.created_at) < OWN_DAYS * 864e5));
+    if (method === 'GET') {
+      const q = url.searchParams, limit = int(q.get('limit') || 50, 1, 100, 'Limite');
+      const cur = q.get('cursor') ? crmCursorRead(q.get('cursor')) : null;
+      const rows = await all(db, `${CRM_INTERACTION_SELECT} WHERE i.student_id = ?${cur ? ' AND (i.occurred_at < ? OR (i.occurred_at = ? AND i.id < ?))' : ''}
+        ORDER BY i.occurred_at DESC, i.id DESC LIMIT ?`, sid, ...(cur ? [cur[0], cur[0], cur[1]] : []), limit + 1);
+      const page = rows.slice(0, limit), last = page[page.length - 1];
+      let retention = null;
+      if (!cur) { const R = await retentionData(db, await computeAll(db)); retention = { risk_days: R.riskDays, ...retOut(R.rows.get(sid)) }; }
+      return json({ items: page.map(r => crmInteractionOut(r, mayEdit(r))), next_cursor: rows.length > limit ? crmCursorAt(last.occurred_at, last.id) : null, retention });
+    }
+    // Registrar um contato (com resultado) e, se pedido, a tarefa de retorno: tudo numa transação.
+    const b = await body(), o = await crmInteractionFields(db, b, true), iid = uuid(), now = crmNowLocal();
+    let task = null;
+    if (b.task != null) {
+      if (typeof b.task !== 'object' || Array.isArray(b.task)) bad('Tarefa inválida.');
+      task = { ...(await crmTaskFields(db, b.task, now)), id: uuid() };
+    }
+    const cond = 'EXISTS (SELECT 1 FROM students WHERE id = ?)';
+    const stmts = [
+      audit(db, 'crm_interaction_created', { actor: me.id, detail: { aluno: sid, interacao: iid, tipo: o.kind, aula: false, ...(o.outcome ? { resultado: o.outcome } : {}), ...(task ? { tarefa: task.id } : {}) } }, { where: cond, params: [sid] }),
+      db.prepare(`INSERT INTO crm_interactions (id, student_id, kind, body, occurred_at, staff_id, outcome) SELECT ?, ?, ?, ?, ?, ?, ? WHERE ${cond}`).bind(iid, sid, o.kind, o.body, o.occurred_at, me.id, o.outcome, sid)
+    ];
+    if (task) stmts.push(
+      audit(db, 'crm_task_created', { actor: me.id, detail: { tarefa: task.id, aluno: sid, responsavel: task.assignee_id, horario: !!task.due_time } }, { where: cond, params: [sid] }),
+      db.prepare(`INSERT INTO crm_tasks (id, student_id, title, notes, due_date, due_time, assignee_id, created_by) SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE ${cond}`)
+        .bind(task.id, sid, task.title, task.notes, task.due_date, task.due_time, task.assignee_id, me.id, sid));
+    const res = await db.batch(stmts);
+    if (res[1].meta?.changes !== 1 || (task && res[3].meta?.changes !== 1)) throw new HttpError(409, 'O aluno mudou enquanto você registrava. Recarregue e tente de novo.');
+    const r = await first(db, `${CRM_INTERACTION_SELECT} WHERE i.id = ?`, iid);
+    return json({ interaction: crmInteractionOut(r, mayEdit(r)), task: task ? crmTaskOut(await first(db, `${CRM_TASK_SELECT} WHERE t.id = ?`, task.id), me, now, OWN_DAYS) : null }, 201);
+  }
+  // Reativar o cadastro de um aluno trancado ou inativo: o MESMO cadastro volta a ativo (nenhum aluno novo) e fica um registro
+  // no histórico. Não é retorno: ele aparece entre os ausentes até a primeira presença confirmada na chamada.
+  if ((m = path.match(/^\/api\/students\/([0-9a-f-]{36})\/reactivate$/)) && method === 'POST') {
+    const sid = m[1], st = await first(db, 'SELECT id, status FROM students WHERE id = ?', sid);
+    if (!st) throw new HttpError(404, 'Aluno não encontrado.');
+    if (st.status === 'ativo') throw new HttpError(409, 'O cadastro já está ativo.');
+    const cond = 'EXISTS (SELECT 1 FROM students WHERE id = ? AND status = ?)', cp = [sid, st.status];
+    const res = await db.batch([
+      audit(db, 'student_status_changed', { actor: me.id, target: ['student', sid], detail: { de: st.status, para: 'ativo' } }, { where: cond, params: cp }),
+      db.prepare(`INSERT INTO crm_interactions (id, student_id, kind, body, occurred_at, staff_id) SELECT ?, ?, 'sistema', ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), ? WHERE ${cond}`)
+        .bind(uuid(), sid, `Cadastro reativado (estava ${st.status}). O retorno conta com a presença confirmada na chamada.`, me.id, ...cp),
+      db.prepare("UPDATE students SET status = 'ativo', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ? AND status = ?").bind(...cp)
+    ]);
+    if (res[2].meta?.changes !== 1) throw new HttpError(409, 'O cadastro mudou enquanto você reativava. Recarregue e tente de novo.');
+    return json({ ok: true, status: 'ativo' });
   }
 
   // ---------- CRM-06: conversão do interessado em aluno ----------
