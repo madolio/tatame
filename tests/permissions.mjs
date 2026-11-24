@@ -52,6 +52,10 @@ const intAdmin = await noteByAdmin(1), intAdmin2 = await noteByAdmin(2);
 const TODAY = NOW.slice(0, 10), profId = (await call(admin, 'GET', '/api/state')).body.staff.find(s => s.email === 'prof@x.com').id;
 const taskBy = (assignee, n) => call(admin, 'POST', '/api/crm/tasks', { student_id: stu.id, title: `tarefa da matriz ${n}`, due_date: TODAY, assignee_id: assignee }).then(r => r.body.task);
 const taskAdmin = await taskBy(staffId, 1), taskAdmin2 = await taskBy(staffId, 2), taskProf = await taskBy(profId, 3);
+// CRM-06: conversão. Um interessado para o professor converter (aluno novo) e outro para o admin vincular a um aluno existente.
+const leadConvP = (await call(admin, 'POST', '/api/crm/leads', { name: 'Lead Conversao Prof', phone: '11 97777-3333', source: 'site' })).body.lead;
+const leadConvA = (await call(admin, 'POST', '/api/crm/leads', { name: 'Lead Conversao Admin', phone: '11 97777-4444', source: 'site' })).body.lead;
+const stuConv = (await call(admin, 'POST', '/api/students', { name: 'Aluno Para Vincular', start_date: ago(10) })).body.student;
 
 // ---------- tabela ----------
 // esperado: 'ok' = 2xx; número = status exato. Ordem: anônimo, professor, administrador.
@@ -161,6 +165,11 @@ const T = [
   ['POST', `/api/crm/tasks/${taskProf.id}/done`, { done: false }, [401, 'ok', 'skip']],
   ['DELETE', `/api/crm/tasks/${taskAdmin2.id}`, null, [401, 403, 'ok']],
   ['DELETE', '/api/crm/tasks/00000000-0000-4000-8000-000000000000', null, [401, 404, 404]],
+  // CRM-06: os dois perfis convertem (aluno novo ou vínculo); a conversão é definitiva.
+  ['POST', `/api/crm/leads/${leadConvP.id}/convert`, { mode: 'novo', student: { name: 'Lead Conversao Prof' } }, [401, 'ok', 'skip']],
+  ['POST', `/api/crm/leads/${leadConvA.id}/convert`, { mode: 'vincular', student_id: stuConv.id }, [401, 'skip', 'ok']],
+  ['POST', `/api/crm/leads/${leadConvA.id}/convert`, { mode: 'novo', student: { name: 'De Novo' } }, [401, 409, 409]],
+  ['POST', `/api/crm/leads/${lead.id}/convert`, { mode: 'copiar' }, [401, 400, 400]],
   ['GET', '/api/nao-existe', null, [401, 404, 404]]
 ];
 const who = [['anônimo', ''], ['professor', prof], ['administrador', admin]];

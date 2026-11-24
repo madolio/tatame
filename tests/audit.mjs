@@ -410,6 +410,13 @@ const AFTER_KEYS = 'class_id,date,start_time,end_time,modality,instructor_id,rol
     && throws(() => V('crm_task_updated', { actor: id, detail: { tarefa: id, campos: ['done_at'] } }), /campos/), 'crm_task_updated: só campos editáveis');
   ok(!throws(() => V('crm_task_done', { actor: id, detail: { tarefa: id, concluida: false } }), /./) && throws(() => V('crm_task_done', { actor: id, detail: { tarefa: id, concluida: 'sim' } }), /concluida/), 'crm_task_done: concluída ou reaberta (booleano)');
   ok(throws(() => V('crm_task_deleted', { detail: { tarefa: id, concluida: true } }), /ator/), 'crm_task_deleted: exige ator');
+  // CRM-06: conversão (ids, modo, etapa de origem, se estava perdido; nenhum dado pessoal)
+  ok(!throws(() => V('crm_lead_converted', { actor: id, detail: { lead: id2, aluno: id, modo: 'novo', etapa: id, perdido: false } }), /./)
+    && !throws(() => V('crm_lead_converted', { actor: id, detail: { lead: id2, aluno: id, modo: 'vincular', etapa: id, perdido: true } }), /./), 'crm_lead_converted: lead, aluno, modo, etapa e perdido');
+  ok(throws(() => V('crm_lead_converted', { actor: id, detail: { lead: id2, aluno: 'Julia', modo: 'novo', etapa: id, perdido: false } }), /aluno/)
+    && throws(() => V('crm_lead_converted', { actor: id, detail: { lead: id2, aluno: id, modo: 'copiar', etapa: id, perdido: false } }), /modo/)
+    && throws(() => V('crm_lead_converted', { actor: id, detail: { lead: id2, aluno: id, modo: 'novo', etapa: id, perdido: false, nome: 'Julia' } }), /nome/), 'crm_lead_converted: aluno só por id, modo fechado, sem nome');
+  ok(throws(() => V('crm_lead_converted', { detail: { lead: id2, aluno: id, modo: 'novo', etapa: id, perdido: false } }), /ator/), 'crm_lead_converted: exige ator');
   ok(['crm_task_update', 'crm_task_delete', 'crm_task_done'].every(acao => !throws(() => V('action_denied', { actor: id, outcome: 'denied', detail: { acao, motivo: 'autoria_ou_prazo' } }), /./)), 'action_denied aceita editar, excluir e concluir/reabrir tarefa');
   const used = [...readFileSync(WORKER, 'utf8').matchAll(/audit\(db, '([a-z_]+)'/g)].map(m => m[1]);
   ok(used.length >= 30 && used.every(e => e in H.__EVENTS), `todo evento gravado pelo Worker está no catálogo (${new Set(used).size} eventos distintos nas chamadas)`);
