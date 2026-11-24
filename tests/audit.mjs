@@ -410,6 +410,10 @@ const AFTER_KEYS = 'class_id,date,start_time,end_time,modality,instructor_id,rol
     && throws(() => V('crm_task_updated', { actor: id, detail: { tarefa: id, campos: ['done_at'] } }), /campos/), 'crm_task_updated: só campos editáveis');
   ok(!throws(() => V('crm_task_done', { actor: id, detail: { tarefa: id, concluida: false } }), /./) && throws(() => V('crm_task_done', { actor: id, detail: { tarefa: id, concluida: 'sim' } }), /concluida/), 'crm_task_done: concluída ou reaberta (booleano)');
   ok(throws(() => V('crm_task_deleted', { detail: { tarefa: id, concluida: true } }), /ator/), 'crm_task_deleted: exige ator');
+  // CRM-08: exportação do relatório (linhas e QUAIS filtros; nada de nomes ou valores)
+  ok(!throws(() => V('crm_report_exported', { actor: id, target: ['export', 'crm_relatorio.csv'], detail: { linhas: 120, todo_periodo: false, filtros: ['responsavel', 'etapa'] } }), /./), 'crm_report_exported: linhas e filtros');
+  ok(throws(() => V('crm_report_exported', { actor: id, target: ['export', 'crm_relatorio.csv'], detail: { linhas: 1, todo_periodo: true, filtros: ['Ana'] } }), /filtros/)
+    && throws(() => V('crm_report_exported', { actor: id, target: ['export', 'outro.csv'], detail: { linhas: 1 } }), /alvo/), 'crm_report_exported: filtros fechados e arquivo fixo');
   // CRM-07: contato com aluno (resultado e tarefa de retorno por id) e limite de risco (de/para, só números)
   ok(!throws(() => V('crm_interaction_created', { actor: id, detail: { aluno: id2, interacao: id, tipo: 'ligacao', aula: false, resultado: 'quer_voltar', tarefa: id } }), /./), 'crm_interaction_created: contato com aluno, resultado e tarefa');
   ok(throws(() => V('crm_interaction_created', { actor: id, detail: { aluno: id2, interacao: id, tipo: 'ligacao', aula: false, resultado: 'voltou' } }), /resultado/)

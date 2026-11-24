@@ -185,6 +185,10 @@ const T = [
   ['PUT', `/api/crm/interactions/${retAdmin.id}`, { kind: 'ligacao', body: 'editada na matriz', occurred_at: NOW, outcome: 'conversou' }, [401, 403, 'ok']],
   ['POST', `/api/students/${stuOff.id}/reactivate`, null, [401, 'ok', 'skip']],
   ['POST', `/api/students/${stuOff.id}/reactivate`, null, [401, 409, 409]],
+  // CRM-08: relatórios e exportação só do administrador.
+  ['GET', '/api/crm/reports', null, [401, 403, 'ok']],
+  ['GET', '/api/crm/reports?status=x', null, [401, 403, 400]],
+  ['GET', '/api/crm/reports.csv', null, [401, 403, 'ok']],
   ['GET', '/api/nao-existe', null, [401, 404, 404]]
 ];
 const who = [['anônimo', ''], ['professor', prof], ['administrador', admin]];
