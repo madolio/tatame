@@ -131,6 +131,7 @@ await step('promoção normal com confirmação em duas etapas', async () => {
   await p.click('.grd-enr [data-act=grd-promote]'); await p.waitForSelector('#grd-pf');
   assert.match(await p.textContent('#grd-pf [name=target] option:checked'), /Azul · 3º grau \(próxima etapa\)/);
   assert.equal(await p.isHidden('[data-just]'), true, 'passo normal não pede justificativa');
+  await p.fill('#grd-pf [name=effective_date]', plusDays(-5));   // data passada: a correção depois sugere a data deste registro
   await p.click('#grd-pf [type=submit]'); await p.waitForSelector('[data-confirm]:not([hidden])');
   assert.match(await p.textContent('[data-confirm]'), /Azul · 2º grau → Azul · 3º grau/); assert.equal(nRec(), 1, 'revisar não grava');
   await shot(p, 'promover-confirmar-celular', false);
@@ -206,7 +207,17 @@ await step('correção administrativa: registro novo, original preservado e marc
   const orig = JSON.stringify(raw.prepare('SELECT * FROM grad_records WHERE id = ?').get(enr().record_id));
   await b.click('.grd-rec [data-act=grd-correct]'); await b.waitForSelector('#grd-kf');
   assert.match(await b.textContent('#grd-kf [name=target] option:checked'), /Azul · 3º grau/, 'sugere a graduação anterior (anular)');
+  const dates = raw.prepare('SELECT r.effective_date d, p.effective_date pd FROM grad_records r JOIN grad_records p ON p.id = r.prev_id WHERE r.id = ?').get(enr().record_id);
+  assert.deepEqual([dates.pd, dates.d], [plusDays(-5), today], 'cenário: o registro anterior é de 5 dias atrás e o corrigido é de hoje');
+  assert.equal(await b.inputValue('#grd-kf [name=effective_date]'), dates.pd, 'voltar à graduação anterior sugere a data do registro anterior, não a do corrigido');
+  assert.equal(await b.getAttribute('#grd-kf [name=effective_date]', 'min'), dates.pd, 'a data não vai antes da graduação anterior');
   await b.selectOption('#grd-kf [name=target]', { label: 'Azul · 4º grau' });
+  assert.equal(await b.inputValue('#grd-kf [name=effective_date]'), dates.d, 'outra graduação: sugere a data do registro corrigido');
+  await b.selectOption('#grd-kf [name=target]', { label: 'Azul · 3º grau' });
+  assert.equal(await b.inputValue('#grd-kf [name=effective_date]'), dates.pd, 'de volta à anterior: data do registro anterior de novo');
+  await b.fill('#grd-kf [name=effective_date]', plusDays(-1)); await b.selectOption('#grd-kf [name=target]', { label: 'Azul · 4º grau' });
+  assert.equal(await b.inputValue('#grd-kf [name=effective_date]'), plusDays(-1), 'data digitada pela pessoa não é trocada');
+  await b.fill('#grd-kf [name=effective_date]', today);
   await b.click('#grd-kf [type=submit]'); assert.match(await b.textContent('#grd-kf-err'), /motivo/);
   await b.fill('#grd-kf [name=justification]', 'A banca deu o 4º grau, não a roxa'); await shot(b, 'correcao-desktop', false);
   await b.click('#grd-kf [type=submit]'); await toast(b, /Correção registrada/);

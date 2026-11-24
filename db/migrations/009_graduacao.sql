@@ -204,6 +204,8 @@ BEGIN SELECT RAISE(ABORT, 'registro_graduacao_imutavel'); END;
 
 -- Avaliação: enquanto agendada, pode ser registrada (realizada) ou cancelada. Depois disso os fatos não mudam; a única
 -- transição é realizada -> anulada (com motivo). Textos só podem virar '[anonimizado]'. Nada se apaga.
+-- Cancelamento/anulação: quem (cancelled_by) e quando (cancelled_at) são fatos e só se gravam na transição; o motivo só
+-- troca por '[anonimizado]' quando já existe (anonimizar o motivo não abre os outros dois campos nem cria motivo novo).
 CREATE TRIGGER grad_evaluations_immutable BEFORE UPDATE ON grad_evaluations
 WHEN OLD.status <> 'agendada' AND (
   NEW.id IS NOT OLD.id OR NEW.enrollment_id IS NOT OLD.enrollment_id OR NEW.student_id IS NOT OLD.student_id OR NEW.system_id IS NOT OLD.system_id
@@ -213,8 +215,8 @@ WHEN OLD.status <> 'agendada' AND (
   OR NEW.recorded_by IS NOT OLD.recorded_by OR NEW.recorded_at IS NOT OLD.recorded_at
   OR (NEW.notes IS NOT OLD.notes AND NEW.notes IS NOT '[anonimizado]') OR (NEW.next_steps IS NOT OLD.next_steps AND NEW.next_steps IS NOT '[anonimizado]')
   OR (NEW.status IS NOT OLD.status AND NOT (OLD.status = 'realizada' AND NEW.status = 'anulada'))
-  OR ((NEW.cancel_reason IS NOT OLD.cancel_reason OR NEW.cancelled_by IS NOT OLD.cancelled_by OR NEW.cancelled_at IS NOT OLD.cancelled_at)
-      AND NOT (OLD.status = 'realizada' AND NEW.status = 'anulada') AND NEW.cancel_reason IS NOT '[anonimizado]'))
+  OR (NOT (OLD.status = 'realizada' AND NEW.status = 'anulada') AND (NEW.cancelled_by IS NOT OLD.cancelled_by OR NEW.cancelled_at IS NOT OLD.cancelled_at
+      OR (NEW.cancel_reason IS NOT OLD.cancel_reason AND (NEW.cancel_reason IS NOT '[anonimizado]' OR OLD.cancel_reason IS NULL)))))
 BEGIN SELECT RAISE(ABORT, 'avaliacao_imutavel'); END;
 CREATE TRIGGER grad_evaluations_no_delete BEFORE DELETE ON grad_evaluations
 BEGIN SELECT RAISE(ABORT, 'avaliacao_imutavel'); END;

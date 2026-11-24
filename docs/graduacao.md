@@ -65,7 +65,9 @@ O banco garante:
   - avaliações realizadas, canceladas e anuladas não mudam, a não ser na transição de realizada para anulada;
   - notas de critério não mudam nem se apagam, e só entram numa avaliação realizada, até o número de critérios declarado nela;
   - textos livres (observação, justificativa, próximos pontos, motivo, comentário) só podem virar `'[anonimizado]'`, o valor da
-    cópia anonimizada de staging.
+    cópia anonimizada de staging;
+  - no cancelamento e na anulação, quem cancelou (`cancelled_by`) e quando (`cancelled_at`) só se gravam na própria transição.
+    Anonimizar o motivo não libera esses dois campos, e `'[anonimizado]'` não cria motivo onde não havia.
 - **Integridade:** chaves estrangeiras com `RESTRICT`. Sistema com faixas, faixa usada e aluno com trajetória não se apagam.
 - **Isolamento:** cada academia tem o próprio banco (D1). O teste usa dois bancos e confere que nada cruza.
 - **Rollback:** `db/rollbacks/009_graduacao.down.sql` apaga só as tabelas `grad_*`. A graduação antiga, os alunos e o estoque
@@ -112,9 +114,16 @@ O banco garante:
   - a trajetória só muda se o registro entrou, no mesmo batch;
   - duas promoções ao mesmo tempo: uma grava e a outra recebe 409.
   - A tela envia a versão que mostrou (`expected_version`). Se alguém mudou a graduação depois, a resposta é 409.
-- **Idempotência:** a tela gera um `request_id` ao abrir o formulário.
-  - Repetir a requisição devolve o registro já gravado (`replay`).
-  - O mesmo id com outro conteúdo recebe 409.
+- **Idempotência:** a tela gera um `request_id` ao abrir o formulário. Vale para promoção, correção e avaliação nova.
+  - Repetir a requisição com o mesmo conteúdo devolve o registro já gravado (`replay`), sem registro, evento ou versão nova.
+  - O "mesmo conteúdo" é a intenção inteira: na promoção e na correção, trajetória, destino, data efetiva, justificativa e
+    observação; na avaliação, trajetória, situação, data (ou data prevista), avaliador, resultado, textos e notas dos critérios
+    (em qualquer ordem). Também precisa ser a mesma pessoa.
+  - O mesmo id com outro conteúdo, de outra pessoa ou em outra trajetória recebe 409, e nada é gravado.
+  - Duas requisições iguais ao mesmo tempo: a segunda esbarra no índice único do `request_id` ou, se chegou depois de a
+    primeira gravar, na versão da trajetória. Nos dois casos devolve o registro da primeira.
+  - Avaliação criada como agendada e já registrada: repetir a criação devolve a mesma avaliação (avaliador e observações podem
+    ter mudado no registro; a data prevista não).
 - **Confirmação:** a tela mostra o resumo ("Azul 2º grau → Azul 3º grau, em …") antes de gravar.
 - **Sem bloqueio nem promoção automática:**
   - idade, tempo na faixa, número de aulas, frequência e avaliações não bloqueiam nem promovem;
@@ -134,6 +143,10 @@ O banco garante:
 - **A graduação vigente:** passa a ser a corrigida, no mesmo batch.
 - **Regressão:** a correção pode voltar a faixa. Por exemplo, uma promoção lançada por engano volta à graduação anterior; é o
   único caminho para isso.
+- **Data sugerida:** a tela sugere voltar à graduação anterior e, nesse caso, a data efetiva do registro anterior (a data em
+  que o aluno chegou àquela graduação). Escolhendo outra graduação, sugere a data do registro corrigido. A data digitada pela
+  pessoa não é trocada, e a tela não aceita data anterior à do registro anterior (a API também recusa). Cada registro traz o
+  anterior em `prev` (`id` e `effective_date`).
 - **Limite:** só o registro vigente (o último da trajetória) se corrige, e cada registro uma vez. Para consertar um registro
   antigo, com outros registros depois dele, não se corrige por esta ferramenta: ela não reconstrói uma cadeia no meio.
 
@@ -167,6 +180,10 @@ O banco garante:
 
 Filtros: sistema, modalidade, faixa, professor (quem registrou ou o avaliador) e período (padrão: últimos 90 dias). O histórico e
 as avaliações têm listas próprias com filtros e paginação.
+
+**Faixa nas avaliações:** realizada e anulada guardam a faixa do dia da avaliação, e o filtro usa essa. Agendada (e cancelada
+antes de acontecer) ainda não tem faixa gravada, e o filtro usa a faixa **atual** do aluno na trajetória, a mesma da distribuição
+de alunos da tela. Vale no painel (`/api/grad/overview`) e na lista (`/api/grad/evaluations`).
 
 ## 9. API
 
@@ -217,10 +234,14 @@ salto e o resultado. Nunca guardam nomes de aluno, faixa, sistema ou critério, 
 
 ## 11. Testes
 
-- **API:** `tests/graduacao.mjs` (no `npm test`, 103 verificações) cobre:
+- **API:** `tests/graduacao.mjs` (no `npm test`, 147 verificações) cobre:
   - configuração por modalidade e aluno em duas modalidades;
   - promoção normal, salto com e sem justificativa, regressão (API e `CHECK`), data efetiva e idempotência;
   - duas promoções simultâneas (corrida real com barreira no batch);
+  - idempotência em sequência e em corrida para promoção, correção e avaliação: mesma requisição (um registro), mesmo
+    `request_id` com outro conteúdo, outra pessoa ou outra trajetória (409);
+  - filtro de faixa com avaliações agendadas, no painel e na lista;
+  - gatilho de imutabilidade do cancelamento (motivo anonimizado sem mexer em quem e quando);
   - correção vinculada, com o original idêntico;
   - avaliações em todos os estados e ausência de promoção automática por frequência ou avaliação;
   - configuração sem reescrever o histórico, indicadores e filtros, e a ficha;
@@ -228,7 +249,7 @@ salto e o resultado. Nunca guardam nomes de aluno, faixa, sistema ou critério, 
   - integridade, imutabilidade, anonimização, rollback e auditoria;
   - a graduação de jiu-jitsu antiga intacta.
 - **E2E:** `tests/e2e_graduacao.mjs` (`npm run test:e2e:graduacao`), 15 passos: administrador no desktop (1280x800) e professor
-  no celular (390x844).
+  no celular (390x844). A correção confere a data sugerida (a do registro anterior ao voltar, a do corrigido nas outras opções).
 - **Demais suítes:** a matriz de permissões (`tests/permissions.mjs`), o catálogo de auditoria (`tests/audit.mjs`) e a cadeia de
   migrações (schema, backup, banco sintético, reversão e integridade) incluem a 009.
 

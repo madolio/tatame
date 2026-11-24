@@ -405,16 +405,23 @@ async function grdCorrectSheet(rec, btn) {
   const prev = rec.from, rid = grdRid();
   const opts = d.levels.flatMap(l => Array.from({ length: l.degrees + 1 }, (_, g) => ({ id: l.id, g, label: `${l.name}${grdDeg(g)}${l.active ? '' : ' (inativa)'}` })));
   const pre = prev ? opts.findIndex(o => o.id === prev.level_id && o.g === prev.degree) : opts.findIndex(o => o.id === rec.to.level_id && o.g === rec.to.degree);
+  // Voltar à graduação anterior (anular uma promoção lançada por engano): a data sugerida é a do registro anterior (prev), em
+  // que o aluno chegou naquela graduação. Outra graduação: a data do registro corrigido. A data nunca vai antes da anterior.
+  const prevDate = rec.prev && rec.prev.effective_date, isPrev = o => !!(prev && o && o.id === prev.level_id && o.g === prev.degree);
+  const suggest = o => (isPrev(o) && prevDate) || rec.effective_date;
   const w = sheet(`${sheetHead('Corrigir registro de graduação')}<p class="small" style="margin:0 0 8px">${GRD_KIND[rec.kind]}: ${rec.from ? `${grdLabel(rec.from.label, rec.from.degree)} → ` : ''}${grdLabel(rec.to.label, rec.to.degree)} em ${ld(rec.effective_date)}${rec.staff ? ` · ${esc(rec.staff.name)}` : ''}</p>
     <p class="muted small" style="margin:0 0 14px">A correção é um registro novo, ligado a este. O original continua no histórico, marcado como corrigido, e a graduação atual passa a ser a corrigida. Só o administrador corrige, sempre com justificativa.</p>
     <form id="grd-kf" class="stk-form" novalidate><label class="field"><span>Graduação correta *</span><select class="input" name="target">${opts.map((o, i) => crmOpt(String(i), esc(o.label), String(Math.max(0, pre)))).join('')}</select></label>
     ${prev ? `<p class="muted xs">Para anular uma promoção lançada por engano, escolha a graduação anterior (${grdLabel(prev.label, prev.degree)}).</p>` : ''}
-    <label class="field"><span>Data efetiva correta *</span><input class="input" type="date" name="effective_date" value="${rec.effective_date}" max="${S.today}"></label>
+    <label class="field"><span>Data efetiva correta *</span><input class="input" type="date" name="effective_date" value="${suggest(opts[Math.max(0, pre)])}" ${prevDate ? `min="${prevDate}" ` : ''}max="${S.today}"></label>
     <label class="field"><span>Justificativa *</span><textarea class="input" name="justification" rows="2" maxlength="500" autofocus></textarea></label>
     <label class="field"><span>Observação</span><textarea class="input" name="note" rows="2" maxlength="500"></textarea></label>
     <div class="err" id="grd-kf-err" role="alert"></div><button class="btn full danger" type="submit">Registrar correção</button></form>`);
   const f = $('#grd-kf', w), err = $('#grd-kf-err', w), sel = n => f.elements.namedItem(n);
-  f.oninput = () => { err.textContent = ''; };
+  let dateTouched = false;
+  f.oninput = e => { err.textContent = ''; if (e.target === sel('effective_date')) dateTouched = true; };
+  // Trocar a graduação escolhida acompanha a data sugerida, até a pessoa mexer na data ela mesma.
+  sel('target').addEventListener('change', () => { if (!dateTouched) sel('effective_date').value = suggest(opts[+sel('target').value]); });
   f.onsubmit = async e => {
     e.preventDefault();
     const o = opts[+sel('target').value], just = sel('justification').value.trim();

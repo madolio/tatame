@@ -2006,7 +2006,8 @@ const grdEnrOut = e => ({ id: e.id, student: { id: e.student_id, name: e.student
   degree: e.degree, since: e.since, version: e.version, record_id: e.record_id, notes: e.notes,
   recorded_by: e.rec_staff_id ? { id: e.rec_staff_id, name: e.rec_staff_name } : null, created_at: e.created_at, updated_at: e.updated_at });
 const GRD_REC_SELECT = `SELECT r.*, g.modality, g.name system_name, st.name student_name, s.name staff_name, e.record_id current_id,
-    tl.color to_color, tl.color2 to_color2, fl.color from_color, fl.color2 from_color2, (SELECT x.id FROM grad_records x WHERE x.corrects_id = r.id) corrected_by
+    tl.color to_color, tl.color2 to_color2, fl.color from_color, fl.color2 from_color2, (SELECT x.id FROM grad_records x WHERE x.corrects_id = r.id) corrected_by,
+    (SELECT p.effective_date FROM grad_records p WHERE p.id = r.prev_id) prev_date
   FROM grad_records r JOIN grad_enrollments e ON e.id = r.enrollment_id JOIN grad_systems g ON g.id = r.system_id JOIN students st ON st.id = r.student_id
   JOIN grad_levels tl ON tl.id = r.to_level_id LEFT JOIN grad_levels fl ON fl.id = r.from_level_id LEFT JOIN staff s ON s.id = r.staff_id`;
 const grdRecOut = (r, me) => ({ id: r.id, kind: r.kind, enrollment_id: r.enrollment_id, student: { id: r.student_id, name: r.student_name },
@@ -2014,6 +2015,9 @@ const grdRecOut = (r, me) => ({ id: r.id, kind: r.kind, enrollment_id: r.enrollm
   from: r.from_level_id ? { level_id: r.from_level_id, label: r.from_label, degree: r.from_degree, color: r.from_color, color2: r.from_color2 } : null,
   to: { level_id: r.to_level_id, label: r.to_label, degree: r.to_degree, color: r.to_color, color2: r.to_color2 },
   skipped: !!r.skipped, justification: r.justification, note: r.note, effective_date: r.effective_date, corrects_id: r.corrects_id, corrected_by: r.corrected_by || null,
+  // Registro vigente antes deste (a graduação de "from") e a data efetiva dele: a tela de correção sugere essa data ao voltar
+  // para a graduação anterior e não deixa escolher data antes dela (a API recusa).
+  prev: r.prev_id ? { id: r.prev_id, effective_date: r.prev_date } : null,
   current: r.current_id === r.id, staff: r.staff_id ? { id: r.staff_id, name: r.staff_name } : null, created_at: r.created_at,
   can_correct: me.role === 'admin' && r.current_id === r.id && !r.corrected_by });
 const GRD_EVAL_SELECT = `SELECT v.*, g.modality, g.name system_name, st.name student_name, ev.name evaluator_name, cb.name created_by_name, xb.name cancelled_by_name,
@@ -2072,6 +2076,28 @@ async function grdScores(db, systemId, raw) {
     out.push({ criterion_id: id, name: c.name, score, comment });
   }
   return out;
+}
+// Faixa de uma avaliação para os filtros: a registrada nela (realizada/anulada: a graduação do aluno naquele dia) ou, se a
+// avaliação ainda não tem faixa (agendada, ou cancelada antes de acontecer), a faixa ATUAL da trajetória. Sem isso, o filtro
+// por faixa escondia todas as agendadas (level_id NULL), enquanto a distribuição de alunos da mesma tela usa a faixa atual.
+const GRD_EVAL_LEVEL = 'coalesce(v.level_id, (SELECT ge.level_id FROM grad_enrollments ge WHERE ge.id = v.enrollment_id))';
+// Intenção de uma avaliação nova, para comparar a repetição de um request_id com o que foi gravado. Só normaliza (sem
+// consultar o banco nem validar): a validação de verdade continua na gravação. Notas: critérios com nota ou comentário.
+const grdTxt = v => (typeof v === 'string' && v.trim()) ? v.trim() : null;
+const grdNum = v => v === undefined || v === null || v === '' ? null : Number(v);
+const grdScoreKey = items => (Array.isArray(items) ? items : []).map(x => x && typeof x === 'object' ? [String(x.criterion_id ?? ''), grdNum(x.score), grdTxt(x.comment)] : ['', null, null])
+  .filter(([, s, c]) => s !== null || c !== null).map(x => JSON.stringify(x)).sort().join('|');
+function grdEvalIntent(b, status, meId) {
+  return status === 'agendada'
+    ? ['agendada', grdTxt(b.scheduled_for), grdTxt(b.evaluator_id), grdTxt(b.notes)]
+    : ['realizada', grdTxt(b.date) || todayStr(), grdTxt(b.evaluator_id) || meId, grdTxt(b.result), grdTxt(b.notes), grdTxt(b.next_steps), grdScoreKey(b.scores)];
+}
+// Compara com a avaliação gravada como ela NASCEU. Criada agendada (scheduled_for preenchido): a data prevista; avaliador e
+// observações também, enquanto ninguém registrou o resultado (registrar troca os dois, e a repetição continua sendo a mesma).
+function grdEvalSame(want, v) {
+  if (want[0] === 'agendada') return v.scheduled_for !== null && v.scheduled_for === want[1]
+    && (v.recorded_at !== null || ((v.evaluator_id ?? null) === want[2] && (v.notes ?? null) === want[3]));
+  return v.scheduled_for === null && JSON.stringify(want) === JSON.stringify(['realizada', v.date, v.evaluator_id, v.result, v.notes, v.next_steps, grdScoreKey(JSON.parse(v.scores_json || '[]'))]);
 }
 const grdUnique = e => { const s = String(e && (e.message || e)); return /UNIQUE/i.test(s) ? s : null; };
 const grdTrig = e => { const s = String(e && (e.message || e)); return /graduacao_|registro_graduacao|avaliacao_imutavel/.test(s) ? s : null; };
@@ -3596,6 +3622,14 @@ async function route(req, env, url, ctx) {
       }
       return json({ system: await grdSystemFull(db, cur.system_id) });
     }
+    // Repetição de um request_id de registro (promoção, correção): se já existe, tem que ser do mesmo autor e da mesma intenção
+    // (same); aí devolve o registro e a trajetória como estão. Outro autor ou outro conteúdo: 409, nada gravado.
+    const grdReplayRec = async (rid, same) => {
+      const r = await first(db, `${GRD_REC_SELECT} WHERE r.request_id = ?`, rid);
+      if (!r) return null;
+      if (r.staff_id !== me.id || !same(r)) throw new HttpError(409, 'Esta requisição já foi usada para outro registro.');
+      return json({ record: grdRecOut(r, me), enrollment: grdEnrOut(await first(db, `${GRD_ENR_SELECT} WHERE e.id = ?`, r.enrollment_id)), replay: true });
+    };
     // ----- trajetórias (aluno em um sistema) -----
     // Inclui o aluno num sistema com a graduação que ele já tem (registro 'inicial'). Pode ser qualquer faixa ativa: é o ponto
     // de partida (aluno que chega de outra academia), não uma promoção.
@@ -3659,11 +3693,13 @@ async function route(req, env, url, ctx) {
     if ((m = path.match(/^\/api\/grad\/enrollments\/([0-9a-f-]{36})\/promote$/)) && method === 'POST') {
       const eid = m[1], b = await body(), rid = grdRid(b);
       const t = { level_id: idOf(b.level_id, 'Nova faixa', true), degree: int(b.degree ?? 0, 0, 10, 'Novo grau') ?? 0 };
-      const done = await first(db, `${GRD_REC_SELECT} WHERE r.request_id = ?`, rid);
-      if (done) {
-        if (done.kind !== 'promocao' || done.enrollment_id !== eid || done.to_level_id !== t.level_id || done.to_degree !== t.degree || done.staff_id !== me.id) throw new HttpError(409, 'Esta requisição já foi usada para outro registro.');
-        return json({ record: grdRecOut(done, me), enrollment: grdEnrOut(await first(db, `${GRD_ENR_SELECT} WHERE e.id = ?`, eid)), replay: true });
-      }
+      // A intenção inteira (destino, data, justificativa, observação) é lida ANTES de olhar o request_id: repetir a requisição
+      // devolve o registro já gravado; o mesmo request_id com outro conteúdo é 409 (nunca devolve um registro que não é o pedido).
+      const when = date(b.effective_date || todayStr(), 'Data efetiva', true);
+      const note = str(b.note, { max: 500, field: 'Observação' }) || null, justIn = str(b.justification, { max: 500, field: 'Justificativa' }) || null;
+      const replay = () => grdReplayRec(rid, r => r.kind === 'promocao' && r.enrollment_id === eid && r.to_level_id === t.level_id && r.to_degree === t.degree
+        && r.effective_date === when && (r.justification ?? null) === justIn && (r.note ?? null) === note);
+      const done = await replay(); if (done) return done;
       const e = await first(db, `${GRD_ENR_SELECT} WHERE e.id = ?`, eid);
       if (!e) throw new HttpError(404, 'Trajetória não encontrada.');
       if (!e.system_active) throw new HttpError(409, 'Sistema inativo: reative antes de registrar promoções.');
@@ -3681,9 +3717,8 @@ async function route(req, env, url, ctx) {
       const skipped = step.steps > 1;
       const justification = str(b.justification, { min: skipped ? 5 : 0, max: 500, field: 'Justificativa' }) || null;
       if (skipped && !justification) bad(`Esta promoção pula ${step.steps - 1} etapa(s) da sequência: a justificativa é obrigatória.`);
-      const when = date(b.effective_date || todayStr(), 'Data efetiva', true);
       if (when < e.since) bad('A data efetiva não pode ser anterior à graduação atual.');
-      const note = str(b.note, { max: 500, field: 'Observação' }) || null, recId = uuid(), alive = 'EXISTS (SELECT 1 FROM grad_records WHERE id = ?)';
+      const recId = uuid(), alive = 'EXISTS (SELECT 1 FROM grad_records WHERE id = ?)';
       const stmts = [
         db.prepare(`INSERT INTO grad_records (id, enrollment_id, student_id, system_id, kind, from_level_id, from_degree, from_label, from_position, to_level_id, to_degree, to_label, to_position,
               skipped, justification, note, effective_date, prev_id, request_id, staff_id)
@@ -3697,12 +3732,12 @@ async function route(req, env, url, ctx) {
         audit(db, 'grad_promoted', { actor: me.id, target: ['student', e.student_id], detail: { sistema: e.system_id, trajetoria: eid, registro: recId, etapas: step.steps, salto: skipped } },
           { where: alive, params: [recId] })
       ];
+      // Duas requisições iguais ao mesmo tempo: a segunda esbarra no índice único do request_id (UNIQUE) ou, se chegou depois
+      // de a primeira gravar, na versão (nada inserido). Nos dois casos ela devolve o registro da primeira, sem gravar outro.
       let res;
       try { res = await db.batch(stmts); }
-      catch (x) {
-        if (grdUnique(x)) { const again = await first(db, `${GRD_REC_SELECT} WHERE r.request_id = ?`, rid); if (again && again.staff_id === me.id && again.enrollment_id === eid) return json({ record: grdRecOut(again, me), enrollment: grdEnrOut(await first(db, `${GRD_ENR_SELECT} WHERE e.id = ?`, eid)), replay: true }); }
-        throw x;
-      }
+      catch (x) { if (grdUnique(x)) { const again = await replay(); if (again) return again; } throw x; }
+      if (res[0].meta?.changes !== 1) { const again = await replay(); if (again) return again; }
       if (res[0].meta?.changes !== 1) throw new HttpError(409, 'A graduação deste aluno ou a configuração do sistema mudou enquanto você registrava (outra promoção ao mesmo tempo?). Confira e tente de novo.');
       return json({ record: grdRecOut(await first(db, `${GRD_REC_SELECT} WHERE r.id = ?`, recId), me), enrollment: grdEnrOut(await first(db, `${GRD_ENR_SELECT} WHERE e.id = ?`, eid)) }, 201);
     }
@@ -3715,23 +3750,26 @@ async function route(req, env, url, ctx) {
       const oid = m[1], b = await body(), rid = grdRid(b);
       const o = await first(db, `${GRD_REC_SELECT} WHERE r.id = ?`, oid);
       if (!o) throw new HttpError(404, 'Registro de graduação não encontrado.');
-      const done = await first(db, `${GRD_REC_SELECT} WHERE r.request_id = ?`, rid);
-      if (done) { if (done.corrects_id !== oid || done.staff_id !== me.id) throw new HttpError(409, 'Esta requisição já foi usada para outro registro.'); return json({ record: grdRecOut(done, me), enrollment: grdEnrOut(await first(db, `${GRD_ENR_SELECT} WHERE e.id = ?`, done.enrollment_id)), replay: true }); }
+      const t = { level_id: idOf(b.level_id, 'Faixa correta', true), degree: int(b.degree ?? 0, 0, 10, 'Grau correto') ?? 0 };
+      const justification = str(b.justification, { min: 5, max: 500, field: 'Justificativa da correção', required: true });
+      const when = date(b.effective_date, 'Data efetiva correta', true), note = str(b.note, { max: 500, field: 'Observação' }) || null;
+      // Como na promoção: mesmo request_id + mesmo conteúdo = devolve a correção já gravada; conteúdo diferente = 409. Vem antes
+      // de "já foi corrigido": a repetição da correção que corrigiu este registro é a própria correção, não um erro.
+      const replay = () => grdReplayRec(rid, r => r.kind === 'correcao' && r.corrects_id === oid && r.to_level_id === t.level_id && r.to_degree === t.degree
+        && r.effective_date === when && (r.justification ?? null) === justification && (r.note ?? null) === note);
+      const done = await replay(); if (done) return done;
       if (o.corrected_by) throw new HttpError(409, 'Este registro já foi corrigido.');
       if (o.current_id !== oid) throw new HttpError(409, 'Só o registro vigente (o último da trajetória) pode ser corrigido.');
       const e = await first(db, `${GRD_ENR_SELECT} WHERE e.id = ?`, o.enrollment_id);
-      const t = { level_id: idOf(b.level_id, 'Faixa correta', true), degree: int(b.degree ?? 0, 0, 10, 'Grau correto') ?? 0 };
       const tl = await first(db, 'SELECT * FROM grad_levels WHERE id = ?', t.level_id);
       if (!tl || tl.system_id !== e.system_id) bad('A faixa não é deste sistema.');
       if (t.degree > tl.degrees) bad(`A faixa ${tl.name} tem ${tl.degrees} grau(s).`);
-      const justification = str(b.justification, { min: 5, max: 500, field: 'Justificativa da correção', required: true });
-      const when = date(b.effective_date, 'Data efetiva correta', true);
       const prev = o.prev_id ? await first(db, 'SELECT effective_date FROM grad_records WHERE id = ?', o.prev_id) : null;
       if (prev && when < prev.effective_date) bad('A data não pode ser anterior à graduação que vinha antes deste registro.');
       if (t.level_id === o.to_level_id && t.degree === o.to_degree && when === o.effective_date) bad('Nada a corrigir: a graduação e a data são as mesmas do registro.');
       const expected = b.expected_version === undefined || b.expected_version === null ? e.version : int(b.expected_version, 1, 1e9, 'Versão');
       if (expected !== e.version) throw new HttpError(409, 'A graduação deste aluno mudou depois que você abriu a tela. Confira e tente de novo.');
-      const note = str(b.note, { max: 500, field: 'Observação' }) || null, recId = uuid(), alive = 'EXISTS (SELECT 1 FROM grad_records WHERE id = ?)';
+      const recId = uuid(), alive = 'EXISTS (SELECT 1 FROM grad_records WHERE id = ?)';
       const stmts = [
         db.prepare(`INSERT INTO grad_records (id, enrollment_id, student_id, system_id, kind, from_level_id, from_degree, from_label, from_position, to_level_id, to_degree, to_label, to_position,
               justification, note, effective_date, prev_id, corrects_id, request_id, staff_id)
@@ -3745,8 +3783,12 @@ async function route(req, env, url, ctx) {
       ];
       let res;
       try { res = await db.batch(stmts); }
-      catch (x) { if (grdUnique(x)) throw new HttpError(409, 'Este registro já foi corrigido.'); throw x; }
-      if (res[0].meta?.changes !== 1) throw new HttpError(409, 'A graduação deste aluno mudou enquanto você corrigia. Recarregue e tente de novo.');
+      catch (x) { if (grdUnique(x)) { const again = await replay(); if (again) return again; throw new HttpError(409, 'Este registro já foi corrigido.'); } throw x; }
+      if (res[0].meta?.changes !== 1) {
+        const again = await replay(); if (again) return again;
+        if (await first(db, 'SELECT 1 x FROM grad_records WHERE corrects_id = ?', oid)) throw new HttpError(409, 'Este registro já foi corrigido.');
+        throw new HttpError(409, 'A graduação deste aluno mudou enquanto você corrigia. Recarregue e tente de novo.');
+      }
       return json({ record: grdRecOut(await first(db, `${GRD_REC_SELECT} WHERE r.id = ?`, recId), me), enrollment: grdEnrOut(await first(db, `${GRD_ENR_SELECT} WHERE e.id = ?`, e.id)) }, 201);
     }
     // Histórico de graduações com filtros (modalidade/sistema, faixa de destino, responsável, aluno, tipo, período da data efetiva).
@@ -3768,7 +3810,7 @@ async function route(req, env, url, ctx) {
     if (path === '/api/grad/evaluations' && method === 'GET') {
       const q = url.searchParams, w = [], p = [];
       const idf = (k, col, field) => { const v = idOf(q.get(k), field); if (v) { w.push(`${col} = ?`); p.push(v); } };
-      idf('system', 'v.system_id', 'Sistema'); idf('staff', 'v.evaluator_id', 'Avaliador'); idf('student', 'v.student_id', 'Aluno'); idf('level', 'v.level_id', 'Faixa');
+      idf('system', 'v.system_id', 'Sistema'); idf('staff', 'v.evaluator_id', 'Avaliador'); idf('student', 'v.student_id', 'Aluno'); idf('level', GRD_EVAL_LEVEL, 'Faixa');
       const mod = str(q.get('modality'), { max: 40, field: 'Modalidade' }); if (mod) { w.push('g.modality = ? COLLATE NOCASE'); p.push(mod); }
       const st = oneOf(q.get('status'), GRD_EVAL_STATUS, 'Situação', null); if (st) { w.push('v.status = ?'); p.push(st); }
       const result = oneOf(q.get('result'), GRD_RESULTS, 'Resultado', null); if (result) { w.push('v.result = ?'); p.push(result); }
@@ -3796,8 +3838,16 @@ async function route(req, env, url, ctx) {
     if (path === '/api/grad/evaluations' && method === 'POST') {
       const b = await body(), rid = grdRid(b), eid = idOf(b.enrollment_id, 'Trajetória', true);
       const status = oneOf(b.status, ['agendada', 'realizada'], 'Situação', 'realizada');
-      const done = await first(db, `${GRD_EVAL_SELECT} WHERE v.request_id = ?`, rid);
-      if (done) { if (done.enrollment_id !== eid || done.created_by !== me.id) throw new HttpError(409, 'Esta requisição já foi usada para outra avaliação.'); return json({ evaluation: grdEvalOut(done, me), replay: true }); }
+      // Idempotência: a intenção (trajetória, situação, datas, avaliador, resultado, textos e notas) é comparada com a avaliação
+      // já gravada com este request_id; igual = devolve a gravada, diferente = 409. Duas iguais ao mesmo tempo: o índice único
+      // do request_id barra a segunda, que devolve a primeira.
+      const want = grdEvalIntent(b, status, me.id), replay = async () => {
+        const v = await first(db, `${GRD_EVAL_SELECT} WHERE v.request_id = ?`, rid);
+        if (!v) return null;
+        if (v.enrollment_id !== eid || v.created_by !== me.id || !grdEvalSame(want, v)) throw new HttpError(409, 'Esta requisição já foi usada para outra avaliação.');
+        return json({ evaluation: grdEvalOut(v, me), replay: true });
+      };
+      const done = await replay(); if (done) return done;
       const e = await first(db, `${GRD_ENR_SELECT} WHERE e.id = ?`, eid);
       if (!e) throw new HttpError(404, 'Trajetória não encontrada.');
       if (!e.system_active) throw new HttpError(409, 'Sistema inativo: reative antes de registrar avaliações.');
@@ -3825,7 +3875,7 @@ async function route(req, env, url, ctx) {
         res = await db.batch([ins, ...(f ? scoreStmts(vid, f.scores) : []),
           audit(db, 'grad_evaluation_saved', { actor: me.id, target: ['student', e.student_id], detail: { sistema: e.system_id, avaliacao: vid, situacao: status, resultado: f ? f.result : null, criterios: f ? f.scores.length : 0 } },
             { where: alive, params: [vid] })]);
-      } catch (x) { if (grdUnique(x)) { const again = await first(db, `${GRD_EVAL_SELECT} WHERE v.request_id = ?`, rid); if (again && again.created_by === me.id) return json({ evaluation: grdEvalOut(again, me), replay: true }); } throw x; }
+      } catch (x) { if (grdUnique(x)) { const again = await replay(); if (again) return again; } throw x; }
       if (res[0].meta?.changes !== 1) throw new HttpError(409, 'O sistema mudou enquanto você registrava. Recarregue e tente de novo.');
       return json({ evaluation: grdEvalOut(await first(db, `${GRD_EVAL_SELECT} WHERE v.id = ?`, vid), me) }, 201);
     }
@@ -3875,7 +3925,7 @@ async function route(req, env, url, ctx) {
       const G = gw.length ? ' AND ' + gw.join(' AND ') : '';
       const rw = [...(level ? ['r.to_level_id = ?'] : []), ...(staff ? ['r.staff_id = ?'] : [])], rp = [...(level ? [level] : []), ...(staff ? [staff] : [])];
       const R = rw.length ? ' AND ' + rw.join(' AND ') : '';
-      const vw = [...(level ? ['v.level_id = ?'] : []), ...(staff ? ['v.evaluator_id = ?'] : [])], vp = rp;
+      const vw = [...(level ? [`${GRD_EVAL_LEVEL} = ?`] : []), ...(staff ? ['v.evaluator_id = ?'] : [])], vp = rp;
       const V = vw.length ? ' AND ' + vw.join(' AND ') : '';
       const today = todayStr();
       const [dist, recK, recent, evK, pend, pendK] = await Promise.all([
