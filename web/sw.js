@@ -7,7 +7,7 @@
 //  3. Sem conexão, uma navegação cai em /offline.html (o app depende da API para mostrar dados).
 // Mudou a lista de arquivos ou a lógica? Suba VERSION: os caches antigos DA EQUIPE (tatame-pwa-*) são apagados na ativação;
 // os do portal (tatame-aluno-*) são do /aluno/sw.js e ficam.
-const VERSION = 'tatame-pwa-4';   // 3: telas do CRM (crm.css, crm.js); 4: funil e histórico do CRM (CRM-04)
+const VERSION = 'tatame-pwa-5';   // 3: telas do CRM (crm.css, crm.js); 4: funil e histórico do CRM (CRM-04); 5: tarefas do CRM (CRM-05)
 const SHELL = ['/', '/app.css', '/app.js', '/charts.js', '/agenda.css', '/agenda.js', '/crm.css', '/crm.js', '/pwa.css', '/pwa.js', '/offline.html', '/manifest.webmanifest',
   '/icon.svg', '/icons/icon-192.png', '/icons/icon-512.png', '/icons/apple-touch-icon.png'];
 

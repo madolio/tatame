@@ -1,4 +1,5 @@
-/* TATAME — CRM, telas (CRM-03): subabas Interessados e Acompanhamento de Alunos (decisão D2) e a ficha do interessado.
+/* TATAME — CRM, telas (CRM-03 a CRM-05): subabas Interessados e Acompanhamento de Alunos (decisão D2), a ficha do interessado,
+   o funil e o histórico (CRM-04) e as tarefas (CRM-05: central, fichas e resumo no Painel).
    Carregado depois de app.js e usa o mesmo escopo (S, api, sheet, render, VIEWS, ACT...). Toda regra é do servidor
    (/api/crm/*, docs/crm.md): validação, permissão, duplicidade e paginação. A tela só exibe, avisa e envia.
    Nada aqui grava presença, cria aluno ou converte interessado. */
@@ -234,8 +235,8 @@ function crmBindList() {
   }
 }
 
-const crmTop = tab => `<div class="top"><div><h1>Alunos</h1><div class="sub">${tab === 'interessados' ? 'Quem procurou a academia para treinar' : 'Acompanhamento de quem já treina'}</div></div>
-  ${tab === 'interessados' ? `<button class="btn ghost sm" data-act="crm-new">${I('plus', 15)} Novo interessado</button>` : ''}</div>`;
+const crmTop = tab => `<div class="top"><div><h1>Alunos</h1><div class="sub">${tab === 'interessados' ? 'Quem procurou a academia para treinar' : 'Tarefas e retornos de interessados e alunos'}</div></div>
+  ${tab === 'interessados' ? `<button class="btn ghost sm" data-act="crm-new">${I('plus', 15)} Novo interessado</button>` : `<button class="btn ghost sm" data-act="crm-tk-new">${I('plus', 15)} Nova tarefa</button>`}</div>`;
 
 // #interessados = lista; #interessados/funil = funil (CRM-04). Ao entrar, lista e contadores vêm sempre do servidor.
 VIEWS.interessados = sub => {
@@ -247,17 +248,6 @@ VIEWS.interessados = sub => {
   return {
     html: `${crmTop('interessados')}${alunosTabs('interessados')}<div class="tab-body">${crmToolbar()}<div id="crm-results" aria-busy="${crmBusy()}">${mode === 'funil' ? crmFunnelHtml() : crmResults()}</div></div>`,
     after: crmBindList
-  };
-};
-
-// Ainda sem funções próprias (retornos e tarefas de alunos vêm depois). Só aponta para o que já existe: o filtro de ausência,
-// calculado pelas presenças confirmadas na chamada.
-VIEWS.acompanhamento = () => {
-  const risk = S.dashboard.risk_list.length;
-  return {
-    html: `${crmTop('acompanhamento')}${alunosTabs('acompanhamento')}<div class="tab-body"><div class="card empty crm-soon"><b>Acompanhamento dos alunos</b>
-      Aqui vão ficar os retornos e as tarefas de acompanhamento de quem já treina, como o contato com quem parou de vir. Esta parte ainda está em construção: nada é registrado por aqui.
-      <div class="crm-empty-act">${risk ? `<a class="btn ghost sm" href="#alunos" data-act="filter-risk">Ver ${risk} aluno${risk === 1 ? '' : 's'} sem treinar há 14+ dias</a>` : '<span class="muted xs">Todos os alunos ativos treinaram nas últimas duas semanas.</span>'}</div></div></div>`
   };
 };
 
@@ -419,6 +409,7 @@ VIEWS.interessado = id => {
     ${note}
     <div class="crm-detail"><div class="crm-detail-main">
       ${!l.archived && l.status === 'aberto' ? crmStepsHtml(l) : ''}
+      ${crmBoxSection('lead', l.id, !l.archived && l.status !== 'convertido', l.status === 'convertido' ? 'Já é aluno: as tarefas novas ficam na ficha do aluno.' : l.archived ? 'Arquivado: restaure para criar ou alterar tarefas.' : '')}
       <section class="crm-hist-sec" aria-label="Histórico de interações"><div class="section-title"><h2>Histórico</h2>
         ${canLog ? `<button class="btn sm" data-act="crm-int-new">${I('plus', 15)} Registrar interação</button>` : ''}</div>
         <div id="crm-hist" aria-busy="${!!(CRM.hist && CRM.hist.loading)}">${crmHistHtml()}</div></section>
@@ -696,6 +687,7 @@ Object.assign(ACT, {
     if (r) { CRM.detail = { ...CRM.detail, lead: r.lead }; render(); }
     else crmLoadDetail(l.id);   // recusado (409/404): a ficha volta a mostrar o que está no servidor
     crmLoadHist();              // arquivado não edita o histórico: as permissões de cada registro mudam
+    if (TK.box) crmBoxLoad();   // nem as tarefas
   },
   'crm-more': () => {
     const n0 = CRM.items.length;
@@ -705,4 +697,303 @@ Object.assign(ACT, {
   'crm-retry': () => crmReload(),
   'crm-clear': () => { CRM.f = crmNoFilter(); CRM.stale = true; render(); },
   'crm-detail-retry': () => { CRM.detailErr = ''; render(); }
+});
+
+// =====================================================================
+// CRM-05: tarefas e lembretes. Central em Alunos › Acompanhamento, tarefas nas fichas do interessado e do aluno e resumo no
+// Painel. Toda regra é do servidor (/api/crm/tasks): permissão, autoria e prazo, validação e o que está atrasado (fuso da
+// academia). Tarefa é gestão interna do próximo contato: não é presença, não é aula e não aparece no histórico oficial.
+// =====================================================================
+const CRM_TK_ST = [['atrasadas', 'Atrasadas'], ['hoje', 'Hoje'], ['proximas', 'Próximas'], ['pendentes', 'Pendentes'], ['concluidas', 'Concluídas']];
+const CRM_TK_EMPTY = { atrasadas: 'Nenhuma tarefa atrasada', hoje: 'Nada para hoje', proximas: 'Nenhuma tarefa nas próximas datas', pendentes: 'Nenhuma tarefa pendente', concluidas: 'Nenhuma tarefa concluída' };
+const CRM_TK_PER = { '': 'Qualquer data', '7': 'Próximos 7 dias', '30': 'Próximos 30 dias', '-30': 'Últimos 30 dias' };
+const TK = {
+  f: { who: 'eu', assignee: '', status: 'pendentes', period: '', q: '' },
+  items: [], counts: null, next: null, loaded: false, loading: false, more: false, error: '', seq: 0, stale: true, qt: 0,
+  box: null,    // tarefas da ficha aberta: { key: 'lead:<id>' | 'student:<id>', items, ... }
+  dash: null    // resumo do Painel (tarefas da própria pessoa)
+};
+// Ao trocar de tela (app.js, hashchange), tudo volta a vir do servidor na próxima vez.
+function crmOnNav() { TK.box = null; TK.dash = null; TK.stale = true; }
+
+// ---------- vencimento ----------
+function crmTkWhen(d, time) {
+  const n = dayDiff(d);   // positivo = passou
+  const day = n === 0 ? 'hoje' : n === -1 ? 'amanhã' : n === 1 ? 'ontem' : n < 0 && n > -7 ? WD[pd(d).getDay()] : `${sd(d)}${d.slice(0, 4) !== S.today.slice(0, 4) ? ` de ${d.slice(0, 4)}` : ''}`;
+  return `${day}${time ? ` às ${time}` : ''}`;
+}
+const crmTkDue = t => t.done ? `Concluída ${crmWhen(t.done_at)}` : t.overdue ? `Atrasada · ${crmTkWhen(t.due_date, t.due_time)}` : cap(crmTkWhen(t.due_date, t.due_time));
+const crmTkHref = g => g.type === 'lead' ? `#interessado/${g.id}` : `#aluno/${g.id}`;
+// Ficha da tarefa (na própria ficha não se repete; na do aluno, as tarefas de quando ele era interessado levam à ficha antiga).
+function crmTkTarget(t, ctx) {
+  const g = t.target;
+  if (ctx && ctx.type === g.type && ctx.id === g.id) return '';
+  const kind = g.type === 'lead' ? (ctx && ctx.type === 'student' ? 'quando era interessado' : 'interessado') : 'aluno';
+  return `<a class="crm-tk-who" href="${crmTkHref(g)}"><span class="ellipsis">${esc(g.name)}</span><span class="muted crm-tk-kind">· ${kind}</span></a>`;
+}
+// Linha: concluir com um toque (o círculo), abrir a tarefa (o título) e ir para a ficha (o nome).
+function crmTkRow(t, ctx = null) {
+  const st = t.overdue ? ' late' : t.today && !t.done ? ' hoje' : '';
+  return `<div class="item crm-tk${t.overdue ? ' late' : ''}${t.done ? ' done' : ''}" data-id="${t.id}">
+    ${t.done ? `<span class="crm-tk-check on" title="Concluída">${I('check', 14)}</span>`
+      : `<button class="crm-tk-check" data-act="crm-tk-done" data-id="${t.id}"${t.can.complete ? '' : ' disabled'} aria-label="Concluir: ${esc(t.title)}" title="${t.can.complete ? 'Concluir' : 'Só o responsável, quem criou ou o administrador conclui'}">${I('check', 14)}</button>`}
+    <div class="crm-tk-body"><button class="crm-tk-title" data-act="crm-tk-open" data-id="${t.id}">${esc(t.title)}</button>
+      <div class="crm-tk-meta"><span class="crm-due${st}">${crmTkDue(t)}</span>${crmTkTarget(t, ctx)}<span class="crm-tk-as">${t.assignee ? (t.assignee.id === S.me.id ? 'Você' : esc(t.assignee.name)) : 'Sem responsável'}</span></div></div></div>`;
+}
+
+// ---------- central (Alunos › Acompanhamento) ----------
+function crmTkQuery(offset) {
+  const f = TK.f, p = new URLSearchParams({ status: f.status, limit: '30' });
+  if (f.who === 'eu') p.set('assignee', 'eu'); else if (f.assignee) p.set('assignee', f.assignee);
+  if (f.period) { const n = +f.period; p.set('from', n > 0 ? S.today : crmAddDays(S.today, n)); p.set('to', n > 0 ? crmAddDays(S.today, n) : S.today); }
+  if (f.q.trim()) p.set('q', f.q.trim());
+  if (offset) p.set('offset', String(offset));
+  return '/api/crm/tasks?' + p;
+}
+async function crmTkLoad(more = false) {
+  if (more && (TK.next == null || TK.loading || TK.more)) return;
+  const seq = more ? TK.seq : ++TK.seq;
+  if (more) TK.more = true; else { TK.loading = true; TK.more = false; TK.stale = false; }
+  let r = null, error = '';
+  try { r = await api('GET', crmTkQuery(more ? TK.next : 0)); }
+  catch (e) {
+    if (e.status === 401) { if (seq === TK.seq) { TK.loading = TK.more = false; TK.stale = true; } return; }
+    error = e.message;
+  }
+  if (seq !== TK.seq) return;   // filtro mudou no meio: vale a consulta mais nova
+  if (more) TK.more = false; else TK.loading = false;
+  if (r) {
+    if (more) { const seen = new Set(TK.items.map(i => i.id)); TK.items = TK.items.concat(r.items.filter(i => !seen.has(i.id))); } else TK.items = r.items;
+    TK.next = r.next_offset; TK.counts = r.counts; TK.loaded = true; TK.error = '';
+  } else if (more) toast(error, 'error');
+  else { TK.error = error; TK.loaded = false; TK.items = []; TK.next = null; }
+  crmTkPaint();
+}
+function crmTkReload() { crmTkLoad(false); crmTkPaint(); }
+function crmTkPaint() {
+  const b = $('#crm-tk-results'); if (b) { b.innerHTML = crmTkResults(); b.setAttribute('aria-busy', String(TK.loading)); }
+  const c = $('#crm-tk-chips'); if (c) c.innerHTML = crmTkChips();
+}
+function crmTkChips() {
+  const c = TK.counts || {};
+  return `<div class="chips crm-tk-chips" role="group" aria-label="Situação">${CRM_TK_ST.map(([k, l]) => `<button class="chip${TK.f.status === k ? ' on' : ''}${k === 'atrasadas' && c.atrasadas ? ' late' : ''}" data-act="crm-tk-st" data-id="${k}" aria-pressed="${TK.f.status === k}">${l}${c[k] != null ? ` <span class="muted num">${c[k]}</span>` : ''}</button>`).join('')}</div>`;
+}
+function crmTkResults() {
+  if (TK.error) return `<div class="card empty"><b>Não foi possível carregar as tarefas</b>${esc(TK.error)}<div class="crm-empty-act"><button class="btn ghost sm" data-act="crm-tk-retry">Tentar de novo</button></div></div>`;
+  if (!TK.loaded) return `<div class="crm-skel">${'<div class="skeleton"></div>'.repeat(4)}</div>`;
+  const filtered = !!(TK.f.q.trim() || TK.f.period || TK.f.assignee);
+  if (!TK.items.length) return `<div class="card empty crm-tk-empty"><b>${CRM_TK_EMPTY[TK.f.status]}${TK.f.who === 'eu' ? ' com você' : ''}</b>${filtered ? 'Mude a busca ou os filtros para ver outras tarefas.' : 'Crie tarefas pelo botão Nova tarefa ou pela ficha de um interessado ou aluno.'}</div>`;
+  return `<div class="list crm-tk-list" id="crm-tk-list">${TK.items.map(t => crmTkRow(t)).join('')}</div>
+    ${TK.next != null ? `<div class="crm-more"><button class="btn ghost${TK.more ? ' loading' : ''}" data-act="crm-tk-more">Carregar mais</button></div>` : ''}`;
+}
+function crmTkToolbar() {
+  const f = TK.f, others = S.staff.filter(s => s.id !== S.me.id);
+  return `<div class="crm-toolbar crm-tk-tools">
+    <div class="seg crm-tk-seg" role="group" aria-label="De quem são as tarefas">
+      <button type="button" data-act="crm-tk-who" data-v="eu" class="${f.who === 'eu' ? 'on' : ''}" aria-pressed="${f.who === 'eu'}">Minhas tarefas</button>
+      <button type="button" data-act="crm-tk-who" data-v="equipe" class="${f.who === 'equipe' ? 'on' : ''}" aria-pressed="${f.who === 'equipe'}">Toda a equipe</button></div>
+    <div id="crm-tk-chips">${crmTkChips()}</div>
+    <label class="search">${I('search', 15)}<input class="input" id="crm-tk-q" maxlength="80" placeholder="Título ou nome" value="${esc(f.q)}" aria-label="Buscar tarefa pelo título ou pelo nome do interessado ou aluno" autocomplete="off" enterkeyhint="search"></label>
+    <div class="crm-filters">
+      <select class="input" id="crm-tk-period" aria-label="Período do vencimento">${Object.entries(CRM_TK_PER).map(([k, l]) => crmOpt(k, l, f.period)).join('')}</select>
+      ${f.who === 'equipe' ? `<select class="input" id="crm-tk-assignee" aria-label="Responsável">${crmOpt('', 'Qualquer pessoa', f.assignee)}${crmOpt(S.me.id, 'Você', f.assignee)}${others.map(s => crmOpt(s.id, esc(s.name) + (s.active ? '' : ' (inativo)'), f.assignee)).join('')}</select>` : ''}
+    </div></div>`;
+}
+function crmTkBind() {
+  const qi = $('#crm-tk-q');
+  qi.oninput = () => { TK.f.q = qi.value; clearTimeout(TK.qt); TK.qt = setTimeout(crmTkReload, 350); };
+  qi.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); clearTimeout(TK.qt); crmTkReload(); } };
+  const per = $('#crm-tk-period'); per.onchange = () => { TK.f.period = per.value; crmTkReload(); };
+  const as = $('#crm-tk-assignee'); if (as) as.onchange = () => { TK.f.assignee = as.value; crmTkReload(); };
+}
+VIEWS.acompanhamento = () => {
+  if (TK.stale && !TK.loading) crmTkLoad(false);
+  const risk = S.dashboard.risk_list.length;
+  return {
+    html: `${crmTop('acompanhamento')}${alunosTabs('acompanhamento')}<div class="tab-body">${crmTkToolbar()}<div id="crm-tk-results" aria-busy="${TK.loading}">${crmTkResults()}</div>
+      <p class="muted small crm-tk-risk">${risk ? `<a class="link" href="#alunos" data-act="filter-risk">${risk} aluno${risk === 1 ? '' : 's'} sem treinar há 14+ dias</a>: um bom motivo para uma tarefa de contato.` : 'Todos os alunos ativos treinaram nas últimas duas semanas.'}</p></div>`,
+    after: crmTkBind
+  };
+};
+
+// ---------- tarefas de uma ficha (interessado ou aluno) ----------
+function crmBoxEnsure(type, id) {
+  const key = type + ':' + id;
+  if (!TK.box || TK.box.key !== key) { TK.box = { key, type, id, items: null, error: '', loading: false, seq: 0, showDone: false }; crmBoxLoad(); }
+}
+async function crmBoxLoad() {
+  const b = TK.box; if (!b) return;
+  const seq = ++b.seq; b.loading = true; crmBoxPaint();
+  try {
+    const r = await api('GET', `/api/crm/tasks?status=todas&limit=100&${b.type === 'lead' ? 'lead' : 'student'}=${b.id}`);
+    if (TK.box !== b || seq !== b.seq) return;
+    b.items = r.items; b.error = '';
+  } catch (e) { if (TK.box !== b || seq !== b.seq) return; if (e.status !== 401) b.error = e.message; }
+  b.loading = false; crmBoxPaint();
+}
+function crmBoxHtml() {
+  const b = TK.box; if (!b) return '';
+  if (b.error && !b.items) return `<p class="muted small crm-tk-none">${esc(b.error)} <button class="link" data-act="crm-box-retry">Tentar de novo</button></p>`;
+  if (!b.items) return '<div class="skeleton" style="height:52px"></div>';
+  const ctx = { type: b.type, id: b.id }, open = b.items.filter(t => !t.done), done = b.items.filter(t => t.done);
+  return `${open.length ? `<div class="list crm-tk-list">${open.map(t => crmTkRow(t, ctx)).join('')}</div>` : '<p class="muted small crm-tk-none">Nenhuma tarefa pendente.</p>'}
+    ${done.length ? `<button class="link crm-tk-toggle" data-act="crm-box-done" aria-expanded="${b.showDone}">${b.showDone ? 'Esconder' : 'Ver'} concluídas (${done.length})</button>
+      ${b.showDone ? `<div class="list crm-tk-list">${done.map(t => crmTkRow(t, ctx)).join('')}</div>` : ''}` : ''}`;
+}
+function crmBoxPaint() {
+  const el = $('#crm-tasks');
+  if (el && TK.box && el.dataset.key === TK.box.key) { el.innerHTML = crmBoxHtml(); el.setAttribute('aria-busy', String(TK.box.loading)); }
+}
+function crmBoxSection(type, id, canNew, note = '') {
+  crmBoxEnsure(type, id);
+  return `<section class="crm-tk-sec" aria-label="Tarefas"><div class="section-title"><h2>Tarefas</h2>
+      ${canNew ? `<button class="btn ghost sm" data-act="crm-tk-new" data-type="${type}" data-id="${id}">${I('plus', 15)} Nova tarefa</button>` : ''}</div>
+    ${note ? `<p class="muted xs crm-tk-note">${note}</p>` : ''}<div id="crm-tasks" data-key="${type}:${id}" aria-busy="${!!TK.box.loading}">${crmBoxHtml()}</div></section>`;
+}
+// Ficha do aluno (aba Tarefas, app.js): as do aluno e as de quando ele era interessado, sem misturar com presenças.
+const crmStudentTasks = s => crmBoxSection('student', s.id, true, 'Retornos e contatos com o aluno. Não são presença: a frequência continua sendo só a chamada.');
+
+// ---------- Painel: o que vence para a própria pessoa ----------
+function crmDashSection() {
+  return `<section class="crm-dash" id="crm-dash" style="--o:0" aria-label="Acompanhamento"><div class="section-title"><h2>Acompanhamento</h2>
+    <a class="link" href="#acompanhamento" data-act="crm-dash-go" data-v="pendentes">Minhas tarefas</a></div><div id="crm-dash-body">${crmDashBody()}</div></section>`;
+}
+function crmDashBody() {
+  const d = TK.dash;
+  if (!d || (!d.counts && !d.error)) return '<div class="skeleton" style="height:64px"></div>';
+  if (!d.counts) return `<p class="muted small">${esc(d.error)} <button class="link" data-act="crm-dash-retry">Tentar de novo</button></p>`;
+  const c = d.counts;
+  if (!c.pendentes) return '<div class="empty crm-dash-empty">Nenhuma tarefa pendente para você.</div>';
+  const k = (v, n, l, cls) => `<a class="crm-dash-k${n && cls ? ' ' + cls : ''}" href="#acompanhamento" data-act="crm-dash-go" data-v="${v}"><b>${n}</b><span>${l}</span></a>`;
+  return `<div class="crm-dash-ks">${k('atrasadas', c.atrasadas, c.atrasadas === 1 ? 'vencida' : 'vencidas', 'late')}${k('hoje', c.hoje, 'para hoje', 'hoje')}${k('proximas', c.proximas, c.proximas === 1 ? 'próxima' : 'próximas', '')}</div>
+    ${d.items.length ? `<div class="list crm-tk-list">${d.items.map(t => crmTkRow(t)).join('')}</div>` : ''}`;
+}
+// As 5 primeiras pendentes até 7 dias à frente (atrasadas primeiro). Recarregar mantém o que já está na tela até a resposta.
+async function crmDashLoad(force = false) {
+  const old = TK.dash;
+  if (old && !force) return;
+  const d = TK.dash = { items: old ? old.items : [], counts: old ? old.counts : null, error: '' };
+  try {
+    const r = await api('GET', `/api/crm/tasks?assignee=eu&status=pendentes&to=${crmAddDays(S.today, 7)}&limit=5`);
+    if (TK.dash !== d) return;
+    d.items = r.items; d.counts = r.counts;
+  } catch (e) { if (TK.dash !== d) return; if (e.status !== 401) d.error = e.message; }
+  const el = $('#crm-dash-body'); if (el) el.innerHTML = crmDashBody();
+}
+
+// ---------- depois de criar, editar, concluir, reabrir ou excluir: tudo o que está na tela volta do servidor ----------
+function crmTasksChanged() {
+  TK.stale = true;
+  if ($('#crm-tk-results')) crmTkLoad(false);
+  if ($('#crm-tasks') && TK.box) crmBoxLoad();
+  if ($('#crm-dash-body')) crmDashLoad(true); else TK.dash = null;
+}
+const crmTkFind = id => [TK.items, TK.box && TK.box.items, TK.dash && TK.dash.items].flatMap(x => x || []).find(t => t.id === id);
+
+// ---------- folhas: ver, criar e editar ----------
+function crmTkView(t) {
+  const g = t.target;
+  const rows = [
+    ['Vencimento', `<span class="crm-due${t.overdue ? ' late' : ''}">${ld(t.due_date)}${t.due_time ? ` às ${t.due_time}` : ''}${t.overdue ? ' · atrasada' : ''}</span>`],
+    [g.type === 'lead' ? 'Interessado' : 'Aluno', `<a href="${crmTkHref(g)}">${esc(g.name)}</a>${g.type === 'lead' && g.student_id ? ' <span class="muted">(já é aluno)</span>' : ''}`],
+    ['Responsável', t.assignee ? esc(t.assignee.name) + (t.assignee.active ? '' : ' <span class="muted">(inativo)</span>') : '<span class="muted">Sem responsável</span>'],
+    ['Criada', `${ld(crmDay(t.created_at))}${t.created_by ? ` por ${esc(t.created_by.name)}` : ''}${t.updated_at ? `<br><span class="muted">editada ${crmWhen(t.updated_at)}</span>` : ''}`],
+    t.done ? ['Concluída', `${crmStamp(t.done_at)}${t.done_by ? ` por ${esc(t.done_by.name)}` : ''}`] : null
+  ].filter(Boolean);
+  const acts = [];
+  if (t.can.complete) acts.push(`<button class="btn" data-act="crm-tk-done" data-id="${t.id}">${I('check', 15)} Concluir</button>`);
+  if (t.can.reopen) acts.push(`<button class="btn ghost" data-act="crm-tk-reopen" data-id="${t.id}">${I('undo', 15)} Reabrir</button>`);
+  if (t.can.edit) acts.push(`<button class="btn ghost" data-act="crm-tk-edit" data-id="${t.id}">${I('edit', 15)} Editar</button>`);
+  if (t.can.delete) acts.push(`<button class="btn ghost" data-act="crm-tk-del" data-id="${t.id}">${I('trash', 15)} Excluir</button>`);
+  const why = g.archived ? 'Interessado arquivado: restaure a ficha para alterar as tarefas.'
+    : !t.can.edit && !t.done ? 'Só quem criou a tarefa (em até 7 dias) ou o administrador edita e exclui.' : '';
+  sheet(`${sheetHead('Tarefa')}<div class="crm-tk-view"><h3 class="crm-tk-vt">${esc(t.title)}</h3>${t.notes ? `<p class="crm-tk-notes">${esc(t.notes)}</p>` : ''}
+    <dl class="crm-dl crm-tk-dl">${rows.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>
+    ${why ? `<p class="muted xs crm-tk-why">${why}</p>` : ''}${acts.length ? `<div class="crm-tk-acts">${acts.join('')}</div>` : ''}</div>`);
+}
+// ctx: a ficha de onde a tarefa nasce ({ type, id, name }). Sem ctx (central), escolhe-se o interessado ou o aluno.
+async function crmTkForm(t, ctx = null, btn = null) {
+  const n = !t;
+  let leads = [];
+  if (n && !ctx) {   // interessados em aberto e perdidos (os 100 mais recentes); convertidos e arquivados não recebem tarefa nova
+    if (btn) btn.classList.add('loading');
+    try { leads = (await api('GET', '/api/crm/leads?status=todas&limit=100')).items.filter(l => l.status !== 'convertido'); } catch { /* só alunos */ }
+    if (btn) btn.classList.remove('loading');
+  }
+  const staff = S.staff.filter(s => s.active).map(s => ({ id: s.id, name: s.name }));
+  if (t && t.assignee && !staff.some(s => s.id === t.assignee.id)) staff.push({ id: t.assignee.id, name: `${t.assignee.name} (inativo)` });
+  const asg = t ? (t.assignee ? t.assignee.id : '') : S.me.id;
+  const studs = S.students.filter(s => s.status !== 'inativo').sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+  const quick = [['Hoje', 0], ['Amanhã', 1], ['Em 3 dias', 3], ['Em 1 semana', 7]];
+  const who = t ? `${t.target.type === 'lead' ? 'Interessado' : 'Aluno'}: <b>${esc(t.target.name)}</b>` : ctx ? `Para ${ctx.type === 'lead' ? 'o interessado' : 'o aluno'} <b>${esc(ctx.name)}</b>` : '';
+  const w = sheet(`${sheetHead(n ? 'Nova tarefa' : 'Editar tarefa')}
+    <form id="crm-tk-form" class="crm-tk-form" novalidate>
+      ${who ? `<p class="muted small crm-tk-for">${who}</p>` : `<label class="field"><span>Para quem *</span><select class="input" name="target"><option value="">Escolha…</option>
+        ${leads.length ? `<optgroup label="Interessados">${leads.map(l => crmOpt('lead:' + l.id, esc(l.name) + (l.status === 'perdido' ? ' (perdido)' : ''), '')).join('')}</optgroup>` : ''}
+        <optgroup label="Alunos">${studs.map(s => crmOpt('student:' + s.id, esc(s.name) + (s.status !== 'ativo' ? ` (${crmStuSt(s.status)})` : ''), '')).join('')}</optgroup></select></label>`}
+      <label class="field"><span>O que fazer *</span><input class="input" name="title" maxlength="120" value="${esc(t ? t.title : '')}" placeholder="Ex.: ligar para confirmar a aula" autocomplete="off"${who && n ? ' autofocus' : ''}></label>
+      <label class="field"><span>Descrição</span><textarea class="input" name="notes" maxlength="1000" rows="3" placeholder="Detalhes para quem vai fazer o contato">${esc(t && t.notes || '')}</textarea></label>
+      <div class="crm-tk-when"><label class="field"><span>Vence em *</span><input class="input" type="date" name="due_date" value="${t ? t.due_date : S.today}"></label>
+        <label class="field"><span>Horário</span><input class="input" type="time" name="due_time" value="${t && t.due_time || ''}"></label></div>
+      <div class="chips crm-tk-quick" role="group" aria-label="Atalhos de data">${quick.map(([l, d]) => `<button type="button" class="chip" data-d="${crmAddDays(S.today, d)}">${l}</button>`).join('')}</div>
+      <label class="field"><span>Responsável *</span><select class="input" name="assignee_id">${staff.map(s => crmOpt(s.id, esc(s.name) + (s.id === S.me.id ? ' (você)' : ''), asg)).join('')}</select></label>
+      <p class="muted xs crm-hint">Sem horário, a tarefa vence no fim do dia. Lembretes aparecem aqui no app (Painel e Acompanhamento); nada é enviado por mensagem.</p>
+      <div class="err" id="crm-tk-err" role="alert"></div>
+      <button class="btn full" type="submit">${n ? 'Criar tarefa' : 'Salvar'}</button></form>`);
+  const f = $('#crm-tk-form', w), err = $('#crm-tk-err', w), el = k => f.elements.namedItem(k);
+  const quickSync = () => $$('.crm-tk-quick .chip', f).forEach(c => c.classList.toggle('on', c.dataset.d === el('due_date').value));
+  $$('.crm-tk-quick .chip', f).forEach(c => { c.onclick = () => { el('due_date').value = c.dataset.d; quickSync(); err.textContent = ''; }; });
+  quickSync();
+  f.addEventListener('input', () => { err.textContent = ''; quickSync(); }); f.addEventListener('change', () => { err.textContent = ''; quickSync(); });
+  const fail = (msg, k) => { err.textContent = msg; if (k && el(k)) el(k).focus(); };
+  f.onsubmit = async e => {
+    e.preventDefault();
+    const g = k => (el(k) ? el(k).value : '').trim();
+    const b = { title: g('title'), notes: g('notes'), due_date: g('due_date'), due_time: g('due_time'), assignee_id: g('assignee_id') };
+    if (n) {
+      const tg = ctx ? `${ctx.type}:${ctx.id}` : g('target');
+      if (!tg) return fail('Escolha o interessado ou o aluno.', 'target');
+      const [ty, id] = tg.split(':'); b[ty === 'lead' ? 'lead_id' : 'student_id'] = id;
+    }
+    if (b.title.length < 2) return fail('Descreva a tarefa (pelo menos 2 letras).', 'title');
+    if (!b.due_date) return fail('Informe a data de vencimento.', 'due_date');
+    if (!b.assignee_id) return fail('Escolha o responsável.', 'assignee_id');
+    const sub = f.querySelector('[type=submit]'); sub.classList.add('loading');
+    try {
+      await (n ? api('POST', '/api/crm/tasks', b) : api('PUT', '/api/crm/tasks/' + t.id, b));
+      closeSheet(); toast(n ? 'Tarefa criada.' : 'Tarefa atualizada.', 'success'); crmTasksChanged();
+    } catch (e2) { if (e2.status !== 401) { err.textContent = e2.message; if ([403, 404, 409].includes(e2.status)) crmTasksChanged(); } }
+    finally { sub.classList.remove('loading'); }
+  };
+}
+const crmCtxName = (type, id) => type === 'lead' ? (CRM.detail && CRM.detail.lead.id === id ? CRM.detail.lead.name : '') : ((stuById(id) || {}).name || '');
+async function crmTkSetDone(el, done) {
+  el.classList.add('loading');
+  const r = await busy(null, () => api('POST', `/api/crm/tasks/${el.dataset.id}/done`, done ? {} : { done: false }), done ? 'Tarefa concluída.' : 'Tarefa reaberta.');
+  el.classList.remove('loading');
+  if (r) closeSheet();
+  crmTasksChanged();   // concluída, reaberta ou recusada: a lista mostra o que está no servidor
+}
+
+Object.assign(ACT, {
+  'crm-tk-new': el => crmTkForm(null, el.dataset.type ? { type: el.dataset.type, id: el.dataset.id, name: crmCtxName(el.dataset.type, el.dataset.id) } : null, el),
+  'crm-tk-open': el => { const t = crmTkFind(el.dataset.id); if (t) crmTkView(t); },
+  'crm-tk-edit': el => { const t = crmTkFind(el.dataset.id); if (t) crmTkForm(t); },
+  'crm-tk-done': el => crmTkSetDone(el, true),
+  'crm-tk-reopen': el => crmTkSetDone(el, false),
+  'crm-tk-del': async el => {
+    const id = el.dataset.id; closeSheet();
+    if (!(await confirmBox('Excluir tarefa?', 'A tarefa sai da lista e da ficha. A exclusão fica registrada na auditoria.', 'Excluir'))) return;
+    await busy(null, () => api('DELETE', '/api/crm/tasks/' + id), 'Tarefa excluída.');
+    crmTasksChanged();
+  },
+  'crm-tk-st': el => { TK.f.status = el.dataset.id; crmTkReload(); },
+  'crm-tk-who': el => { if (TK.f.who === el.dataset.v) return; TK.f.who = el.dataset.v; TK.f.assignee = ''; crmTkLoad(false); render(); },
+  'crm-tk-more': () => { crmTkLoad(true); crmTkPaint(); },
+  'crm-tk-retry': () => crmTkReload(),
+  'crm-box-retry': () => crmBoxLoad(),
+  'crm-box-done': () => { if (TK.box) { TK.box.showDone = !TK.box.showDone; crmBoxPaint(); } },
+  // Painel → central já filtrada (o link navega; o filtro vale ao chegar).
+  'crm-dash-go': el => { TK.f = { who: 'eu', assignee: '', status: el.dataset.v, period: '', q: '' }; TK.stale = true; },
+  'crm-dash-retry': () => crmDashLoad(true)
 });

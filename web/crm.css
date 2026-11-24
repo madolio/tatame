@@ -169,3 +169,66 @@
 .crm-reason input:focus-visible + span, .crm-kind input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
 .crm-int-form .field, #crm-lose-form .field { margin-bottom: 14px; }
 .crm-int-form [hidden], #crm-lose-form [hidden] { display: none; }
+
+/* ---------- CRM-05: tarefas (central, fichas, Painel e folhas) ----------
+   Linha: círculo de concluir, título (abre a tarefa) e uma linha de dados (vencimento, ficha, responsável) que quebra sem
+   separadores soltos. Atrasada em vermelho, do dia em azul. */
+.crm-tk-seg { align-self: flex-start; }
+.crm-tk-seg button { white-space: nowrap; }
+@media (max-width: 899px) { .crm-tk-seg { align-self: stretch; } }
+.chip.late .muted { color: var(--bad); }
+/* Situações quebram em linhas em vez de rolar de lado (todas à vista no celular); filtro sozinho ocupa a linha. */
+.crm-tk-chips { flex-wrap: wrap; gap: 4px 2px; overflow: visible; }
+.crm-tk-tools .crm-filters > :only-child { grid-column: 1 / -1; }
+@media (min-width: 900px) { .crm-tk-tools .crm-filters > :only-child { grid-column: auto; } }
+.crm-tk { align-items: flex-start; }
+.crm-tk-check { flex: none; display: grid; place-items: center; width: 26px; height: 26px; margin-top: -1px; border-radius: 50%; border: 1.5px solid var(--line-3);
+  color: transparent; transition: border-color .15s, color .15s, background .15s; }
+.crm-tk.late .crm-tk-check { border-color: rgba(240,107,115,.55); }
+.crm-tk-check:not(:disabled):focus-visible { border-color: var(--good); color: var(--good); }
+.crm-tk-check:disabled { opacity: .4; cursor: not-allowed; }
+.crm-tk-check.on { border-color: var(--good); background: var(--good-soft); color: var(--good); }
+.crm-tk-check.loading { color: transparent; }
+@media (hover: hover) { .crm-tk-check:not(:disabled):hover { border-color: var(--good); color: var(--good); } .crm-tk-title:hover { color: var(--accent-fg); } .crm-tk-who:hover { color: var(--accent-fg); } }
+.crm-tk-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.crm-tk-title { align-self: flex-start; max-width: 100%; padding: 0; text-align: left; font-size: 14px; font-weight: 500; color: var(--text); overflow-wrap: anywhere; transition: color .15s; }
+.crm-tk.done .crm-tk-title { color: var(--muted); text-decoration: line-through; text-decoration-color: var(--faint); }
+.crm-tk-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px; font-size: 12.5px; color: var(--muted); }
+.crm-tk-meta > * { min-width: 0; max-width: 100%; }
+.crm-tk-who { display: inline-flex; min-width: 0; color: var(--text-2); text-decoration: none; }
+.crm-tk-kind { flex: none; margin-left: .3em; }
+.crm-due { font-weight: 500; color: var(--text-2); }
+.crm-due.hoje { color: var(--accent-fg); }
+.crm-due.late { color: var(--bad); }
+.crm-tk-risk { margin: 18px 0 0; }
+.crm-tk-risk .link { font-size: inherit; }
+/* Fichas */
+.crm-tk-sec { margin-bottom: 8px; }
+.crm-tk-note { margin: -6px 0 6px; }
+.crm-tk-none { margin: 2px 0 12px; }
+.crm-tk-toggle { display: inline-block; margin: 2px 0 10px; padding: 4px 0; }
+#crm-tasks[aria-busy="true"] .crm-tk-list { opacity: .6; transition: opacity .2s; }
+/* Painel: três números (vencidas, hoje, próximas) e as primeiras tarefas */
+.crm-dash { margin-bottom: 8px; }
+.crm-dash-ks { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-bottom: 4px; }
+.crm-dash-k { display: flex; flex-direction: column; gap: 1px; min-width: 0; padding: 10px 12px; border: 1px solid var(--line-2); border-radius: var(--r); color: var(--muted); font-size: 12.5px; text-decoration: none; transition: background .15s, border-color .15s; }
+.crm-dash-k b { font-family: var(--display); font-size: 22px; font-weight: 600; line-height: 1.15; color: var(--text); font-variant-numeric: tabular-nums; }
+.crm-dash-k.late { border-color: rgba(240,107,115,.35); background: var(--bad-soft); }
+.crm-dash-k.late b { color: var(--bad); }
+.crm-dash-k.hoje b { color: var(--accent-fg); }
+@media (hover: hover) { .crm-dash-k:hover { border-color: var(--line-3); } }
+.crm-dash-empty { padding: 10px 0 14px; }
+/* Folhas */
+.crm-tk-form .field { margin-bottom: 14px; }
+.crm-tk-for { margin: -6px 0 14px; overflow-wrap: anywhere; }
+.crm-tk-when { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 10px; }
+.crm-tk-when .field { margin-bottom: 8px; }
+.crm-tk-quick { flex-wrap: wrap; margin-bottom: 14px; }
+.crm-tk-quick .chip { border-color: var(--line-2); }
+.crm-tk-form .crm-hint { margin: -4px 0 12px; }
+.crm-tk-vt { margin: -4px 0 8px; font-size: 17px; font-weight: 600; overflow-wrap: anywhere; }
+.crm-tk-notes { margin: 0 0 16px; color: var(--text-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+.crm-tk-dl { margin-bottom: 4px; }
+.crm-tk-why { margin: 14px 0 0; }
+.crm-tk-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
+.crm-tk-acts .btn { flex: 1 1 120px; }
