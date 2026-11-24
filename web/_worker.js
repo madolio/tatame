@@ -304,11 +304,15 @@ const CRM_LEAD_FIELDS = ['name', 'birth_date', 'phone', 'email', 'interest', 'co
 // CRM-04: tipos de interação que a equipe registra ('sistema' é só do servidor: movimentações no funil) e motivos de perda.
 const CRM_KINDS = ['ligacao', 'whatsapp', 'email', 'visita', 'aula_experimental', 'nota'];
 const CRM_INTERACTION_FIELDS = ['kind', 'body', 'occurred_at', 'lesson_id'];
+// CRM-05: campos editáveis de uma tarefa (a auditoria registra quais mudaram) e situações da central de acompanhamento.
+const CRM_TASK_FIELDS = ['title', 'notes', 'due_date', 'due_time', 'assignee_id'];
+const CRM_TASK_STATUS = ['pendentes', 'atrasadas', 'hoje', 'proximas', 'concluidas', 'todas'];
 const CRM_LOST = { preco: 'Preço', horario: 'Horário das aulas', distancia: 'Distância', sem_resposta: 'Parou de responder',
   outra_academia: 'Escolheu outra academia', desistiu: 'Desistiu de treinar', outro: 'Outro motivo' };
 const DENY_ACTIONS = ['student_delete', 'student_graduation_fix', 'promotion_undo', 'lesson_update', 'lesson_delete', 'class_delete',
   'technique_create', 'technique_update', 'technique_delete', 'rules_update', 'settings_update', 'staff_create', 'staff_update', 'students_export',
-  'lesson_cancel', 'agenda_holiday', 'portal_link_revoke', 'portal_account_revoke', 'journal_save', 'crm_lead_delete', 'crm_interaction_update', 'crm_interaction_delete'];
+  'lesson_cancel', 'agenda_holiday', 'portal_link_revoke', 'portal_account_revoke', 'journal_save', 'crm_lead_delete', 'crm_interaction_update', 'crm_interaction_delete',
+  'crm_task_update', 'crm_task_delete', 'crm_task_done'];
 const TARGET_ID = { staff: AUD_ID, student: AUD_ID, lesson: AUD_ID, promotion: AUD_ID, class: AUD_ID, technique: v => typeof v === 'string' && /^\d{1,10}$/.test(v),
   rules: v => v === null, settings: AUD_ONE('academy_name'), export: AUD_ONE('alunos.csv') };
 const PROMO = { aluno: AUD_ID, tipo: AUD_ONE('grau', 'faixa'), de_faixa: AUD_ONE(...BELTS), de_graus: AUD_INT(0, 6), para_faixa: AUD_ONE(...BELTS), para_graus: AUD_INT(0, 6) };
@@ -389,7 +393,12 @@ const AUDIT_EVENTS = {
   crm_lead_lost: { target: [null], outcomes: ['ok'], detail: { lead: AUD_ID, motivo: AUD_ONE(...Object.keys(CRM_LOST)), etapa: AUD_ID } },
   crm_interaction_created: { target: [null], outcomes: ['ok'], detail: { lead: AUD_ID, interacao: AUD_ID, tipo: AUD_ONE(...CRM_KINDS), aula: AUD_BOOL } },
   crm_interaction_updated: { target: [null], outcomes: ['ok'], detail: { lead: AUD_ID, interacao: AUD_ID, campos: AUD_LIST(AUD_ONE(...CRM_INTERACTION_FIELDS), CRM_INTERACTION_FIELDS.length) } },
-  crm_interaction_deleted: { target: [null], outcomes: ['ok'], detail: { lead: AUD_ID, interacao: AUD_ID, tipo: AUD_ONE(...CRM_KINDS) } }
+  crm_interaction_deleted: { target: [null], outcomes: ['ok'], detail: { lead: AUD_ID, interacao: AUD_ID, tipo: AUD_ONE(...CRM_KINDS) } },
+  // CRM-05: tarefas. Ids, a ficha (interessado OU aluno), o responsável e marcadores; título e descrição nunca entram.
+  crm_task_created: { target: [null], outcomes: ['ok'], detail: { tarefa: AUD_ID, lead: AUD_ID, aluno: AUD_ID, responsavel: AUD_ID, horario: AUD_BOOL } },
+  crm_task_updated: { target: [null], outcomes: ['ok'], detail: { tarefa: AUD_ID, campos: AUD_LIST(AUD_ONE(...CRM_TASK_FIELDS), CRM_TASK_FIELDS.length) } },
+  crm_task_done: { target: [null], outcomes: ['ok'], detail: { tarefa: AUD_ID, concluida: AUD_BOOL } },
+  crm_task_deleted: { target: [null], outcomes: ['ok'], detail: { tarefa: AUD_ID, concluida: AUD_BOOL } }
 };
 // Valores da linha, já conferidos. target = [tipo, id] ou null. targetSql: id do alvo calculado no banco (técnica recém-criada).
 function auditValues(event, { actor = null, target = null, outcome = 'ok', detail = null } = {}, targetSql = false) {
@@ -1462,6 +1471,61 @@ const crmInteractionOut = (r, canEdit) => ({ id: r.id, kind: r.kind, body: r.bod
   from_stage: r.from_stage_id ? { id: r.from_stage_id, name: r.from_name } : null, to_stage: r.to_stage_id ? { id: r.to_stage_id, name: r.to_name } : null,
   can_edit: !!canEdit });
 
+// ---------- CRM-05: tarefas e lembretes (docs/crm.md §11) ----------
+// Tarefa é gestão interna do próximo contato: nunca é presença, chamada ou histórico de aula. Vence numa data e, se informado,
+// num horário LOCAL da academia (TZ). Sem horário, vence no fim do dia: só fica atrasada no dia seguinte.
+function crmNowLocal() {
+  const p = Object.fromEntries(CRM_TZ_PARTS.formatToParts(new Date()).map(x => [x.type, x.value]));
+  return { date: `${p.year}-${p.month}-${p.day}`, hm: `${p.hour}:${p.minute}` };
+}
+// Pendente vencida: data anterior a hoje, ou de hoje com o horário já passado. Parâmetros: crmLateP(agora).
+const CRM_TASK_LATE = '(t.done_at IS NULL AND (t.due_date < ? OR (t.due_date = ? AND t.due_time IS NOT NULL AND t.due_time < ?)))';
+const crmLateP = n => [n.date, n.date, n.hm];
+const CRM_TASK_SELECT = `SELECT t.*, a.name assignee_name, a.active assignee_active, c.name creator_name, dn.name done_name,
+    l.name lead_name, l.status lead_status, l.archived_at lead_archived, l.student_id lead_student_id, s.name student_name, s.status student_status
+  FROM crm_tasks t LEFT JOIN staff a ON a.id = t.assignee_id LEFT JOIN staff c ON c.id = t.created_by LEFT JOIN staff dn ON dn.id = t.done_by
+  LEFT JOIN crm_leads l ON l.id = t.lead_id LEFT JOIN students s ON s.id = t.student_id`;
+// Pendentes primeiro, pelo vencimento (as atrasadas vêm antes por vencerem antes; sem horário = fim do dia); concluídas depois,
+// da conclusão mais recente para a mais antiga.
+const CRM_TASK_ORDER = "(t.done_at IS NOT NULL), CASE WHEN t.done_at IS NULL THEN t.due_date || ' ' || coalesce(t.due_time, '24:00') END, t.done_at DESC, t.id";
+// can: o que a tela pode oferecer a ESTA pessoa; o servidor confere de novo em cada escrita.
+//   editar e excluir: o autor em até `days` dias, ou o administrador; concluir: o responsável, o autor ou o administrador;
+//   reabrir: quem concluiu, em até `days` dias da conclusão, ou o administrador. Interessado arquivado: nada (restaure antes).
+function crmTaskOut(r, me, now, days) {
+  const adm = me.role === 'admin', fresh = at => !!at && Date.now() - Date.parse(at) < days * 864e5, live = !r.lead_archived;
+  const own = adm || (r.created_by === me.id && fresh(r.created_at));
+  return { id: r.id, title: r.title, notes: r.notes, due_date: r.due_date, due_time: r.due_time, done: !!r.done_at, done_at: r.done_at,
+    overdue: !r.done_at && (r.due_date < now.date || (r.due_date === now.date && !!r.due_time && r.due_time < now.hm)), today: r.due_date === now.date,
+    assignee: r.assignee_id ? { id: r.assignee_id, name: r.assignee_name, active: !!r.assignee_active } : null,
+    created_by: r.created_by ? { id: r.created_by, name: r.creator_name } : null, created_at: r.created_at, updated_at: r.updated_at,
+    done_by: r.done_by ? { id: r.done_by, name: r.done_name } : null,
+    target: r.lead_id ? { type: 'lead', id: r.lead_id, name: r.lead_name, status: r.lead_status, archived: !!r.lead_archived, student_id: r.lead_student_id }
+      : { type: 'student', id: r.student_id, name: r.student_name, status: r.student_status },
+    can: { edit: live && !r.done_at && own, delete: live && own, complete: live && !r.done_at && (adm || r.assignee_id === me.id || r.created_by === me.id),
+      reopen: live && !!r.done_at && (adm || (r.done_by === me.id && fresh(r.done_at))) } };
+}
+// Campos de uma tarefa (POST e PUT). Responsável: pessoa ATIVA da equipe (professor ou administrador). Vencimento: até 1 ano
+// para trás (anotar um retorno esquecido) e 2 anos para frente; na edição, data e responsável só são conferidos se mudaram.
+async function crmTaskFields(db, b, now, cur = null) {
+  const o = {
+    title: str(b.title, { min: 2, max: 120, field: 'Título da tarefa', required: true }),
+    notes: str(b.notes, { min: 1, max: 1000, field: 'Descrição' }),
+    due_date: date(b.due_date, 'Data de vencimento', true, { future: true }),
+    due_time: null,
+    assignee_id: idOf(b.assignee_id, 'Responsável', true)
+  };
+  if (b.due_time !== undefined && b.due_time !== null && b.due_time !== '') {
+    if (typeof b.due_time !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(b.due_time)) bad('Horário inválido: use HH:MM.');
+    o.due_time = b.due_time;
+  }
+  if (!cur || o.due_date !== cur.due_date) {
+    if (o.due_date < addDays(now.date, -365)) bad('Data de vencimento muito antiga: até 1 ano atrás.');
+    if (o.due_date > addDays(now.date, 730)) bad('Data de vencimento deve estar nos próximos 2 anos.');
+  }
+  if ((!cur || o.assignee_id !== cur.assignee_id) && !(await first(db, 'SELECT 1 x FROM staff WHERE id = ? AND active = 1', o.assignee_id))) bad('Responsável não encontrado na equipe ativa.');
+  return o;
+}
+
 async function route(req, env, url, ctx) {
   const db = env.DB;
   if (!db) throw new HttpError(500, 'Banco de dados não configurado (binding DB).');
@@ -2491,6 +2555,111 @@ async function route(req, env, url, ctx) {
       if (res[1].meta?.changes !== 1) throw new HttpError(409, 'A interação mudou enquanto você editava. Recarregue e tente de novo.');
     }
     return json({ interaction: crmInteractionOut(await first(db, `${CRM_INTERACTION_SELECT} WHERE i.id = ?`, iid), true) });
+  }
+
+  // ---------- CRM-05: tarefas e lembretes ----------
+  // Os dois perfis veem as tarefas de toda a equipe (o CRM é trabalho comum, como os interessados) e criam para si ou para outra
+  // pessoa. Editar e excluir: o autor em até OWN_DAYS dias ou o administrador (ownRecent). Concluir: o responsável, o autor ou o
+  // administrador. Reabrir: quem concluiu, em até OWN_DAYS dias, ou o administrador. Nada aqui toca em attendance.
+  if (path === '/api/crm/tasks' && method === 'GET') {
+    const q = url.searchParams, now = crmNowLocal();
+    const status = oneOf(q.get('status'), CRM_TASK_STATUS, 'Situação', 'pendentes');
+    const a = q.get('assignee'), assignee = a === 'eu' ? me.id : a === 'nenhum' ? 'nenhum' : idOf(a, 'Responsável');
+    const leadId = idOf(q.get('lead'), 'Interessado'), studentId = idOf(q.get('student'), 'Aluno');
+    if (leadId && studentId) bad('Filtre por interessado ou por aluno, não pelos dois.');
+    const from = date(q.get('from'), 'Início do período', false, { future: true }), to = date(q.get('to'), 'Fim do período', false, { future: true });
+    if (from && to && from > to) bad('Período inválido: o início é depois do fim.');
+    const term = str(q.get('q'), { max: 80, field: 'Busca' });
+    const limit = int(q.get('limit') || 50, 1, 100, 'Limite'), offset = int(q.get('offset') || 0, 0, 100000, 'Posição');
+    // Base: de quem (responsável), de qual ficha e a busca. Sem ficha escolhida, a central deixa de fora interessados arquivados.
+    // A ficha do aluno inclui as tarefas de quando ele era interessado (crm_leads.student_id): nada é copiado nem duplicado.
+    const base = [], bp = [];
+    if (assignee === 'nenhum') base.push('t.assignee_id IS NULL'); else if (assignee) { base.push('t.assignee_id = ?'); bp.push(assignee); }
+    if (leadId) { base.push('t.lead_id = ?'); bp.push(leadId); }
+    else if (studentId) { base.push('(t.student_id = ? OR t.lead_id IN (SELECT id FROM crm_leads WHERE student_id = ?))'); bp.push(studentId, studentId); }
+    else base.push('(t.lead_id IS NULL OR l.archived_at IS NULL)');
+    if (term) { base.push(`(t.title LIKE ? ESCAPE '\\' OR l.name LIKE ? ESCAPE '\\' OR s.name LIKE ? ESCAPE '\\')`); bp.push(likeOf(term), likeOf(term), likeOf(term)); }
+    const where = [...base], p = [...bp];
+    if (status === 'pendentes') where.push('t.done_at IS NULL');
+    else if (status === 'concluidas') where.push('t.done_at IS NOT NULL');
+    else if (status === 'atrasadas') { where.push(CRM_TASK_LATE); p.push(...crmLateP(now)); }
+    else if (status === 'hoje') { where.push('t.done_at IS NULL AND t.due_date = ?'); p.push(now.date); }
+    else if (status === 'proximas') { where.push('t.done_at IS NULL AND t.due_date > ?'); p.push(now.date); }
+    if (from) { where.push('t.due_date >= ?'); p.push(from); }
+    if (to) { where.push('t.due_date <= ?'); p.push(to); }
+    const wh = list => list.length ? ' WHERE ' + list.join(' AND ') : '';
+    const rows = await all(db, `${CRM_TASK_SELECT}${wh(where)} ORDER BY ${CRM_TASK_ORDER} LIMIT ? OFFSET ?`, ...p, limit + 1, offset);
+    // Contadores com os mesmos filtros de pessoa, ficha e busca (sem situação nem período): as abas da central e o Painel.
+    const counts = await first(db, `SELECT count(CASE WHEN ${CRM_TASK_LATE} THEN 1 END) atrasadas, count(CASE WHEN t.done_at IS NULL AND t.due_date = ? THEN 1 END) hoje,
+        count(CASE WHEN t.done_at IS NULL AND t.due_date > ? THEN 1 END) proximas, count(CASE WHEN t.done_at IS NULL THEN 1 END) pendentes,
+        count(CASE WHEN t.done_at IS NOT NULL THEN 1 END) concluidas
+      FROM crm_tasks t LEFT JOIN crm_leads l ON l.id = t.lead_id LEFT JOIN students s ON s.id = t.student_id${wh(base)}`, ...crmLateP(now), now.date, now.date, ...bp);
+    return json({ items: rows.slice(0, limit).map(r => crmTaskOut(r, me, now, OWN_DAYS)), next_offset: rows.length > limit ? offset + limit : null, counts, today: now.date, now: now.hm });
+  }
+  // Criar: de um interessado (aberto ou perdido, fora do arquivo e não convertido) OU de um aluno, nunca dos dois.
+  if (path === '/api/crm/tasks' && method === 'POST') {
+    const b = await body(), now = crmNowLocal();
+    const leadId = idOf(b.lead_id, 'Interessado'), studentId = idOf(b.student_id, 'Aluno');
+    if (!leadId === !studentId) bad('A tarefa é de um interessado ou de um aluno: escolha um dos dois.');
+    const o = await crmTaskFields(db, b, now), tid = uuid();
+    let cond, cp;
+    if (leadId) {
+      const l = await first(db, 'SELECT status, archived_at FROM crm_leads WHERE id = ?', leadId);
+      if (!l) throw new HttpError(404, 'Interessado não encontrado.');
+      if (l.archived_at) throw new HttpError(409, 'Interessado arquivado: restaure antes de criar tarefas.');
+      if (l.status === 'convertido') throw new HttpError(409, 'Interessado já convertido em aluno: crie a tarefa na ficha do aluno.');
+      cond = "EXISTS (SELECT 1 FROM crm_leads WHERE id = ? AND archived_at IS NULL AND status <> 'convertido')"; cp = [leadId];
+    } else {
+      if (!(await first(db, 'SELECT 1 x FROM students WHERE id = ?', studentId))) throw new HttpError(404, 'Aluno não encontrado.');
+      cond = 'EXISTS (SELECT 1 FROM students WHERE id = ?)'; cp = [studentId];
+    }
+    const res = await db.batch([
+      audit(db, 'crm_task_created', { actor: me.id, detail: { tarefa: tid, ...(leadId ? { lead: leadId } : { aluno: studentId }), responsavel: o.assignee_id, horario: !!o.due_time } }, { where: cond, params: cp }),
+      db.prepare(`INSERT INTO crm_tasks (id, lead_id, student_id, title, notes, due_date, due_time, assignee_id, created_by) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ${cond}`)
+        .bind(tid, leadId, studentId, o.title, o.notes, o.due_date, o.due_time, o.assignee_id, me.id, ...cp)
+    ]);
+    if (res[1].meta?.changes !== 1) throw new HttpError(409, 'A ficha mudou enquanto você criava a tarefa. Recarregue e tente de novo.');
+    return json({ task: crmTaskOut(await first(db, `${CRM_TASK_SELECT} WHERE t.id = ?`, tid), me, now, OWN_DAYS) }, 201);
+  }
+  // Ver, editar, excluir (/api/crm/tasks/:id) e concluir ou reabrir (/api/crm/tasks/:id/done).
+  if ((m = path.match(/^\/api\/crm\/tasks\/([0-9a-f-]{36})(\/done)?$/)) && (m[2] ? method === 'POST' : ['GET', 'PUT', 'DELETE'].includes(method))) {
+    const tid = m[1], now = crmNowLocal();
+    const t = await first(db, `${CRM_TASK_SELECT} WHERE t.id = ?`, tid);
+    if (!t) throw new HttpError(404, 'Tarefa não encontrada.');
+    const out = async () => json({ task: crmTaskOut(await first(db, `${CRM_TASK_SELECT} WHERE t.id = ?`, tid), me, now, OWN_DAYS) });
+    if (method === 'GET') return out();
+    const deny = async msg => { await auditDenied(db, me.id, 'crm_task_done', 'autoria_ou_prazo', null); throw new HttpError(403, msg); };
+    let done = null;
+    if (m[2]) {
+      done = flag((await body()).done, 'Concluída', 1) === 1;
+      if (done && me.role !== 'admin' && t.assignee_id !== me.id && t.created_by !== me.id) await deny('Só o responsável, quem criou a tarefa ou o administrador a conclui.');
+      if (!done && t.done_at && me.role !== 'admin' && (t.done_by !== me.id || !(Date.now() - Date.parse(t.done_at) < OWN_DAYS * 864e5))) await deny(`Só quem concluiu (em até ${OWN_DAYS} dias) ou o administrador reabre a tarefa.`);
+    } else await ownRecent(t.created_by, t.created_at, 'tarefas', method === 'PUT' ? 'crm_task_update' : 'crm_task_delete', null);
+    if (t.lead_archived) throw new HttpError(409, 'Interessado arquivado: restaure antes de alterar as tarefas.');
+    // Mesma condição no evento e na escrita: a tarefa como foi lida (conclusão e última edição) e o interessado fora do arquivo.
+    const cond = `id = ? AND done_at IS ? AND updated_at IS ?${t.lead_id ? ' AND EXISTS (SELECT 1 FROM crm_leads WHERE id = ? AND archived_at IS NULL)' : ''}`;
+    const cp = [tid, t.done_at, t.updated_at, ...(t.lead_id ? [t.lead_id] : [])], ex = { where: `EXISTS (SELECT 1 FROM crm_tasks WHERE ${cond})`, params: cp };
+    const write = async (ev, detail, stmt, what) => {
+      const res = await db.batch([audit(db, ev, { actor: me.id, detail }, ex), stmt]);
+      if (res[1].meta?.changes !== 1) throw new HttpError(409, `A tarefa mudou enquanto você ${what}. Recarregue e tente de novo.`);
+    };
+    if (m[2]) {
+      if (done === !!t.done_at) throw new HttpError(409, done ? 'Tarefa já concluída.' : 'A tarefa não está concluída.');
+      await write('crm_task_done', { tarefa: tid, concluida: done }, done
+        ? db.prepare(`UPDATE crm_tasks SET done_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), done_by = ? WHERE ${cond}`).bind(me.id, ...cp)
+        : db.prepare(`UPDATE crm_tasks SET done_at = NULL, done_by = NULL WHERE ${cond}`).bind(...cp), done ? 'concluía' : 'reabria');
+      return out();
+    }
+    if (method === 'DELETE') {
+      await write('crm_task_deleted', { tarefa: tid, concluida: !!t.done_at }, db.prepare(`DELETE FROM crm_tasks WHERE ${cond}`).bind(...cp), 'excluía');
+      return json({ ok: true });
+    }
+    if (t.done_at) throw new HttpError(409, 'Tarefa concluída: reabra antes de editar.');
+    const o = await crmTaskFields(db, await body(), now, t);
+    const changed = CRM_TASK_FIELDS.filter(k => (o[k] ?? null) !== (t[k] ?? null));
+    if (changed.length) await write('crm_task_updated', { tarefa: tid, campos: changed }, db.prepare(`UPDATE crm_tasks SET title = ?, notes = ?, due_date = ?, due_time = ?, assignee_id = ?,
+        updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE ${cond}`).bind(o.title, o.notes, o.due_date, o.due_time, o.assignee_id, ...cp), 'editava');
+    return out();
   }
 
   if (path === '/api/export/alunos.csv' && method === 'GET') {
