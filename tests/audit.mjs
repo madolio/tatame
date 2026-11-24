@@ -410,6 +410,13 @@ const AFTER_KEYS = 'class_id,date,start_time,end_time,modality,instructor_id,rol
     && throws(() => V('crm_task_updated', { actor: id, detail: { tarefa: id, campos: ['done_at'] } }), /campos/), 'crm_task_updated: só campos editáveis');
   ok(!throws(() => V('crm_task_done', { actor: id, detail: { tarefa: id, concluida: false } }), /./) && throws(() => V('crm_task_done', { actor: id, detail: { tarefa: id, concluida: 'sim' } }), /concluida/), 'crm_task_done: concluída ou reaberta (booleano)');
   ok(throws(() => V('crm_task_deleted', { detail: { tarefa: id, concluida: true } }), /ator/), 'crm_task_deleted: exige ator');
+  // CRM-07: contato com aluno (resultado e tarefa de retorno por id) e limite de risco (de/para, só números)
+  ok(!throws(() => V('crm_interaction_created', { actor: id, detail: { aluno: id2, interacao: id, tipo: 'ligacao', aula: false, resultado: 'quer_voltar', tarefa: id } }), /./), 'crm_interaction_created: contato com aluno, resultado e tarefa');
+  ok(throws(() => V('crm_interaction_created', { actor: id, detail: { aluno: id2, interacao: id, tipo: 'ligacao', aula: false, resultado: 'voltou' } }), /resultado/)
+    && throws(() => V('crm_interaction_created', { actor: id, detail: { aluno: 'Henrique', interacao: id, tipo: 'ligacao', aula: false } }), /aluno/), 'crm_interaction_created: resultado fechado e aluno só por id');
+  ok(!throws(() => V('settings_updated', { actor: id, target: ['settings', 'risk_days'], detail: { de: 14, para: 21 } }), /./)
+    && throws(() => V('settings_updated', { actor: id, target: ['settings', 'risk_days'], detail: { de: 14, para: 400 } }), /para/)
+    && throws(() => V('settings_updated', { actor: id, target: ['settings', 'outra'] }), /alvo/), 'settings_updated: risk_days com de/para no intervalo; chave fechada');
   // CRM-06: conversão (ids, modo, etapa de origem, se estava perdido; nenhum dado pessoal)
   ok(!throws(() => V('crm_lead_converted', { actor: id, detail: { lead: id2, aluno: id, modo: 'novo', etapa: id, perdido: false } }), /./)
     && !throws(() => V('crm_lead_converted', { actor: id, detail: { lead: id2, aluno: id, modo: 'vincular', etapa: id, perdido: true } }), /./), 'crm_lead_converted: lead, aluno, modo, etapa e perdido');

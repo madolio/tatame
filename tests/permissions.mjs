@@ -56,6 +56,10 @@ const taskAdmin = await taskBy(staffId, 1), taskAdmin2 = await taskBy(staffId, 2
 const leadConvP = (await call(admin, 'POST', '/api/crm/leads', { name: 'Lead Conversao Prof', phone: '11 97777-3333', source: 'site' })).body.lead;
 const leadConvA = (await call(admin, 'POST', '/api/crm/leads', { name: 'Lead Conversao Admin', phone: '11 97777-4444', source: 'site' })).body.lead;
 const stuConv = (await call(admin, 'POST', '/api/students', { name: 'Aluno Para Vincular', start_date: ago(10) })).body.student;
+// CRM-07: retenção. Um contato do administrador com um aluno (o professor não é autor) e um aluno inativo para reativar.
+const stuRet = (await call(admin, 'POST', '/api/students', { name: 'Aluno Retencao', start_date: ago(30) })).body.student;
+const stuOff = (await call(admin, 'POST', '/api/students', { name: 'Aluno Inativo', start_date: ago(60), status: 'inativo' })).body.student;
+const retAdmin = (await call(admin, 'POST', `/api/students/${stuRet.id}/interactions`, { kind: 'ligacao', body: 'ligação da matriz', occurred_at: NOW, outcome: 'sem_resposta' })).body.interaction;
 
 // ---------- tabela ----------
 // esperado: 'ok' = 2xx; número = status exato. Ordem: anônimo, professor, administrador.
@@ -170,6 +174,17 @@ const T = [
   ['POST', `/api/crm/leads/${leadConvA.id}/convert`, { mode: 'vincular', student_id: stuConv.id }, [401, 'skip', 'ok']],
   ['POST', `/api/crm/leads/${leadConvA.id}/convert`, { mode: 'novo', student: { name: 'De Novo' } }, [401, 409, 409]],
   ['POST', `/api/crm/leads/${lead.id}/convert`, { mode: 'copiar' }, [401, 400, 400]],
+  // CRM-07: os dois perfis veem a retenção, registram contatos e reativam; o limite de risco é do administrador.
+  ['GET', '/api/crm/retention', null, [401, 'ok', 'ok']],
+  ['GET', '/api/crm/retention?bucket=99', null, [401, 400, 400]],
+  ['PUT', '/api/settings/retention', { risk_days: 14 }, [401, 403, 'ok']],
+  ['PUT', '/api/settings/retention', { risk_days: 3 }, [401, 403, 400]],
+  ['GET', `/api/students/${stuRet.id}/interactions`, null, [401, 'ok', 'ok']],
+  ['POST', `/api/students/${stuRet.id}/interactions`, { kind: 'whatsapp', body: 'contato da matriz', occurred_at: NOW, outcome: 'quer_voltar' }, [401, 'ok', 'ok']],
+  ['POST', `/api/students/${stuRet.id}/interactions`, { kind: 'aula_experimental', body: 'x', occurred_at: NOW }, [401, 400, 400]],
+  ['PUT', `/api/crm/interactions/${retAdmin.id}`, { kind: 'ligacao', body: 'editada na matriz', occurred_at: NOW, outcome: 'conversou' }, [401, 403, 'ok']],
+  ['POST', `/api/students/${stuOff.id}/reactivate`, null, [401, 'ok', 'skip']],
+  ['POST', `/api/students/${stuOff.id}/reactivate`, null, [401, 409, 409]],
   ['GET', '/api/nao-existe', null, [401, 404, 404]]
 ];
 const who = [['anônimo', ''], ['professor', prof], ['administrador', admin]];
