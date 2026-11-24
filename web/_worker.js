@@ -398,7 +398,9 @@ const AUDIT_EVENTS = {
   crm_task_created: { target: [null], outcomes: ['ok'], detail: { tarefa: AUD_ID, lead: AUD_ID, aluno: AUD_ID, responsavel: AUD_ID, horario: AUD_BOOL } },
   crm_task_updated: { target: [null], outcomes: ['ok'], detail: { tarefa: AUD_ID, campos: AUD_LIST(AUD_ONE(...CRM_TASK_FIELDS), CRM_TASK_FIELDS.length) } },
   crm_task_done: { target: [null], outcomes: ['ok'], detail: { tarefa: AUD_ID, concluida: AUD_BOOL } },
-  crm_task_deleted: { target: [null], outcomes: ['ok'], detail: { tarefa: AUD_ID, concluida: AUD_BOOL } }
+  crm_task_deleted: { target: [null], outcomes: ['ok'], detail: { tarefa: AUD_ID, concluida: AUD_BOOL } },
+  // CRM-06: conversão. Ids, o modo (aluno novo ou já cadastrado), a etapa de onde saiu e se estava perdido; nenhum dado pessoal.
+  crm_lead_converted: { target: [null], outcomes: ['ok'], detail: { lead: AUD_ID, aluno: AUD_ID, modo: AUD_ONE('novo', 'vincular'), etapa: AUD_ID, perdido: AUD_BOOL } }
 };
 // Valores da linha, já conferidos. target = [tipo, id] ou null. targetSql: id do alvo calculado no banco (técnica recém-criada).
 function auditValues(event, { actor = null, target = null, outcome = 'ok', detail = null } = {}, targetSql = false) {
@@ -1329,13 +1331,14 @@ async function promote(db, staff, id, b) {
 // ---------- CRM: interessados (CRM-02; docs/crm.md) ----------
 // O interessado é um registro comercial; a ficha da pessoa que treina continua sendo só a de students (nada é duplicado).
 // Aula experimental, contato ou retorno NUNCA viram presença: o CRM não escreve em attendance.
-const CRM_LEAD_SELECT = `SELECT l.*, st.name stage_name, st.outcome stage_outcome, o.name owner_name, ls.name lost_stage_name, lb.name lost_by_name
+const CRM_LEAD_SELECT = `SELECT l.*, st.name stage_name, st.outcome stage_outcome, o.name owner_name, ls.name lost_stage_name, lb.name lost_by_name, cb.name converted_by_name
   FROM crm_leads l JOIN crm_stages st ON st.id = l.stage_id LEFT JOIN staff o ON o.id = l.owner_id
-  LEFT JOIN crm_stages ls ON ls.id = l.lost_stage_id LEFT JOIN staff lb ON lb.id = l.lost_by`;
+  LEFT JOIN crm_stages ls ON ls.id = l.lost_stage_id LEFT JOIN staff lb ON lb.id = l.lost_by LEFT JOIN staff cb ON cb.id = l.converted_by`;
 const crmLeadOut = r => ({ id: r.id, name: r.name, birth_date: r.birth_date, phone: r.phone, email: r.email, interest: r.interest,
   contact_name: r.contact_name, contact_relation: r.contact_relation, source: r.source, source_detail: r.source_detail, referred_student_id: r.referred_student_id,
   stage: { id: r.stage_id, name: r.stage_name, outcome: r.stage_outcome }, owner: r.owner_id ? { id: r.owner_id, name: r.owner_name } : null,
   status: r.status, lost_reason: r.lost_reason, student_id: r.student_id, converted_at: r.converted_at,
+  converted_by: r.converted_by ? { id: r.converted_by, name: r.converted_by_name } : null,   // CRM-06: quem converteu
   // Perda (CRM-04): só com status 'perdido'. Motivo da lista fechada, detalhe (lost_reason), quando, quem e de qual etapa saiu.
   lost: r.status === 'perdido' ? { category: r.lost_category, label: CRM_LOST[r.lost_category] || null, reason: r.lost_reason, at: r.lost_at,
     by: r.lost_by ? { id: r.lost_by, name: r.lost_by_name } : null, from_stage: r.lost_stage_id ? { id: r.lost_stage_id, name: r.lost_stage_name } : null } : null,
@@ -1781,7 +1784,11 @@ async function route(req, env, url, ctx) {
   }
   if ((m = path.match(/^\/api\/students\/([0-9a-f-]{36})$/))) {
     const id = m[1];
-    if (method === 'GET') return json(await studentDetail(db, id));
+    if (method === 'GET') {
+      const crm_lead = await first(db, `SELECT l.id, l.name, l.converted_at, cb.name converted_by_name FROM crm_leads l LEFT JOIN staff cb ON cb.id = l.converted_by
+        WHERE l.student_id = ?`, id);   // CRM-06: o interessado convertido neste aluno, se houver
+      return json({ ...(await studentDetail(db, id)), crm_lead: crm_lead || null });
+    }
     const ex = await first(db, 'SELECT * FROM students WHERE id = ?', id);
     if (!ex) throw new HttpError(404, 'Aluno não encontrado.');
     const T = ['student', id], alive = { where: 'EXISTS (SELECT 1 FROM students WHERE id = ?)', params: [id] };
@@ -1812,7 +1819,9 @@ async function route(req, env, url, ctx) {
       // Histórico criado em paralelo (chamada gravada ao mesmo tempo) ou outra exclusão simultânea: nada apagado, nenhum evento.
       const noHistory = `EXISTS (SELECT 1 FROM students WHERE id = ?) AND NOT EXISTS (SELECT 1 FROM attendance WHERE student_id = ?)
         AND NOT EXISTS (SELECT 1 FROM promotions WHERE student_id = ?) AND NOT EXISTS (SELECT 1 FROM skills WHERE student_id = ?)
-        AND NOT EXISTS (SELECT 1 FROM skill_history WHERE student_id = ?)`, NH = Array(5).fill(id);
+        AND NOT EXISTS (SELECT 1 FROM skill_history WHERE student_id = ?) AND NOT EXISTS (SELECT 1 FROM crm_leads WHERE student_id = ?)`, NH = Array(6).fill(id);
+      // CRM-06: aluno que veio de um interessado convertido guarda o histórico comercial (a conversão é definitiva): inativar.
+      if (await first(db, 'SELECT 1 x FROM crm_leads WHERE student_id = ?', id)) throw new HttpError(409, 'Este aluno veio de um interessado convertido e tem histórico comercial: não pode ser excluído. Marque como inativo.');
       // Formato do evento aprovado na 6.4-C mantido: as contagens são 0 por construção (a mesma condição as garante).
       const res = await db.batch([
         audit(db, 'student_deleted', { actor: me.id, target: T, detail: { presencas: 0, graduacoes: 0, avaliacoes: 0 } }, { where: noHistory, params: NH }),
@@ -2555,6 +2564,66 @@ async function route(req, env, url, ctx) {
       if (res[1].meta?.changes !== 1) throw new HttpError(409, 'A interação mudou enquanto você editava. Recarregue e tente de novo.');
     }
     return json({ interaction: crmInteractionOut(await first(db, `${CRM_INTERACTION_SELECT} WHERE i.id = ?`, iid), true) });
+  }
+
+  // ---------- CRM-06: conversão do interessado em aluno ----------
+  // Dois modos: 'novo' cria o aluno pelo MESMO cadastro de alunos (STUDENT_FIELDS: validação, faixa, datas) e 'vincular' aponta
+  // para um aluno que já existe (nenhum segundo cadastro da mesma pessoa). Uma transação só, condicionada ao estado lido do
+  // interessado: auditoria, aluno novo (se for o caso), registro 'sistema' no histórico e o interessado convertido, na etapa de
+  // ganho. Se outra conversão (ou qualquer mudança) chegou antes, nada é gravado: 409. A conversão é definitiva (gatilho
+  // crm_leads_conversion_final; as rotas de etapa, edição e exclusão recusam convertido). Interações e tarefas ficam no
+  // interessado e a ficha do aluno as encontra por crm_leads.student_id. Não cria conta no Portal nem acesso de responsável,
+  // não grava presença, e o contato do interessado (pai, mãe, outra pessoa) não vira responsável legal nem financeiro.
+  if ((m = path.match(/^\/api\/crm\/leads\/([0-9a-f-]{36})\/convert$/)) && method === 'POST') {
+    const id = m[1], b = await body();
+    const mode = oneOf(b.mode, ['novo', 'vincular'], 'Modo da conversão', null);
+    if (!mode) bad('Escolha criar um aluno novo ou vincular a um aluno existente.');
+    const lead = await first(db, 'SELECT l.*, st.name stage_name FROM crm_leads l JOIN crm_stages st ON st.id = l.stage_id WHERE l.id = ?', id);
+    if (!lead) throw new HttpError(404, 'Interessado não encontrado.');
+    if (lead.status === 'convertido') {
+      const s = await first(db, 'SELECT name FROM students WHERE id = ?', lead.student_id);
+      throw new HttpError(409, `Este interessado já foi convertido${s ? ` no aluno ${s.name}` : ''}. A conversão não se desfaz.`);
+    }
+    if (lead.archived_at) throw new HttpError(409, 'Interessado arquivado: restaure antes de converter.');
+    const won = await first(db, "SELECT id, name FROM crm_stages WHERE active = 1 AND outcome = 'ganho' LIMIT 1");
+    if (!won) throw new HttpError(409, 'Não há etapa de ganho ativa no funil.');
+    let sid, o = null, studentName;
+    if (mode === 'novo') {
+      if (!b.student || typeof b.student !== 'object' || Array.isArray(b.student)) bad('Informe os dados do aluno.');
+      o = await STUDENT_FIELDS(b.student, null); sid = uuid(); studentName = o.name;
+    } else {
+      sid = idOf(b.student_id, 'Aluno', true);
+      const s = await first(db, 'SELECT id, name FROM students WHERE id = ?', sid);
+      if (!s) throw new HttpError(404, 'Aluno não encontrado.');
+      const other = await first(db, 'SELECT name FROM crm_leads WHERE student_id = ?', sid);
+      if (other) throw new HttpError(409, `Este aluno já está vinculado a outro interessado (${other.name}).`);
+      studentName = s.name;
+    }
+    // Estado lido: situação e etapa iguais, fora do arquivo e ainda sem aluno. Vale para TODOS os comandos do batch.
+    const cond = 'id = ? AND status = ? AND stage_id = ? AND archived_at IS NULL AND student_id IS NULL', cp = [id, lead.status, lead.stage_id];
+    const ex = { where: `EXISTS (SELECT 1 FROM crm_leads WHERE ${cond})`, params: cp };
+    const iid = uuid(), stmts = [
+      audit(db, 'crm_lead_converted', { actor: me.id, detail: { lead: id, aluno: sid, modo: mode, etapa: lead.stage_id, perdido: lead.status === 'perdido' } }, ex)];
+    if (o) {
+      const cols = Object.keys(o);
+      stmts.push(db.prepare(`INSERT INTO students (id, ${cols.join(',')}) SELECT ?, ${cols.map(() => '?').join(',')} WHERE ${ex.where}`).bind(sid, ...cols.map(c => o[c]), ...cp),
+        audit(db, 'student_created', { actor: me.id, target: ['student', sid], detail: { situacao: o.status, faixa: o.belt, graus: o.degrees } }, ex));
+    }
+    stmts.push(
+      db.prepare(`INSERT INTO crm_interactions (id, lead_id, kind, body, occurred_at, staff_id, from_stage_id, to_stage_id)
+          SELECT ?, ?, 'sistema', ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), ?, ?, ? WHERE ${ex.where}`)
+        .bind(iid, id, `Convertido em aluno: ${studentName}${mode === 'novo' ? ' (cadastro novo)' : ' (aluno já cadastrado)'}`, me.id, lead.stage_id, won.id, ...cp),
+      db.prepare(`UPDATE crm_leads SET status = 'convertido', student_id = ?, converted_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), converted_by = ?, stage_id = ?,
+          lost_category = NULL, lost_reason = NULL, lost_at = NULL, lost_by = NULL, lost_stage_id = NULL, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE ${cond}`)
+        .bind(sid, me.id, won.id, ...cp));
+    let res;
+    try { res = await db.batch(stmts); }
+    catch (e) {   // corrida: o mesmo aluno vinculado a outro interessado no meio do caminho (índice único) ou o aluno sumiu (chave estrangeira)
+      if (/UNIQUE|FOREIGN KEY/i.test(String(e && e.message))) throw new HttpError(409, 'O aluno escolhido mudou enquanto você convertia (vinculado a outro interessado ou excluído). Recarregue e tente de novo.');
+      throw e;
+    }
+    if (res[res.length - 1].meta?.changes !== 1) throw new HttpError(409, 'O interessado mudou enquanto você convertia (outra conversão ou mudança no funil). Recarregue para ver o estado atual.');
+    return json({ lead: crmLeadOut(await first(db, `${CRM_LEAD_SELECT} WHERE l.id = ?`, id)), student: await first(db, 'SELECT id, name, status FROM students WHERE id = ?', sid), mode }, 201);
   }
 
   // ---------- CRM-05: tarefas e lembretes ----------
