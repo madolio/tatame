@@ -315,14 +315,15 @@ const CRM_OUTCOMES = ['sem_resposta', 'conversou', 'quer_voltar', 'nao_volta'];
 const RET_SITUATIONS = ['sem_contato', 'contatado', 'quer_voltar', 'nao_volta'];
 const RISK_DAYS_DEFAULT = 14, RISK_DAYS_MIN = 7, RISK_DAYS_MAX = 60, RET_MIN_DAYS = 7;
 const riskDaysOf = v => { const n = Number(v); return Number.isInteger(n) && n >= RISK_DAYS_MIN && n <= RISK_DAYS_MAX ? n : RISK_DAYS_DEFAULT; };
+const CRM_STATUS_LABEL = { aberto: 'Em aberto', convertido: 'Convertido', perdido: 'Perdido' };
 const CRM_LOST = { preco: 'Preço', horario: 'Horário das aulas', distancia: 'Distância', sem_resposta: 'Parou de responder',
   outra_academia: 'Escolheu outra academia', desistiu: 'Desistiu de treinar', outro: 'Outro motivo' };
 const DENY_ACTIONS = ['student_delete', 'student_graduation_fix', 'promotion_undo', 'lesson_update', 'lesson_delete', 'class_delete',
   'technique_create', 'technique_update', 'technique_delete', 'rules_update', 'settings_update', 'staff_create', 'staff_update', 'students_export',
   'lesson_cancel', 'agenda_holiday', 'portal_link_revoke', 'portal_account_revoke', 'journal_save', 'crm_lead_delete', 'crm_interaction_update', 'crm_interaction_delete',
-  'crm_task_update', 'crm_task_delete', 'crm_task_done'];
+  'crm_task_update', 'crm_task_delete', 'crm_task_done', 'crm_reports', 'crm_reports_export'];
 const TARGET_ID = { staff: AUD_ID, student: AUD_ID, lesson: AUD_ID, promotion: AUD_ID, class: AUD_ID, technique: v => typeof v === 'string' && /^\d{1,10}$/.test(v),
-  rules: v => v === null, settings: AUD_ONE('academy_name', 'risk_days'), export: AUD_ONE('alunos.csv') };
+  rules: v => v === null, settings: AUD_ONE('academy_name', 'risk_days'), export: AUD_ONE('alunos.csv', 'crm_relatorio.csv') };
 const PROMO = { aluno: AUD_ID, tipo: AUD_ONE('grau', 'faixa'), de_faixa: AUD_ONE(...BELTS), de_graus: AUD_INT(0, 6), para_faixa: AUD_ONE(...BELTS), para_graus: AUD_INT(0, 6) };
 //  target: tipos de alvo aceitos (null = sem alvo); outcomes: resultados aceitos; anon: aceita ator nulo; detail: allowlist;
 //  text: texto fixo do formato anterior (sem detail); max: tamanho máximo do JSON (padrão 1024 bytes).
@@ -408,7 +409,9 @@ const AUDIT_EVENTS = {
   crm_task_done: { target: [null], outcomes: ['ok'], detail: { tarefa: AUD_ID, concluida: AUD_BOOL } },
   crm_task_deleted: { target: [null], outcomes: ['ok'], detail: { tarefa: AUD_ID, concluida: AUD_BOOL } },
   // CRM-06: conversão. Ids, o modo (aluno novo ou já cadastrado), a etapa de onde saiu e se estava perdido; nenhum dado pessoal.
-  crm_lead_converted: { target: [null], outcomes: ['ok'], detail: { lead: AUD_ID, aluno: AUD_ID, modo: AUD_ONE('novo', 'vincular'), etapa: AUD_ID, perdido: AUD_BOOL } }
+  crm_lead_converted: { target: [null], outcomes: ['ok'], detail: { lead: AUD_ID, aluno: AUD_ID, modo: AUD_ONE('novo', 'vincular'), etapa: AUD_ID, perdido: AUD_BOOL } },
+  // CRM-08: exportação do relatório do CRM. Só o número de linhas e QUAIS filtros (nunca nomes, ids escolhidos ou valores).
+  crm_report_exported: { target: ['export'], outcomes: ['ok'], detail: { linhas: AUD_INT(0, 100000), todo_periodo: AUD_BOOL, filtros: AUD_LIST(AUD_ONE('responsavel', 'etapa', 'situacao'), 3) } }
 };
 // Valores da linha, já conferidos. target = [tipo, id] ou null. targetSql: id do alvo calculado no banco (técnica recém-criada).
 function auditValues(event, { actor = null, target = null, outcome = 'ok', detail = null } = {}, targetSql = false) {
@@ -1622,6 +1625,225 @@ function retentionKpis(R, from, to) {
 }
 const retOut = ({ _contacts, ...r }) => r;
 
+// =====================================================================
+// CRM-08: relatórios e indicadores do CRM (docs/crm.md §14). Só leitura: nenhuma escrita além do evento da exportação.
+// Agregação no servidor (GROUP BY por etapa, origem, situação, motivo, tipo, pessoa e dia). Datas no fuso da academia
+// (America/Sao_Paulo, UTC-3 sem horário de verão: date(x, '-3 hours'), a mesma regra dos gatilhos do banco).
+// Cada interessado conta UMA vez em cada quadro (agrupado pela situação ATUAL; nada de somar movimentações).
+// Retenção vem pronta da CRM-07 (retentionData + retentionKpis): mesmas regras, nenhuma classificação nova.
+// =====================================================================
+const RPT_LD = c => `date(${c}, '-3 hours')`;
+const RPT_EPOCH = '0001-01-01';
+const rptPct = (n, d) => d ? Math.round(n / d * 1000) / 10 : null;
+const rptAvg = a => a.length ? Math.round(a.reduce((x, y) => x + y, 0) / a.length * 10) / 10 : null;
+const rptMedian = a => { if (!a.length) return null; const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : Math.round((s[m - 1] + s[m]) / 2 * 10) / 10; };
+// Agrupamento das séries: até 31 dias por dia, até 120 por semana (começa na segunda), acima disso por mês.
+function rptBuckets(from, to) {
+  const span = daysBetween(from, to) + 1, unit = span <= 31 ? 'dia' : span <= 120 ? 'semana' : 'mes';
+  const keyOf = d => unit === 'dia' ? d : unit === 'mes' ? d.slice(0, 7) + '-01' : weekStart(d);
+  const keys = []; let k = keyOf(from);
+  while (k <= to) { keys.push(k); k = unit === 'dia' ? addDays(k, 1) : unit === 'semana' ? addDays(k, 7) : addMonthsClamp(k, 1); }
+  return { unit, keyOf, keys };
+}
+// rows: [{ d: 'AAAA-MM-DD', ...contagens }] → série contínua (buckets vazios com zero).
+function rptSeries(B, rows, fields) {
+  const m = new Map(B.keys.map(k => [k, Object.fromEntries(fields.map(f => [f, 0]))]));
+  for (const r of rows) { const b = m.get(B.keyOf(r.d)); if (b) for (const f of fields) b[f] += r[f] || 0; }
+  return B.keys.map(k => ({ start: k, ...m.get(k) }));
+}
+async function crmReport(db, f) {
+  const today = todayStr();
+  const stages = await all(db, 'SELECT id, name, position, outcome, active FROM crm_stages ORDER BY position, name');
+  const first0 = await first(db, `SELECT min(${RPT_LD('created_at')}) d FROM crm_leads`);
+  const from = f.from || (first0 && first0.d) || today, to = f.to;
+  const B = rptBuckets(from < to ? from : to, to);
+  // Filtros dos quadros de interessados: responsável (owner_id) e, no funil e na origem, etapa e situação atuais.
+  const own = (col) => f.owner === 'nenhum' ? [`${col} IS NULL`, []] : f.owner ? [`${col} = ?`, [f.owner]] : ['1', []];
+  const [ownL, ownLP] = own('l.owner_id');
+  const coh = `l.archived_at IS NULL AND ${RPT_LD('l.created_at')} BETWEEN ? AND ? AND ${ownL}${f.stage ? ' AND l.stage_id = ?' : ''}${f.status ? ' AND l.status = ?' : ''}`;
+  const cohP = (a, b) => [a, b, ...ownLP, ...(f.stage ? [f.stage] : []), ...(f.status ? [f.status] : [])];
+  const P0 = cohP(f.from || RPT_EPOCH, to);
+
+  // ---------- 1. funil (coorte: cadastrados no período, situação atual) ----------
+  const [byStage, byStatus, byDay, archived] = await Promise.all([
+    all(db, `SELECT l.stage_id id, count(*) n FROM crm_leads l WHERE ${coh} GROUP BY l.stage_id`, ...P0),
+    all(db, `SELECT l.status s, count(*) n FROM crm_leads l WHERE ${coh} GROUP BY l.status`, ...P0),
+    all(db, `SELECT ${RPT_LD('l.created_at')} d, count(*) cadastrados, sum(l.status = 'convertido') convertidos, sum(l.status = 'perdido') perdidos
+      FROM crm_leads l WHERE ${coh} GROUP BY d`, ...P0),
+    first(db, `SELECT count(*) n FROM crm_leads l WHERE l.archived_at IS NOT NULL AND ${RPT_LD('l.created_at')} BETWEEN ? AND ? AND ${ownL}`, f.from || RPT_EPOCH, to, ...ownLP)
+  ]);
+  const st = Object.fromEntries(byStatus.map(r => [r.s, r.n]));
+  const tot = { total: byStatus.reduce((t, r) => t + r.n, 0), aberto: st.aberto || 0, convertido: st.convertido || 0, perdido: st.perdido || 0 };
+  const rates = t => ({ ...t, taxa_conversao: rptPct(t.convertido, t.total), taxa_perda: rptPct(t.perdido, t.total) });
+  const sc = new Map(byStage.map(r => [r.id, r.n]));
+  let anterior = null;
+  if (f.from) {   // período anterior de mesmo tamanho, imediatamente antes (só com período definido)
+    const len = daysBetween(f.from, to) + 1, pTo = addDays(f.from, -1), pFrom = addDays(pTo, -(len - 1));
+    const rows = await all(db, `SELECT l.status s, count(*) n FROM crm_leads l WHERE ${coh} GROUP BY l.status`, ...cohP(pFrom, pTo));
+    const p = Object.fromEntries(rows.map(r => [r.s, r.n])), pt = rows.reduce((t, r) => t + r.n, 0);
+    anterior = { from: pFrom, to: pTo, ...rates({ total: pt, aberto: p.aberto || 0, convertido: p.convertido || 0, perdido: p.perdido || 0 }), suficiente: pt > 0 };
+  }
+  const funil = {
+    ...rates(tot), arquivados_fora: archived.n,
+    etapas: stages.filter(s => s.active || sc.get(s.id)).map(s => ({ id: s.id, name: s.name, outcome: s.outcome, active: !!s.active, count: sc.get(s.id) || 0 })),
+    serie: rptSeries(B, byDay, ['cadastrados', 'convertidos', 'perdidos']), anterior
+  };
+
+  // ---------- 2. origem (mesma coorte) ----------
+  const src = await all(db, `SELECT coalesce(l.source, 'nao_informada') s, count(*) n, sum(l.status = 'convertido') conv, sum(l.status = 'perdido') lost
+    FROM crm_leads l WHERE ${coh} GROUP BY s`, ...P0);
+  const sm = new Map(src.map(r => [r.s, r]));
+  const origem = [...CRM_SOURCES, 'nao_informada'].map(k => { const r = sm.get(k) || { n: 0, conv: 0, lost: 0 }; return { source: k, total: r.n, convertidos: r.conv || 0, perdidos: r.lost || 0, taxa_conversao: rptPct(r.conv || 0, r.n) }; })
+    .filter(r => r.total || r.source === 'nao_informada').sort((a, b) => b.total - a.total || (a.source === 'nao_informada') - (b.source === 'nao_informada'));
+
+  // ---------- 3. perdas (evento: perdidos hoje com data da perda no período) ----------
+  const lost = `l.status = 'perdido' AND l.archived_at IS NULL AND ${RPT_LD('l.lost_at')} BETWEEN ? AND ? AND ${ownL}`, lostP = [f.from || RPT_EPOCH, to, ...ownLP];
+  const [lCat, lStage, lDay] = await Promise.all([
+    all(db, `SELECT l.lost_category k, count(*) n FROM crm_leads l WHERE ${lost} GROUP BY k ORDER BY n DESC`, ...lostP),
+    all(db, `SELECT l.lost_stage_id id, count(*) n FROM crm_leads l WHERE ${lost} GROUP BY id ORDER BY n DESC`, ...lostP),
+    all(db, `SELECT ${RPT_LD('l.lost_at')} d, count(*) perdidos FROM crm_leads l WHERE ${lost} GROUP BY d`, ...lostP)
+  ]);
+  const stName = id => (stages.find(s => s.id === id) || {}).name || null;
+  const perdas = {
+    total: lCat.reduce((t, r) => t + r.n, 0),
+    motivos: lCat.map(r => ({ motivo: r.k, label: CRM_LOST[r.k] || r.k, count: r.n })),
+    etapas: lStage.map(r => ({ id: r.id, name: r.id ? stName(r.id) : null, count: r.n })),
+    serie: rptSeries(B, lDay, ['perdidos'])
+  };
+
+  // ---------- 4. atividades (registros no período; registros automáticos do funil não contam) ----------
+  const [ownI, ownIP] = own('i.staff_id'), [ownT, ownTP] = own('t.assignee_id');
+  const act = `i.kind <> 'sistema' AND ${RPT_LD('i.occurred_at')} BETWEEN ? AND ? AND ${ownI}`, actP = [f.from || RPT_EPOCH, to, ...ownIP];
+  const now = crmNowLocal(), live = '(t.lead_id IS NULL OR l.archived_at IS NULL)';
+  const [aKind, aStaff, aOut, aDay, tNow, tDone, tStaff] = await Promise.all([
+    all(db, `SELECT i.kind k, sum(i.lead_id IS NOT NULL) leads, sum(i.student_id IS NOT NULL) alunos FROM crm_interactions i WHERE ${act} GROUP BY k`, ...actP),
+    all(db, `SELECT i.staff_id id, s.name, count(*) n, sum(i.lead_id IS NOT NULL) leads, sum(i.student_id IS NOT NULL) alunos FROM crm_interactions i LEFT JOIN staff s ON s.id = i.staff_id
+      WHERE ${act} GROUP BY i.staff_id ORDER BY n DESC`, ...actP),
+    all(db, `SELECT i.outcome k, count(*) n FROM crm_interactions i WHERE ${act} AND i.student_id IS NOT NULL AND i.kind IN ('ligacao', 'whatsapp', 'email', 'visita') GROUP BY k`, ...actP),
+    all(db, `SELECT ${RPT_LD('i.occurred_at')} d, count(*) contatos FROM crm_interactions i WHERE ${act} GROUP BY d`, ...actP),
+    first(db, `SELECT count(*) pendentes, sum(CASE WHEN ${CRM_TASK_LATE} THEN 1 ELSE 0 END) atrasadas FROM crm_tasks t LEFT JOIN crm_leads l ON l.id = t.lead_id
+      WHERE t.done_at IS NULL AND ${live} AND ${ownT}`, ...crmLateP(now), ...ownTP),
+    first(db, `SELECT count(*) n FROM crm_tasks t LEFT JOIN crm_leads l ON l.id = t.lead_id WHERE t.done_at IS NOT NULL AND ${RPT_LD('t.done_at')} BETWEEN ? AND ? AND ${ownT}`, f.from || RPT_EPOCH, to, ...ownTP),
+    all(db, `SELECT t.assignee_id id, a.name, sum(t.done_at IS NULL AND ${live}) pendentes, sum(CASE WHEN ${CRM_TASK_LATE} AND ${live} THEN 1 ELSE 0 END) atrasadas,
+        sum(t.done_at IS NOT NULL AND ${RPT_LD('t.done_at')} BETWEEN ? AND ?) concluidas
+      FROM crm_tasks t LEFT JOIN staff a ON a.id = t.assignee_id LEFT JOIN crm_leads l ON l.id = t.lead_id WHERE ${ownT} GROUP BY t.assignee_id`, ...crmLateP(now), f.from || RPT_EPOCH, to, ...ownTP)
+  ]);
+  const km = new Map(aKind.map(r => [r.k, r]));
+  const atividades = {
+    total: aKind.reduce((t, r) => t + r.leads + r.alunos, 0),
+    tipos: CRM_KINDS.map(k => ({ kind: k, interessados: (km.get(k) || {}).leads || 0, alunos: (km.get(k) || {}).alunos || 0 })).map(r => ({ ...r, total: r.interessados + r.alunos })),
+    pessoas: aStaff.map(r => ({ id: r.id, name: r.id ? r.name : null, total: r.n, interessados: r.leads, alunos: r.alunos })),
+    resultados: [...CRM_OUTCOMES, null].map(k => ({ outcome: k, count: (aOut.find(r => r.k === k) || {}).n || 0 })),
+    serie: rptSeries(B, aDay, ['contatos']),
+    tarefas: { pendentes: tNow.pendentes || 0, atrasadas: tNow.atrasadas || 0, concluidas: tDone.n,
+      pessoas: tStaff.filter(r => r.pendentes || r.atrasadas || r.concluidas).map(r => ({ id: r.id, name: r.id ? r.name : null, pendentes: r.pendentes || 0, atrasadas: r.atrasadas || 0, concluidas: r.concluidas || 0 }))
+        .sort((a, b) => b.pendentes - a.pendentes || b.concluidas - a.concluidas) }
+  };
+
+  // ---------- 5. conversão e tempo de atendimento ----------
+  const ints = `(SELECT count(*) FROM crm_interactions x WHERE x.lead_id = l.id AND x.kind <> 'sistema')`;
+  const [conv, lostT, open] = await Promise.all([
+    all(db, `SELECT ${RPT_LD('l.created_at')} c, ${RPT_LD('l.converted_at')} d, ${ints} n FROM crm_leads l WHERE l.status = 'convertido' AND ${RPT_LD('l.converted_at')} BETWEEN ? AND ? AND ${ownL}`, f.from || RPT_EPOCH, to, ...ownLP),
+    all(db, `SELECT ${RPT_LD('l.created_at')} c, ${RPT_LD('l.lost_at')} d, ${ints} n FROM crm_leads l WHERE ${lost}`, ...lostP),
+    // Parados: interessados em aberto agora. Entrada na etapa = último registro do funil PARA a etapa atual; sem ele, o maior entre
+    // o cadastro e a última movimentação (a etapa pode ter mudado pela edição, que não deixa registro): estimado quando houve
+    // movimentação, mas nenhuma para a etapa atual. Sem nenhuma movimentação, conta desde o cadastro.
+    all(db, `SELECT l.id, l.name, l.stage_id, o.name owner_name,
+        (SELECT max(x.occurred_at) FROM crm_interactions x WHERE x.lead_id = l.id AND x.kind = 'sistema' AND x.to_stage_id = l.stage_id) exact_at,
+        max(l.created_at, coalesce((SELECT max(x.occurred_at) FROM crm_interactions x WHERE x.lead_id = l.id AND x.kind = 'sistema'), '')) est_at,
+        (SELECT count(*) FROM crm_interactions x WHERE x.lead_id = l.id AND x.kind = 'sistema') moves
+      FROM crm_leads l LEFT JOIN staff o ON o.id = l.owner_id WHERE l.status = 'aberto' AND l.archived_at IS NULL AND ${ownL}${f.stage ? ' AND l.stage_id = ?' : ''}`, ...ownLP, ...(f.stage ? [f.stage] : []))
+  ]);
+  const span = rows => rows.map(r => r.c && r.d ? daysBetween(r.c, r.d) : null);
+  const cd = span(conv), ok = cd.filter(x => x !== null && x >= 0), ld = span(lostT).filter(x => x !== null && x >= 0);
+  const faixa = [[0, 7, 'Até 7 dias'], [8, 30, '8 a 30 dias'], [31, 90, '31 a 90 dias'], [91, Infinity, 'Mais de 90 dias']];
+  const localDay = iso => crmLocalKey(iso).slice(0, 10);
+  const parados = open.map(r => { const at = r.exact_at || r.est_at; return { id: r.id, name: r.name, stage_id: r.stage_id, stage: stName(r.stage_id), owner: r.owner_name || null, dias: Math.max(0, daysBetween(localDay(at), today)), exato: !!r.exact_at || !r.moves }; })
+    .sort((a, b) => b.dias - a.dias || a.name.localeCompare(b.name, 'pt-BR'));
+  const conversao = {
+    total: conv.length, com_tempo: ok.length, ignorados: conv.length - ok.length,
+    media_dias: rptAvg(ok), mediana_dias: rptMedian(ok), min_dias: ok.length ? Math.min(...ok) : null, max_dias: ok.length ? Math.max(...ok) : null,
+    faixas: faixa.map(([a, b, label]) => ({ label, count: ok.filter(x => x >= a && x <= b).length })),
+    serie: rptSeries(B, conv.filter(r => r.d).map(r => ({ d: r.d, convertidos: 1 })), ['convertidos']),
+    comparacao: {
+      convertidos: { total: conv.length, media_dias: rptAvg(ok), media_interacoes: rptAvg(conv.map(r => r.n)) },
+      perdidos: { total: lostT.length, media_dias: rptAvg(ld), media_interacoes: rptAvg(lostT.map(r => r.n)) }
+    },
+    etapas: stages.filter(s => s.outcome === 'aberto').map(s => { const xs = parados.filter(p => p.stage_id === s.id); return { id: s.id, name: s.name, count: xs.length, media_dias: rptAvg(xs.map(x => x.dias)), max_dias: xs.length ? xs[0].dias : null }; })
+      .filter(s => s.count || (stages.find(x => x.id === s.id) || {}).active),
+    parados: parados.slice(0, 15), parados_total: parados.length
+  };
+
+  // ---------- 6. retenção: exatamente os indicadores da CRM-07 ----------
+  const R = await retentionData(db, await computeAll(db)), K = retentionKpis(R, f.from || RPT_EPOCH, to);
+  const retencao = { risk_days: R.riskDays, ...K.kpis };
+
+  return { periodo: { from: f.from, to, inicio_dados: first0 && first0.d, total: !f.from, agrupamento: B.unit, hoje: today },
+    filtros: { owner: f.owner || null, stage: f.stage || null, status: f.status || null }, funil, origem, perdas, atividades, conversao, retencao };
+}
+// Filtros da URL (relatório e CSV). Sem `from`: todo o período. `to` padrão: hoje.
+function crmReportFilters(q) {
+  const to = date(q.get('to') || todayStr(), 'Fim do período', true);
+  const from = date(q.get('from'), 'Início do período');
+  if (from && from > to) bad('O início do período deve ser antes do fim.');
+  const owner = q.get('owner') || null;
+  if (owner && owner !== 'nenhum') idOf(owner, 'Responsável');
+  const stage = idOf(q.get('stage'), 'Etapa');
+  const status = oneOf(q.get('status'), ['aberto', 'convertido', 'perdido'], 'Situação', null);
+  return { from, to, owner, stage, status };
+}
+// CSV "longo": uma linha por número, com seção, indicador, item e valor. Nenhum contato (telefone, e-mail), nenhum texto livre
+// (motivo escrito, conteúdo das interações, títulos de tarefa). Os nomes que aparecem são os da equipe e, nos interessados
+// parados, o nome do interessado (necessário para agir), sem contato.
+function crmReportCsv(r, labels) {
+  const rows = [];
+  const add = (secao, indicador, item, valor, obs = '') => rows.push([secao, indicador, item, valor == null ? '' : typeof valor === 'number' ? String(valor).replace('.', ',') : String(valor), obs]);
+  const per = r.periodo.total ? (r.periodo.inicio_dados ? `todo o período (desde ${r.periodo.inicio_dados}) até ${r.periodo.to}` : `todo o período até ${r.periodo.to} (nenhum interessado cadastrado)`) : `${r.periodo.from} a ${r.periodo.to}`;
+  add('Filtros', 'Período', '', per); add('Filtros', 'Responsável', '', labels.owner); add('Filtros', 'Etapa', '', labels.stage); add('Filtros', 'Situação', '', labels.status);
+  const F = r.funil;
+  add('Funil', 'Interessados cadastrados no período', '', F.total, 'arquivados não entram');
+  add('Funil', 'Em aberto', '', F.aberto); add('Funil', 'Convertidos em aluno', '', F.convertido); add('Funil', 'Perdidos', '', F.perdido);
+  add('Funil', 'Taxa de conversão (%)', '', F.taxa_conversao, 'convertidos ÷ cadastrados no período');
+  add('Funil', 'Taxa de perda (%)', '', F.taxa_perda, 'perdidos ÷ cadastrados no período');
+  add('Funil', 'Arquivados no período (fora dos cálculos)', '', F.arquivados_fora);
+  for (const s of F.etapas) add('Funil', 'Interessados por etapa atual', s.name + (s.active ? '' : ' (inativa)'), s.count);
+  for (const s of F.serie) add('Funil', `Cadastrados por ${r.periodo.agrupamento}`, s.start, s.cadastrados);
+  if (F.anterior) { add('Funil', 'Período anterior: cadastrados', `${F.anterior.from} a ${F.anterior.to}`, F.anterior.total); add('Funil', 'Período anterior: taxa de conversão (%)', `${F.anterior.from} a ${F.anterior.to}`, F.anterior.taxa_conversao); }
+  for (const o of r.origem) { add('Origem', 'Interessados', labels.src(o.source), o.total); add('Origem', 'Convertidos', labels.src(o.source), o.convertidos); add('Origem', 'Taxa de conversão (%)', labels.src(o.source), o.taxa_conversao); }
+  add('Perdas', 'Perdidos no período', '', r.perdas.total, 'pela data da perda; reabertos e convertidos depois não contam');
+  for (const m of r.perdas.motivos) add('Perdas', 'Motivo', m.label, m.count);
+  for (const e of r.perdas.etapas) add('Perdas', 'Etapa em que perdeu', e.name || 'não registrada', e.count);
+  for (const s of r.perdas.serie) add('Perdas', `Perdidos por ${r.periodo.agrupamento}`, s.start, s.perdidos);
+  const A = r.atividades;
+  add('Atividades', 'Registros no período', '', A.total, 'interessados e alunos; movimentações automáticas não contam');
+  for (const t of A.tipos) { add('Atividades', 'Por tipo (interessados)', labels.kind(t.kind), t.interessados); add('Atividades', 'Por tipo (alunos)', labels.kind(t.kind), t.alunos); }
+  for (const p of A.pessoas) add('Atividades', 'Por pessoa', p.name || 'pessoa removida', p.total);
+  for (const o of A.resultados) add('Atividades', 'Resultado do contato com aluno', labels.out(o.outcome), o.count);
+  add('Tarefas', 'Pendentes (agora)', '', A.tarefas.pendentes); add('Tarefas', 'Atrasadas (agora)', '', A.tarefas.atrasadas); add('Tarefas', 'Concluídas no período', '', A.tarefas.concluidas, 'tarefa concluída não é conversão');
+  for (const p of A.tarefas.pessoas) { const n = p.name || 'sem responsável'; add('Tarefas', 'Pendentes por responsável', n, p.pendentes); add('Tarefas', 'Atrasadas por responsável', n, p.atrasadas); add('Tarefas', 'Concluídas por responsável', n, p.concluidas); }
+  const C = r.conversao;
+  add('Conversão', 'Convertidos no período', '', C.total, 'pela data da conversão');
+  add('Conversão', 'Tempo médio até a conversão (dias)', '', C.media_dias, `dias corridos do cadastro à conversão; ${C.com_tempo} com datas válidas, ${C.ignorados} ignorados`);
+  add('Conversão', 'Mediana (dias)', '', C.mediana_dias); add('Conversão', 'Menor (dias)', '', C.min_dias); add('Conversão', 'Maior (dias)', '', C.max_dias);
+  for (const x of C.faixas) add('Conversão', 'Tempo até a conversão', x.label, x.count);
+  add('Conversão', 'Convertidos: média de interações', '', C.comparacao.convertidos.media_interacoes); add('Conversão', 'Perdidos: média de interações', '', C.comparacao.perdidos.media_interacoes);
+  add('Conversão', 'Perdidos: tempo médio até a perda (dias)', '', C.comparacao.perdidos.media_dias);
+  for (const s of C.etapas) { add('Tempo na etapa', 'Em aberto agora', s.name, s.count); add('Tempo na etapa', 'Média de dias na etapa', s.name, s.media_dias); add('Tempo na etapa', 'Maior tempo (dias)', s.name, s.max_dias); }
+  for (const p of C.parados) add('Tempo na etapa', 'Há mais tempo na etapa', `${p.name} (${p.stage})`, p.dias, p.exato ? '' : 'estimado: etapa trocada na edição');
+  const T = r.retencao;
+  add('Retenção', 'Alunos em risco agora', '', T.em_risco, `ativos há ${T.risk_days}+ dias sem presença confirmada`);
+  add('Retenção', 'Alunos contatados no período', '', T.contatados, 'contato com aluno há 7+ dias sem presença');
+  add('Retenção', 'Alunos que retornaram', '', T.retornaram, 'presença confirmada na chamada depois do contato');
+  add('Retenção', 'Taxa de recuperação (%)', '', T.taxa.pct, `${T.taxa.retornaram} de ${T.taxa.contatados}`);
+  add('Retenção', 'Tarefas de alunos pendentes', '', T.pendentes); add('Retenção', 'Tarefas de alunos atrasadas', '', T.atrasadas);
+  const q = v => { let s = String(v ?? '').replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g, ''); if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; return `"${s.replace(/"/g, '""')}"`; };
+  return { csv: '﻿' + [['Seção', 'Indicador', 'Item', 'Valor', 'Observação'], ...rows].map(x => x.map(q).join(';')).join('\r\n'), linhas: rows.length };
+}
+// Rótulos do CSV (os mesmos da tela).
+const RPT_SRC = { indicacao: 'Indicação', instagram: 'Instagram', whatsapp: 'WhatsApp', site: 'Site', passou_na_porta: 'Passou na porta', evento: 'Evento', ex_aluno: 'Ex-aluno', outro: 'Outro', nao_informada: 'Não informada' };
+const RPT_KIND = { ligacao: 'Ligação', whatsapp: 'WhatsApp', email: 'E-mail', visita: 'Visita', aula_experimental: 'Aula experimental', nota: 'Nota' };
+const RPT_OUT = { sem_resposta: 'Sem resposta', conversou: 'Conversou', quer_voltar: 'Quer voltar', nao_volta: 'Não pretende voltar', null: 'Sem resultado registrado' };
+
 async function route(req, env, url, ctx) {
   const db = env.DB;
   if (!db) throw new HttpError(500, 'Banco de dados não configurado (binding DB).');
@@ -2754,6 +2976,29 @@ async function route(req, env, url, ctx) {
     ]);
     if (res[2].meta?.changes !== 1) throw new HttpError(409, 'O cadastro mudou enquanto você reativava. Recarregue e tente de novo.');
     return json({ ok: true, status: 'ativo' });
+  }
+
+  // ---------- CRM-08: relatórios do CRM (docs/crm.md §14) ----------
+  // Só o administrador (professor: 403 e action_denied). Leitura agregada; o CSV respeita os mesmos filtros e fica na auditoria.
+  if ((path === '/api/crm/reports' || path === '/api/crm/reports.csv') && method === 'GET') {
+    const csvOut = path.endsWith('.csv');
+    await admin(csvOut ? 'crm_reports_export' : 'crm_reports', csvOut ? ['export', 'crm_relatorio.csv'] : null);
+    const f = crmReportFilters(url.searchParams);
+    const stage = f.stage ? await first(db, 'SELECT name FROM crm_stages WHERE id = ?', f.stage) : null;
+    if (f.stage && !stage) bad('Etapa não encontrada.');
+    const owner = f.owner && f.owner !== 'nenhum' ? await first(db, 'SELECT name FROM staff WHERE id = ?', f.owner) : null;
+    if (f.owner && f.owner !== 'nenhum' && !owner) bad('Responsável não encontrado.');
+    const r = await crmReport(db, f);
+    if (!csvOut) return json(r);
+    const { csv, linhas } = crmReportCsv(r, {
+      owner: f.owner === 'nenhum' ? 'Sem responsável' : owner ? owner.name : 'Toda a equipe', stage: stage ? stage.name : 'Todas', status: f.status ? CRM_STATUS_LABEL[f.status] : 'Todas',
+      src: k => RPT_SRC[k] || k, kind: k => RPT_KIND[k] || k, out: k => RPT_OUT[k] || k
+    });
+    // Como em alunos.csv: o evento é gravado ANTES de o arquivo sair (sem registro, sem arquivo). Só contagem e quais filtros.
+    await audit(db, 'crm_report_exported', { actor: me.id, target: ['export', 'crm_relatorio.csv'],
+      detail: { linhas, todo_periodo: !f.from, filtros: [...(f.owner ? ['responsavel'] : []), ...(f.stage ? ['etapa'] : []), ...(f.status ? ['situacao'] : [])] } }).run();
+    const name = `crm-relatorio-${f.from || 'inicio'}-a-${f.to}.csv`;
+    return new Response(csv, { headers: { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': `attachment; filename="${name}"`, 'cache-control': 'no-store' } });
   }
 
   // ---------- CRM-06: conversão do interessado em aluno ----------
