@@ -232,3 +232,26 @@
 .crm-tk-why { margin: 14px 0 0; }
 .crm-tk-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
 .crm-tk-acts .btn { flex: 1 1 120px; }
+
+/* ---------- CRM-06: conversão em aluno ---------- */
+.crm-lost-acts { display: flex; flex-wrap: wrap; gap: 8px; }
+.crm-conv-sub { margin: -6px 0 14px; }
+.crm-conv-dups { display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; padding: 12px 14px; border: 1px solid rgba(232,180,76,.35); border-radius: var(--r); background: var(--warn-soft); font-size: 13.5px; }
+.crm-conv-dup { display: flex; align-items: center; gap: 10px; }
+.crm-conv-dup .grow { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
+.crm-conv-dup a { color: var(--accent-fg); text-decoration: none; font-weight: 500; }
+.crm-conv-mode { margin-bottom: 16px; }
+.crm-conv-mode button { white-space: nowrap; }
+.crm-conv-form .field { margin-bottom: 14px; }
+.crm-conv-form [hidden] { display: none; }
+.crm-conv-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
+@media (max-width: 420px) { .crm-conv-row:has(input[type=email]) { grid-template-columns: minmax(0, 1fr); gap: 0; } }
+.crm-conv-form .crm-hint { margin: -4px 0 14px; }
+.crm-conv-confirm { margin-bottom: 14px; padding: 14px; border: 1px solid var(--line-3); border-radius: var(--r); background: var(--surface-2); }
+.crm-conv-what { margin: 6px 0 14px; color: var(--text-2); overflow-wrap: anywhere; }
+.crm-note .btn { flex: none; }
+.crm-note a.btn { color: #fff; }   /* o link azul de .crm-note não vale para o botão (texto azul sobre azul) */
+.crm-note > .grow { flex: 1 1 240px; min-width: 0; }   /* no celular o botão desce para a linha de baixo */
+/* Ficha do aluno: histórico comercial */
+.crm-orig { margin-top: 18px; }
+.crm-orig-sub { margin: -4px 0 12px; }

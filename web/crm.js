@@ -335,7 +335,8 @@ function crmEvHtml(i) {
   const sys = i.kind === 'sistema';
   const st = id => (CRM.stages || []).find(s => s.id === id);
   const ic = !sys ? CRM_KIND_IC[i.kind] : i.to_stage && st(i.to_stage.id) && st(i.to_stage.id).outcome === 'perdido' ? 'x'
-    : i.from_stage && st(i.from_stage.id) && st(i.from_stage.id).outcome === 'perdido' ? 'undo' : 'right';
+    : i.from_stage && st(i.from_stage.id) && st(i.from_stage.id).outcome === 'perdido' ? 'undo'
+    : i.to_stage && st(i.to_stage.id) && st(i.to_stage.id).outcome === 'ganho' ? 'check' : 'right';
   return `<li class="crm-ev${sys ? ' sys' : ''}" data-kind="${i.kind}" data-id="${i.id}">
     <span class="crm-ev-ic" aria-hidden="true">${I(ic, 15)}</span>
     <div class="crm-ev-main"><div class="crm-ev-h"><b>${sys ? esc(i.body) : CRM_KIND[i.kind] || esc(i.kind)}</b>
@@ -360,13 +361,15 @@ function crmStepsHtml(l) {
     ${open.length ? `<ol class="crm-steps">${open.map((s, i) => `<li class="${i < idx ? 'done' : i === idx ? 'on' : ''}"${i === idx ? ' aria-current="step"' : ''} title="${esc(s.name)}"><span>${esc(s.name)}</span></li>`).join('')}</ol>` : ''}
     <div class="crm-funil-acts">${next ? `<button class="btn" data-act="crm-move-to" data-id="${next.id}">${I('right', 15)} Avançar para ${esc(next.name)}</button>` : ''}
       <button class="btn ghost" data-act="crm-move-open" data-id="${l.id}">Mover para…</button>
-      <button class="btn danger" data-act="crm-lose-open">${I('x', 15)} Marcar como perdido</button></div></section>`;
+      <button class="btn danger" data-act="crm-lose-open">${I('x', 15)} Marcar como perdido</button>
+      <button class="btn ghost crm-conv-btn" data-act="crm-convert">${I('check', 15)} Converter em aluno</button></div></section>`;
 }
 
 VIEWS.interessado = id => {
   // Ao abrir, sempre do servidor: dados, histórico e a lista de aulas da aula experimental.
   if (lastRoute !== 'interessado/' + id) { CRM.detail = null; CRM.detailErr = ''; CRM.dups = null; CRM.dLoading = null; CRM.hist = null; CRM.lessons = null; }
-  if (!CRM.detail && !CRM.detailErr && CRM.dLoading !== id) crmLoadDetail(id);
+  // Ficha ausente ou de OUTRO interessado (uma carga atrasada de outra ficha pode ter chegado depois): carrega esta.
+  if ((!CRM.detail || CRM.detail.lead.id !== id) && !CRM.detailErr && CRM.dLoading !== id) crmLoadDetail(id);
   if (!CRM.stages && !CRM.stagesTried) { CRM.stagesTried = true; crmLoadStages().then(() => { if (route()[0] === 'interessado') render(); }); }
   const back = `<a class="back" href="#interessados">${I('left', 16)} Interessados</a>`;
   if (CRM.detailErr) return { html: `<div class="top crumbs">${back}</div><div class="card empty"><b>Não foi possível abrir o interessado</b>${esc(CRM.detailErr)}<div class="crm-empty-act"><button class="btn ghost sm" data-act="crm-detail-retry">Tentar de novo</button></div></div>` };
@@ -390,13 +393,13 @@ VIEWS.interessado = id => {
   ].filter(Boolean);
   let note = '';
   if (l.archived) note = `<div class="crm-note"><div class="grow"><b>Arquivado</b><span>Fora da lista de interessados desde ${ld(crmDay(l.archived_at))}. Para editar, restaure.</span></div><button class="btn sm" data-act="crm-archive" data-v="0">${I('undo', 15)} Restaurar</button></div>`;
-  else if (l.status === 'convertido') note = `<div class="crm-note good"><div class="grow"><b>Convertido em aluno</b><span>${stu ? `<a href="#aluno/${stu.id}">${esc(stu.name)}</a> · ` : ''}${ld(crmDay(l.converted_at))}. Os dados agora ficam na ficha do aluno.</span></div></div>`;
+  else if (l.status === 'convertido') note = `<div class="crm-note good"><div class="grow"><b>Convertido em aluno</b><span>${stu ? `<a href="#aluno/${stu.id}">${esc(stu.name)}</a> · ` : ''}${ld(crmDay(l.converted_at))}${l.converted_by ? ` por ${esc(l.converted_by.name)}` : ''}. Os dados agora ficam na ficha do aluno; o histórico comercial continua aqui.</span></div>${stu ? `<a class="btn sm" href="#aluno/${stu.id}">${I('right', 15)} Ficha do aluno</a>` : ''}</div>`;
   else if (l.status === 'perdido') {
     const lo = l.lost || {};
     // Quando, quem e de qual etapa saiu: dá para reabrir (volta para uma etapa aberta; a perda fica no histórico).
     note = `<div class="crm-note crm-lost"><div class="grow"><b>Perdido${lo.label ? `: ${esc(lo.label)}` : ''}</b>${lo.reason ? `<span class="crm-lost-r">${esc(lo.reason)}</span>` : ''}
       <span class="muted xs">${lo.at ? `Em ${ld(crmDay(lo.at))}` : ''}${lo.by ? ` por ${esc(lo.by.name)}` : ''}${lo.from_stage ? ` · estava em ${esc(lo.from_stage.name)}` : ''}</span></div>
-      ${l.archived ? '' : `<button class="btn sm" data-act="crm-reopen">${I('undo', 15)} Reabrir</button>`}</div>`;
+      ${l.archived ? '' : `<span class="crm-lost-acts"><button class="btn sm" data-act="crm-reopen">${I('undo', 15)} Reabrir</button><button class="btn ghost sm" data-act="crm-convert">${I('check', 15)} Converter em aluno</button></span>`}</div>`;
   }
   const acts = [];
   if (!l.archived && l.status === 'aberto') acts.push(`<button class="btn ghost" data-act="crm-edit">${I('edit', 15)} Editar dados</button>`);
@@ -555,7 +558,7 @@ function crmMoveSheet(l) {
       const cur = !reopen && s.id === l.stage.id;
       return `<button class="crm-move-opt${s.id === back ? ' suggest' : ''}" data-act="crm-move-to" data-lead="${l.id}" data-id="${s.id}"${cur ? ' disabled aria-current="true"' : ''}>
         <span>${esc(s.name)}</span>${cur ? '<em>etapa atual</em>' : s.id === back ? '<em>onde estava</em>' : ''}</button>`; }).join('')}</div>
-    <p class="muted xs crm-move-note">Matriculado vem da conversão em aluno, que ainda não está disponível.${reopen ? '' : ' Perdido pede o motivo.'}</p>
+    <p class="muted xs crm-move-note">Matriculado é a conversão em aluno (botão Converter em aluno, na ficha).${reopen ? '' : ' Perdido pede o motivo.'}</p>
     ${reopen ? '' : `<button class="btn danger full" data-act="crm-lose-open" data-lead="${l.id}">${I('x', 15)} Marcar como perdido</button>`}`);
 }
 function crmLoseSheet(l) {
@@ -714,7 +717,7 @@ const TK = {
   dash: null    // resumo do Painel (tarefas da própria pessoa)
 };
 // Ao trocar de tela (app.js, hashchange), tudo volta a vir do servidor na próxima vez.
-function crmOnNav() { TK.box = null; TK.dash = null; TK.stale = true; }
+function crmOnNav() { TK.box = null; TK.dash = null; TK.stale = true; CRM.orig = null; }
 
 // ---------- vencimento ----------
 function crmTkWhen(d, time) {
@@ -851,7 +854,8 @@ function crmBoxSection(type, id, canNew, note = '') {
     ${note ? `<p class="muted xs crm-tk-note">${note}</p>` : ''}<div id="crm-tasks" data-key="${type}:${id}" aria-busy="${!!TK.box.loading}">${crmBoxHtml()}</div></section>`;
 }
 // Ficha do aluno (aba Tarefas, app.js): as do aluno e as de quando ele era interessado, sem misturar com presenças.
-const crmStudentTasks = s => crmBoxSection('student', s.id, true, 'Retornos e contatos com o aluno. Não são presença: a frequência continua sendo só a chamada.');
+// CRM-06: se o aluno veio de um interessado convertido, o histórico comercial dele aparece logo abaixo (só consulta).
+const crmStudentTasks = (s, lead) => crmBoxSection('student', s.id, true, 'Retornos e contatos com o aluno. Não são presença: a frequência continua sendo só a chamada.') + (lead ? crmOrigSection(lead) : '');
 
 // ---------- Painel: o que vence para a própria pessoa ----------
 function crmDashSection() {
@@ -996,4 +1000,131 @@ Object.assign(ACT, {
   // Painel → central já filtrada (o link navega; o filtro vale ao chegar).
   'crm-dash-go': el => { TK.f = { who: 'eu', assignee: '', status: el.dataset.v, period: '', q: '' }; TK.stale = true; },
   'crm-dash-retry': () => crmDashLoad(true)
+});
+
+// =====================================================================
+// CRM-06: conversão do interessado em aluno. A regra é do servidor (POST /api/crm/leads/:id/convert): uma transação, sem
+// aluno duplicado e sem volta. A tela mostra as possíveis duplicidades (aviso, nunca bloqueio), pede a confirmação e, depois,
+// leva à ficha do aluno. Não cria conta no Portal nem acesso de responsável; o contato não vira responsável.
+// =====================================================================
+const crmCanConvert = l => !l.archived && (l.status === 'aberto' || l.status === 'perdido');
+async function crmConvertSheet(l, btn) {
+  if (btn) btn.classList.add('loading');
+  let dups = { students: [] };
+  const q = crmDupParams(l, l.id);
+  if (q) { try { dups = await api('GET', '/api/crm/duplicates?' + q); } catch { /* sem sugestões: segue */ } }
+  if (btn) btn.classList.remove('loading');
+  const sug = dups.students || [];
+  const studs = [...S.students].sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+  const MATCH = { telefone: 'telefone', email: 'e-mail', nome: 'nome' };
+  const via = crmVia(l);
+  const w = sheet(`${sheetHead('Converter em aluno')}
+    <p class="muted small crm-conv-sub"><b>${esc(l.name)}</b> passa a ser aluno. Interações e tarefas continuam ligadas e aparecem na ficha do aluno. <b>A conversão não pode ser desfeita.</b></p>
+    ${sug.length ? `<div class="crm-conv-dups" role="note"><b>Possível cadastro desta pessoa</b>${sug.map(s => `<div class="crm-conv-dup"><span class="grow"><a href="#aluno/${s.id}" target="_blank" rel="noopener">${esc(s.name)}</a>
+        <span class="muted xs">${s.status !== 'ativo' ? crmStuSt(s.status) + ' · ' : ''}mesmo ${s.matches.map(m => MATCH[m] || m).join(', ')}</span></span>
+        <button type="button" class="btn ghost sm" data-conv-link="${s.id}">Vincular</button></div>`).join('')}
+      <span class="muted xs">É só um aviso: confira antes de cadastrar outro aluno.</span></div>` : ''}
+    <form id="crm-conv-form" class="crm-conv-form" novalidate>
+      <div class="seg crm-conv-mode" role="radiogroup" aria-label="Como converter">
+        <button type="button" data-mode="novo" class="${sug.length ? '' : 'on'}" aria-pressed="${!sug.length}">Cadastrar aluno novo</button>
+        <button type="button" data-mode="vincular" class="${sug.length ? 'on' : ''}" aria-pressed="${!!sug.length}">Aluno já cadastrado</button></div>
+      <div data-pane="novo"${sug.length ? ' hidden' : ''}>
+        <label class="field"><span>Nome do aluno *</span><input class="input" name="name" maxlength="80" value="${esc(l.name)}" autocomplete="off"></label>
+        <div class="crm-conv-row"><label class="field"><span>Nascimento</span><input class="input" type="date" name="birth_date" value="${l.birth_date || ''}" max="${S.today}"></label>
+          <label class="field"><span>Início na academia *</span><input class="input" type="date" name="start_date" value="${S.today}" max="${S.today}"></label></div>
+        <div class="crm-conv-row"><label class="field"><span>Telefone</span><input class="input" name="phone" type="tel" maxlength="30" value="${esc(l.phone || '')}" autocomplete="off"></label>
+          <label class="field"><span>E-mail</span><input class="input" name="email" type="email" maxlength="120" value="${esc(l.email || '')}" autocomplete="off"></label></div>
+        ${via ? `<p class="muted xs crm-hint">${via} fez o contato: confira se o telefone e o e-mail são do aluno. Quem fez o contato não vira responsável legal nem financeiro.</p>` : ''}
+        <div class="crm-conv-row"><label class="field"><span>Faixa</span><select class="input" name="belt">${BELTS.map(b => crmOpt(b, cap(b), 'branca')).join('')}</select></label>
+          <label class="field"><span>Graus</span><select class="input" name="degrees">${[0, 1, 2, 3, 4].map(n => crmOpt(String(n), String(n), '0')).join('')}</select></label></div>
+        <p class="muted xs crm-hint">Os demais dados (apelido, peso, objetivos) se completam depois, na ficha do aluno. Conta no Portal só por convite, como hoje.</p>
+      </div>
+      <div data-pane="vincular"${sug.length ? '' : ' hidden'}>
+        <label class="field"><span>Aluno *</span><select class="input" name="student_id"><option value="">Escolha…</option>
+          ${sug.length ? `<optgroup label="Possível cadastro desta pessoa">${sug.map(s => crmOpt(s.id, esc(s.name), sug.length === 1 ? s.id : '')).join('')}</optgroup>` : ''}
+          <optgroup label="Todos os alunos">${studs.map(s => crmOpt(s.id, esc(s.name) + (s.status !== 'ativo' ? ` (${crmStuSt(s.status)})` : ''), '')).join('')}</optgroup></select></label>
+        <p class="muted xs crm-hint">Nenhum cadastro novo é criado: o interessado passa a apontar para este aluno.</p>
+      </div>
+      <div class="crm-conv-confirm" hidden><b>Confirme a conversão</b><p class="crm-conv-what"></p>
+        <div class="row"><button type="button" class="btn ghost grow" data-conv-back>Voltar</button><button type="button" class="btn grow" data-conv-go>Confirmar conversão</button></div></div>
+      <div class="err" id="crm-conv-err" role="alert"></div>
+      <button class="btn full" type="submit">Continuar</button></form>`);
+  const f = $('#crm-conv-form', w), err = $('#crm-conv-err', w), el = k => f.elements.namedItem(k);
+  const box = $('.crm-conv-confirm', f), sub = f.querySelector('[type=submit]');
+  let mode = sug.length ? 'vincular' : 'novo', payload = null;
+  const setMode = m => {
+    mode = m; payload = null; box.hidden = true; sub.hidden = false; err.textContent = '';
+    $$('.crm-conv-mode button', f).forEach(b => { b.classList.toggle('on', b.dataset.mode === m); b.setAttribute('aria-pressed', String(b.dataset.mode === m)); });
+    $$('[data-pane]', f).forEach(p => { p.hidden = p.dataset.pane !== m; });
+  };
+  $$('.crm-conv-mode button', f).forEach(b => { b.onclick = () => setMode(b.dataset.mode); });
+  $$('[data-conv-link]', w).forEach(b => { b.onclick = () => { setMode('vincular'); el('student_id').value = b.dataset.convLink; }; });
+  const edited = () => { if (payload) { payload = null; box.hidden = true; sub.hidden = false; } err.textContent = ''; };
+  f.addEventListener('input', edited); f.addEventListener('change', edited);
+  const fail = (msg, k) => { err.textContent = msg; if (k && el(k)) el(k).focus(); };
+  // 1º passo: confere e mostra o resumo; 2º: "Confirmar conversão" envia.
+  f.onsubmit = e => {
+    e.preventDefault();
+    const g = k => (el(k).value || '').trim();
+    if (mode === 'novo') {
+      const st = { name: g('name'), birth_date: g('birth_date'), start_date: g('start_date'), phone: g('phone'), email: g('email'), belt: g('belt'), degrees: +g('degrees') };
+      if (st.name.length < 2) return fail('Informe o nome do aluno (pelo menos 2 letras).', 'name');
+      if (!st.start_date) return fail('Informe a data de início na academia.', 'start_date');
+      if (st.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(st.email)) return fail('E-mail inválido.', 'email');
+      payload = { mode, student: st };
+      $('.crm-conv-what', f).innerHTML = `Cadastrar o aluno <b>${esc(st.name)}</b> (faixa ${esc(st.belt)}${st.degrees ? `, ${st.degrees}º grau` : ''}) e marcar <b>${esc(l.name)}</b> como convertido. Não dá para desfazer.`;
+    } else {
+      const sid = g('student_id'); if (!sid) return fail('Escolha o aluno.', 'student_id');
+      const s = stuById(sid);
+      payload = { mode, student_id: sid };
+      $('.crm-conv-what', f).innerHTML = `Vincular <b>${esc(l.name)}</b> ao aluno <b>${esc(s ? s.name : 'escolhido')}</b>, sem novo cadastro. Não dá para desfazer.`;
+    }
+    box.hidden = false; sub.hidden = true; $('[data-conv-go]', f).focus();
+  };
+  $('[data-conv-back]', f).onclick = () => { payload = null; box.hidden = true; sub.hidden = false; };
+  $('[data-conv-go]', f).onclick = async ev => {
+    if (!payload) return;
+    const go = ev.currentTarget; go.classList.add('loading');
+    try {
+      const r = await api('POST', `/api/crm/leads/${l.id}/convert`, payload);
+      closeSheet(); toast(`Convertido em aluno: ${r.student.name}.`, 'success');
+      await crmAfterConvert(l.id);
+    } catch (e2) {
+      if (e2.status === 401) return;
+      err.textContent = e2.message; box.hidden = true; sub.hidden = false; payload = null;
+      if (e2.status === 409 || e2.status === 404) crmAfterConvert(l.id);   // outra pessoa converteu ou algo mudou: a ficha mostra o estado atual
+    } finally { go.classList.remove('loading'); }
+  };
+}
+// Depois da conversão: a lista de alunos (o aluno novo), a ficha (agora convertida), o histórico, as tarefas e o funil.
+async function crmAfterConvert(id) {
+  CRM.stale = true; CRM.funStale = true;
+  try { await refresh(); } catch { /* a ficha mostra o que der */ }
+  // Só recarrega a ficha se a pessoa ainda está nela (senão a resposta atrasada atropelaria a ficha aberta depois).
+  if (route()[0] === 'interessado' && route()[1] === id) { crmLoadDetail(id); crmLoadHist(); if (TK.box) crmBoxLoad(); }
+}
+
+// ---------- ficha do aluno: de qual interessado veio e o histórico comercial (só consulta) ----------
+async function crmOrigLoad(lead) {
+  const o = CRM.orig = { id: lead.id, items: null, next: null, error: '' };
+  try { const r = await api('GET', `/api/crm/leads/${lead.id}/interactions?limit=20`); if (CRM.orig !== o) return; o.items = r.items; o.next = r.next_cursor; }
+  catch (e) { if (CRM.orig !== o) return; if (e.status !== 401) o.error = e.message; }
+  const box = $('#crm-orig-hist'); if (box) box.innerHTML = crmOrigHtml();
+}
+function crmOrigHtml() {
+  const o = CRM.orig;
+  if (!o || (!o.items && !o.error)) return '<div class="skeleton" style="height:64px"></div>';
+  if (o.error) return `<p class="muted small">${esc(o.error)}</p>`;
+  if (!o.items.length) return '<p class="muted small">Nenhuma interação registrada.</p>';
+  return `<ol class="crm-tl">${o.items.map(crmEvHtml).join('')}</ol>${o.next ? `<a class="link" href="#interessado/${o.id}">Ver o histórico completo na ficha do interessado</a>` : ''}`;
+}
+function crmOrigSection(lead) {
+  if (!CRM.orig || CRM.orig.id !== lead.id) crmOrigLoad(lead);
+  return `<section class="crm-orig" aria-label="Histórico comercial"><div class="section-title"><h2>Histórico comercial</h2><a class="link" href="#interessado/${lead.id}">Ficha do interessado</a></div>
+    <p class="muted small crm-orig-sub">Veio do interessado <b>${esc(lead.name)}</b>, convertido em ${ld(crmDay(lead.converted_at))}${lead.converted_by_name ? ` por ${esc(lead.converted_by_name)}` : ''}. Os registros ficam com o interessado; aqui são só para consulta.</p>
+    <div id="crm-orig-hist">${crmOrigHtml()}</div></section>`;
+}
+
+Object.assign(ACT, {
+  'crm-convert': el => { const l = CRM.detail && CRM.detail.lead; if (l && crmCanConvert(l)) crmConvertSheet(l, el); }
 });
