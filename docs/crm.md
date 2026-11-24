@@ -1,8 +1,8 @@
 # CRM do Tatame
 
 Estado: **CRM-02** (banco e API de interessados), **CRM-03** (telas, seção 9), **CRM-04** (funil, perda e histórico, seção
-10), **CRM-05** (tarefas e lembretes, seção 11) e **CRM-06** (conversão em aluno, seção 12) implementados na branch
-`crm-02-nucleo`. Retenção (CRM-07) e indicadores (CRM-08) a seguir. Nada publicado.
+10), **CRM-05** (tarefas e lembretes, seção 11), **CRM-06** (conversão em aluno, seção 12) e **CRM-07** (retenção, seção 13)
+implementados na branch `crm-02-nucleo`. Indicadores (CRM-08) a seguir. Nada publicado.
 Especificação de origem: relatório CRM-01 (auditoria arquitetural), com as decisões D1 a D7 abaixo.
 
 ## 1. Numeração PROVISÓRIA da migração
@@ -409,3 +409,72 @@ para no máximo um interessado), o gatilho `crm_leads_conversion_final` (a conve
   completa na ficha do aluno;
 - a lista de alunos para vincular é a da tela (todos os alunos), com as duplicidades no topo;
 - a exclusão de um aluno vindo de conversão continua impossível (por decisão: o histórico comercial fica).
+
+## 13. Retenção e recuperação de alunos (CRM-07)
+
+**Fonte única de presença:** `attendance`, a chamada confirmada pelo professor. Contato, resultado, tarefa concluída, "quer voltar"
+e reativação do cadastro nunca viram presença nem retorno. Não há check-in no sistema; se um dia houver, ele não entra aqui.
+
+**Classificação (servidor):**
+- dias sem treinar = `days_absent` da ficha (desde a última presença ou, sem nenhuma, desde o início do cadastro);
+- faixas: 7 a 13, 14 a 20, 21 a 29 e 30 ou mais dias; abaixo de 7 o aluno não aparece;
+- **em risco** = o `at_risk` que já existia (ficha, lista de alunos, Painel). Nenhuma classificação paralela: o limite, que era 14
+  fixo, virou configuração (`settings.risk_days`, de 7 a 60, padrão 14);
+- professor: o vínculo do aluno (`student_instructors`, o mesmo do Portal) ou, sem vínculo, quem deu a última aula em que ele
+  esteve (a tela diz "Última aula com"). Não existe tela para o vínculo; ele é gravado direto no banco (é o mesmo que o Portal mostra).
+
+**Contato de retenção:** ligação, WhatsApp, e-mail ou visita registrados no aluno quando ele estava há 7 dias ou mais sem presença
+(contando da última presença antes do contato). Nota não é contato.
+
+**Retorno efetivo:** a primeira presença oficial numa aula que começa no horário do contato ou depois. É calculado, não marcado à mão.
+
+**Situação** (enquanto ausente, desde a última presença): "Não pretende voltar" ou "Quer voltar" pelo resultado mais recente;
+senão "Contatado" se houve contato; senão "Sem contato".
+
+**Indicadores** (`GET /api/crm/retention`, período `from`–`to`, padrão os últimos 30 dias):
+
+| Indicador | Definição |
+|---|---|
+| Em risco agora | ativos com `at_risk` hoje (igual ao Painel) |
+| Acompanhamentos pendentes | tarefas abertas de alunos, incluindo as de quando eram interessados (e as atrasadas) |
+| Contatados | alunos com pelo menos um contato de retenção no período |
+| Retornaram | desses, os que tiveram presença oficial depois de um desses contatos (até hoje) |
+| Taxa de recuperação | retornaram ÷ contatados (denominador: alunos contatados no período); sem contatos, "–" |
+
+**Banco:** `crm_interactions.outcome` (migração 007, provisória): `sem_resposta`, `conversou`, `quer_voltar`, `nao_volta`; só em
+interação de aluno do tipo contato. Interação de aluno aceita ligação, WhatsApp, e-mail, visita, nota e `sistema` (reativação).
+
+**API** (sessão da equipe, `x-tatame`; o Portal recebe 401):
+
+| Rota | Quem | O que faz |
+|---|---|---|
+| `GET /api/crm/retention` | os dois perfis | lista (`bucket` todos, 7, 14, 21, 30, risco, retornaram; `cadastro` ativo ou afastado; `professor` id ou nenhum; `situacao`; `q`), contagens por faixa e indicadores |
+| `PUT /api/settings/retention` | administrador | `{ risk_days }`; professor: 403 com `action_denied` |
+| `GET /api/students/:id/interactions` | os dois perfis | histórico de acompanhamento do aluno (cursor) e, na primeira página, o resumo de retenção |
+| `POST /api/students/:id/interactions` | os dois perfis | contato ou nota, com `outcome` e, opcional, `task` (tarefa de retorno) na mesma transação |
+| `POST /api/students/:id/reactivate` | os dois perfis | trancado ou inativo volta a ativo no MESMO cadastro, com registro `sistema` no histórico |
+
+Editar e excluir contato usa `/api/crm/interactions/:id` (autor em até 7 dias ou administrador), como no interessado.
+
+**Histórico sem duplicar:** o histórico comercial do interessado convertido continua no interessado (seção 12) e aparece na ficha
+do aluno só para consulta. O histórico de retenção é do aluno (`student_id`). Nada é copiado.
+
+**Telas:**
+- **Alunos › Acompanhamento:** botões Tarefas e Retenção (`#acompanhamento/retencao`). Retenção mostra o limite (com "Alterar
+  limite" para o administrador), os indicadores com as definições, as faixas, a busca e os filtros (professor, situação,
+  cadastro, período). Cada linha abre a ficha e tem "Registrar contato" (e "Reativar" para trancado ou inativo).
+- **Ficha do aluno, aba Acompanhamento:** seção Retenção (dias sem treinar, em risco, situação, retorno, professor, reativar), os
+  contatos com resultado e autor, depois as tarefas e o histórico comercial.
+- **Folha de contato:** tipo, resultado (oculto para nota), texto, quando e "Criar tarefa de retorno" (marcada sozinha em "Quer
+  voltar"; título, data e responsável).
+- **PWA:** `tatame-pwa-7`.
+
+**Testes:** `tests/crm_retencao.mjs` (API, no `npm test`) e `tests/e2e_crm_retencao.mjs` (no `npm run test:e2e:crm`); matriz de
+permissões e catálogo de auditoria atualizados.
+
+**Limitações:**
+- o painel calcula tudo na hora a partir de todas as presenças (como o Painel e a lista de alunos); serve para o tamanho de uma
+  academia, não para milhares de alunos;
+- a lista mostra até 300 alunos por filtro (o total aparece);
+- o vínculo de professor responsável não tem tela própria;
+- relatórios completos ficam para a CRM-08.

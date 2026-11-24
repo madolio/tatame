@@ -147,6 +147,12 @@ mesmo batch (alvo: o aluno), com a mesma condição.
 |---|---|---|
 | `crm_lead_converted` | — | `lead`, `aluno`, `modo` (`novo` ou `vincular`), `etapa` (id da etapa de onde saiu), `perdido` (se estava perdido) |
 
+CRM-07 (retenção). Contato com aluno: `crm_interaction_created`, `crm_interaction_updated` e `crm_interaction_deleted` levam `aluno`
+(no lugar de `lead`); o criado leva também `resultado` (domínio fechado) e `tarefa` (id), e a tarefa de retorno gera
+`crm_task_created` no mesmo batch. Reativação: `student_status_changed` (alvo: o aluno, `de` e `para`). Limite de risco:
+`settings_updated` com alvo `settings`/`risk_days` e `de`/`para` (números de 7 a 60); professor recebe `action_denied`
+(`settings_update`). Nenhum texto do contato entra.
+
 ## O que nunca é registrado
 
 Senha, hash, sal, token ou cookie de sessão, cookie de aparelho, código de recuperação ou de ativação; nome, apelido, e-mail,
