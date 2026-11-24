@@ -153,6 +153,13 @@ CRM-07 (retenção). Contato com aluno: `crm_interaction_created`, `crm_interact
 `settings_updated` com alvo `settings`/`risk_days` e `de`/`para` (números de 7 a 60); professor recebe `action_denied`
 (`settings_update`). Nenhum texto do contato entra.
 
+CRM-08 (relatórios). Ver não grava nada. Professor tentando ver ou exportar: `action_denied` (`crm_reports` ou
+`crm_reports_export`).
+
+| Evento | Alvo | `detail` |
+|---|---|---|
+| `crm_report_exported` | `export` / `crm_relatorio.csv` | `linhas`, `todo_periodo` e `filtros` (lista fechada: `responsavel`, `etapa`, `situacao`; nunca nomes ou ids escolhidos) |
+
 ## O que nunca é registrado
 
 Senha, hash, sal, token ou cookie de sessão, cookie de aparelho, código de recuperação ou de ativação; nome, apelido, e-mail,

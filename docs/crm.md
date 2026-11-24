@@ -1,8 +1,8 @@
 # CRM do Tatame
 
 Estado: **CRM-02** (banco e API de interessados), **CRM-03** (telas, seção 9), **CRM-04** (funil, perda e histórico, seção
-10), **CRM-05** (tarefas e lembretes, seção 11), **CRM-06** (conversão em aluno, seção 12) e **CRM-07** (retenção, seção 13)
-implementados na branch `crm-02-nucleo`. Indicadores (CRM-08) a seguir. Nada publicado.
+10), **CRM-05** (tarefas e lembretes, seção 11), **CRM-06** (conversão em aluno, seção 12) , **CRM-07** (retenção, seção 13) e
+**CRM-08** (relatórios, seção 14) implementados na branch `crm-02-nucleo`. Nada publicado.
 Especificação de origem: relatório CRM-01 (auditoria arquitetural), com as decisões D1 a D7 abaixo.
 
 ## 1. Numeração PROVISÓRIA da migração
@@ -478,3 +478,70 @@ permissões e catálogo de auditoria atualizados.
 - a lista mostra até 300 alunos por filtro (o total aparece);
 - o vínculo de professor responsável não tem tela própria;
 - relatórios completos ficam para a CRM-08.
+
+## 14. Relatórios e indicadores (CRM-08)
+
+**Onde:** Alunos › Acompanhamento › Relatórios (`#acompanhamento/relatorios`). Só o administrador: o botão não aparece para o
+professor, a tela diz que é do administrador e a API responde 403 com `action_denied` (`crm_reports`, `crm_reports_export`).
+Nenhum item novo na navegação principal.
+
+**API:** `GET /api/crm/reports` e `GET /api/crm/reports.csv`, com os mesmos filtros:
+- `from` e `to` (datas da academia, inclusivas). Sem `from`: todo o período (desde o primeiro cadastro). `to` padrão: hoje.
+- `owner` (id ou `nenhum`): responsável do interessado; nas atividades, quem registrou; nas tarefas, o responsável.
+- `stage` e `status` (`aberto`, `convertido`, `perdido`): só no funil, na origem e no tempo na etapa.
+- A retenção não usa esses filtros (os indicadores da CRM-07 não têm responsável).
+
+Tudo é agregado no servidor (GROUP BY e contagens). O navegador só desenha. Datas no fuso da academia
+(`date(x, '-3 hours')`, a mesma regra dos gatilhos do banco). Séries: por dia até 31 dias, por semana (segunda-feira) até 120
+dias, por mês acima disso, com os intervalos vazios em zero. Os relatórios não gravam nada; só a exportação grava o evento de
+auditoria.
+
+**Indicadores e fórmulas:**
+
+| Quadro | Indicador | Definição |
+|---|---|---|
+| Funil | Cadastrados | interessados com data de cadastro no período, sem os arquivados (coorte) |
+| Funil | Em aberto, convertidos, perdidos | a coorte pela situação de HOJE; cada interessado conta uma vez |
+| Funil | Por etapa | a coorte pela etapa atual (soma = cadastrados) |
+| Funil | Taxa de conversão | convertidos ÷ cadastrados no período (sem cadastrados: "–") |
+| Funil | Taxa de perda | perdidos ÷ cadastrados no período |
+| Funil | Período anterior | mesmo número de dias, imediatamente antes; só com período definido e se houver cadastros |
+| Origem | Interessados, convertidos e taxa | a mesma coorte por origem; "Não informada" sempre tem linha própria |
+| Perdas | Perdidos | perdidos hoje com a data da perda no período; motivo e etapa como foram registrados |
+| Atividades | Registros | interações de interessados e de alunos com data no período, sem os registros automáticos do funil |
+| Atividades | Resultados | resultado dos contatos com aluno (CRM-07); interessado não tem resultado registrado |
+| Tarefas | Pendentes e atrasadas | agora (sem as de interessado arquivado, como na central) |
+| Tarefas | Concluídas | concluídas no período. Tarefa concluída não é conversão |
+| Conversão | Convertidos | pela data da conversão no período |
+| Conversão | Tempo até a conversão | dias corridos entre a data de cadastro e a de conversão; média, mediana, menor, maior e faixas só com datas válidas; conversão anterior ao cadastro é ignorada e contada à parte |
+| Conversão | Convertidos e perdidos | quantidade, dias médios até a conversão ou a perda e interações por interessado (sem as automáticas), no período |
+| Tempo na etapa | Em aberto agora | dias desde a última entrada na etapa atual (registro do funil) ou, sem movimentação, desde o cadastro |
+| Retenção | Em risco, contatados, retornaram, taxa, tarefas | `retentionData` e `retentionKpis` da CRM-07, sem nenhuma regra nova (o teste compara com `/api/crm/retention`) |
+
+**CSV:** uma linha por número (Seção, Indicador, Item, Valor, Observação), com os filtros aplicados no topo. UTF-8 com BOM, `;`,
+aspas duplicadas e apóstrofo na frente de `= + - @`, como em `alunos.csv`. Não entram telefone, e-mail, texto de interação,
+texto do motivo de perda nem título de tarefa. Entram os nomes da equipe e, em "Há mais tempo na etapa", o nome do interessado.
+Evento `crm_report_exported` (linhas, todo o período sim ou não e QUAIS filtros), gravado antes de o arquivo sair.
+
+**Isolamento:** cada academia tem o próprio banco (D1). Os relatórios só leem o banco da requisição. O teste usa dois bancos e
+confere que um não aparece no outro e que a sessão de um não vale no outro.
+
+**Telas:** períodos prontos (7, 30 e 90 dias, todo o período) e personalizado (De e Até, com validação); filtros de responsável, etapa
+e situação; o período considerado e a definição de cada quadro; números, barras, tabelas e gráficos por período; estados de
+carregamento, vazio ("–" quando não há denominador) e erro (com "Tentar de novo"); interessados parados com link para a ficha;
+"Exportar CSV". Celular a 390px e desktop. PWA: `tatame-pwa-8`.
+
+**Testes:** `tests/crm_relatorios.mjs` (API, no `npm test`) e `tests/e2e_crm_relatorios.mjs` (no `npm run test:e2e:crm`); matriz de
+permissões e catálogo de auditoria atualizados.
+
+**Limitações:**
+- **Origem não informada:** o cadastro exige origem (`source NOT NULL`), então a linha fica em zero, a não ser com dados de fora.
+- **Etapa trocada na edição:** a edição troca a etapa sem deixar registro. Se a etapa mudou assim depois de alguma movimentação,
+  o tempo conta da última movimentação e aparece como "estimado". Se mudou antes de qualquer movimentação, conta desde o cadastro.
+- **Situação atual, não histórica:** o funil não reconstrói "quantos estavam em cada etapa no dia X". Interessado reaberto
+  depois de perdido não conta como perda (o registro da perda continua no histórico dele).
+- **Interações de interessado sem resultado:** não têm campo de resultado, então os resultados vêm só dos contatos com aluno.
+- **Fuso fixo:** o fuso fixo em UTC-3 vale enquanto o Brasil não tiver horário de verão.
+- **Volume:** a retenção recalcula as presenças a cada pedido (como na CRM-07).
+- **Downloads no E2E:** no teste automatizado, o download interceptado pelo Playwright é cancelado. O conteúdo do CSV é conferido
+  pela API e por `fetch`.
