@@ -264,3 +264,22 @@ aluno. Entradas, saídas e entregas comuns ficam na própria `stock_movements` (
 | `stock_product_created` / `stock_product_updated` | `produto`, `variacoes`, `categoria`; `campos` (`name`, `description`, `category_id`, `active`) |
 | `stock_variant_created` / `stock_variant_updated` | `produto`, `variacao`, `saldo_inicial`; `campos` (`name`, `size`, `color`, `sku`, `min_qty`, `active`) |
 | `stock_adjusted` | `movimento`, `variacao`, `motivo` (`ajuste_entrada`, `ajuste_saida`, `correcao`), `quantidade`, `corrige` |
+
+GRD-01 (graduação por modalidade, migração 009). Configuração com alvo nulo; trajetória, promoção, correção, observações e
+avaliações com o aluno como alvo. Ids, campos alterados, número de etapas, salto e resultado; nunca nome de aluno, faixa,
+sistema ou critério, observação, justificativa ou comentário. Registros de graduação e avaliações ficam nas próprias tabelas
+(imutáveis). Negações: `action_denied` com `grad_admin` (configuração), `grad_correct` (correção) ou `grad_evaluation_annul`
+(anular avaliação realizada).
+
+| Evento | `detail` |
+|---|---|
+| `grad_system_created` / `grad_system_updated` | `sistema`, `faixas`, `criterios`; `campos` (`modality`, `name`, `description`, `active`) |
+| `grad_level_created` / `grad_level_updated` / `grad_level_deleted` | `sistema`, `faixa`; `campos` (`name`, `degrees`, `color`, `color2`, `active`) |
+| `grad_levels_reordered` | `sistema`, `faixas` |
+| `grad_criterion_created` / `grad_criterion_updated` | `sistema`, `criterio`; `campos` (`name`, `description`, `active`) |
+| `grad_enrolled` | `sistema`, `trajetoria`, `registro` |
+| `grad_promoted` | `sistema`, `trajetoria`, `registro`, `etapas`, `salto` |
+| `grad_corrected` | `sistema`, `trajetoria`, `registro`, `corrige` |
+| `grad_notes_updated` | `sistema`, `trajetoria` |
+| `grad_evaluation_saved` | `sistema`, `avaliacao`, `situacao` (`agendada`, `realizada`), `resultado`, `criterios` |
+| `grad_evaluation_cancelled` | `sistema`, `avaliacao`, `de` (`agendada` = cancelada, `realizada` = anulada) |
