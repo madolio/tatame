@@ -1,8 +1,8 @@
 # CRM do Tatame
 
-Estado: **CRM-02** (banco e API de interessados), **CRM-03** (telas, seção 9) e **CRM-04** (funil, perda e histórico, seção
-10) implementados na branch `crm-02-nucleo`. Tarefas (CRM-05), conversão (CRM-06), retenção (CRM-07) e indicadores (CRM-08)
-a seguir. Nada publicado.
+Estado: **CRM-02** (banco e API de interessados), **CRM-03** (telas, seção 9), **CRM-04** (funil, perda e histórico, seção
+10) e **CRM-05** (tarefas e lembretes, seção 11) implementados na branch `crm-02-nucleo`. Conversão (CRM-06), retenção
+(CRM-07) e indicadores (CRM-08) a seguir. Nada publicado.
 Especificação de origem: relatório CRM-01 (auditoria arquitetural), com as decisões D1 a D7 abaixo.
 
 ## 1. Numeração PROVISÓRIA da migração
@@ -44,7 +44,7 @@ copiado nem apagado. **Nada no CRM é presença:** aula experimental é uma inte
 | `crm_stages` | Funil configurável | Exatamente uma etapa ativa de `ganho` e uma de `perdido`; nome de etapa ativa único (sem diferenciar maiúsculas) |
 | `crm_leads` | Interessados | Telefone **ou** e-mail obrigatório; `convertido` ⇔ `student_id` preenchido; aluno relacionado só para indicação ou ex-aluno; `student_id` com `ON DELETE RESTRICT` e único |
 | `crm_interactions` | Histórico de contatos (API na CRM-04) | De um interessado **ou** de um aluno, nunca dos dois; só `aula_experimental` aponta para uma aula |
-| `crm_tasks` | Retornos e lembretes (API na CRM-05) | De um interessado **ou** de um aluno |
+| `crm_tasks` | Retornos e lembretes (CRM-05, seção 11) | De um interessado **ou** de um aluno |
 
 **Gatilhos:**
 - `crm_leads_conversion_final`: depois de convertido, o interessado não volta, não troca de aluno e não perde a data da conversão.
@@ -138,7 +138,6 @@ A sessão do Portal (`tatame_pid`) nunca abre rotas da equipe. Matriz em `tests/
 
 - **Configurar as etapas (administrador):** previsto para a CRM-04 no CRM-01, mas fora do pedido da CRM-04. As etapas
   continuam as sete iniciais.
-- **CRM-05:** rotas de tarefas.
 - **CRM-06 (conversão transacional):** a exclusão de aluno (`DELETE /api/students/:id`) ainda não conhece o CRM. Um aluno
   vindo de um interessado convertido é protegido pela chave estrangeira (`RESTRICT`), mas a API devolveria um 400 genérico
   em vez do 409 "tem histórico". Ajustar junto com a conversão, que é quando esse vínculo passa a existir.
@@ -146,8 +145,7 @@ A sessão do Portal (`tatame_pid`) nunca abre rotas da equipe. Matriz em `tests/
   equipe de casa. O CRM não toca em `attendance`, `lessons`, `staff` nem senhas.
 - **Telas, fora da CRM-03:**
   - a exclusão definitiva (só administrador) existe na API e não está na tela; arquivar cobre o uso do dia a dia;
-  - histórico de interações, tarefas e conversão ficam para as próximas etapas (a ficha ainda não os mostra);
-  - a subaba Acompanhamento só aponta para o filtro de ausência.
+  - conversão fica para a CRM-06 (histórico de interações: CRM-04; tarefas e a subaba Acompanhamento: CRM-05).
 
 ## 9. Telas (CRM-03)
 
@@ -248,3 +246,96 @@ registro `sistema` no histórico e a mudança do interessado. Se alguém mexeu n
 - `tests/crm_funil.mjs` (API, no `npm test`).
 - `tests/e2e_crm_funil.mjs` (`npm run test:e2e:crm` roda os dois E2E do CRM).
 - Matriz de permissões e catálogo de auditoria atualizados.
+
+## 11. Tarefas e lembretes (CRM-05)
+
+**Banco.** A 007 foi ampliada no próprio arquivo (ainda não aplicada em nenhum ambiente, D5). `crm_tasks` já existia
+(CRM-02) e ganhou:
+- `notes`: descrição, até 1000 caracteres;
+- `due_time`: horário local da academia (`HH:MM`), opcional. Sem horário, a tarefa vence no fim do dia;
+- `updated_at`: última edição;
+- o índice `crm_tasks_open`, para as pendentes por vencimento.
+
+A tarefa continua sendo de um interessado **ou** de um aluno, nunca dos dois (`CHECK`). Não há estrutura paralela.
+
+**Situações** (calculadas no servidor, no fuso da academia):
+
+| Situação | Regra |
+|---|---|
+| Atrasada | Pendente com data anterior a hoje, ou de hoje com o horário já passado |
+| Hoje | Pendente com vencimento hoje (inclui as de hoje que já atrasaram) |
+| Próxima | Pendente com vencimento depois de hoje |
+| Concluída | Tem `done_at` e `done_by` |
+
+Ordem: pendentes primeiro, pelo vencimento (as atrasadas vêm antes; sem horário conta como fim do dia); depois as
+concluídas, da mais recente para a mais antiga.
+
+**API** (sessão da equipe e `x-tatame` em toda escrita; o Portal recebe 401):
+
+| Rota | O que faz |
+|---|---|
+| `GET /api/crm/tasks` | Lista com `status` (`pendentes`, `atrasadas`, `hoje`, `proximas`, `concluidas`, `todas`), `assignee` (`eu`, `nenhum` ou id), `from` e `to` (vencimento), `q` (título e nome do interessado ou aluno), `lead` ou `student`, `limit` e `offset`. Devolve `counts` por situação (com os filtros de pessoa, ficha e busca), `today`, e em cada tarefa `overdue`, `today`, a ficha e `can` |
+| `POST /api/crm/tasks` | `{ lead_id \| student_id, title, notes, due_date, due_time, assignee_id }`. Responsável: pessoa ativa da equipe (professor ou administrador). Vencimento de 1 ano atrás a 2 anos à frente |
+| `GET`, `PUT` e `DELETE /api/crm/tasks/:id` | Ver, editar e excluir |
+| `POST /api/crm/tasks/:id/done` | `{}` conclui; `{ done: false }` reabre |
+
+Sem ficha escolhida, a central deixa de fora as tarefas de interessados arquivados (elas continuam na ficha).
+
+**Permissões** (o servidor decide; `can` só diz à tela o que oferecer):
+
+| Ação | Professor | Administrador |
+|---|---|---|
+| Ver as tarefas de toda a equipe e criar (para si ou para outra pessoa) | sim | sim |
+| Editar e excluir | só as que criou, em até 7 dias (`ownRecent`) | todas |
+| Concluir | as que criou ou de que é responsável | todas |
+| Reabrir | as que ele mesmo concluiu, em até 7 dias da conclusão | todas |
+
+Concluída não é editada: reabra antes. Interessado arquivado: as tarefas ficam só leitura e não há tarefa nova (409).
+Cada negação grava `action_denied` (`crm_task_update`, `crm_task_delete` ou `crm_task_done`, motivo `autoria_ou_prazo`).
+
+**Interessado convertido em aluno.** A tarefa continua no interessado. A ficha do aluno a encontra por
+`crm_leads.student_id`, junto com as tarefas do próprio aluno, sem cópia e sem duplicar. Tarefas antigas continuam sendo
+editadas e concluídas. Tarefa nova vai para a ficha do aluno (no interessado convertido: 409).
+
+**Tarefa não é presença.** Nenhuma rota de tarefa escreve em `attendance`, `lessons` ou no histórico oficial. Aluno com
+tarefas e sem aulas continua podendo ser excluído pelo administrador (as tarefas vão junto). Os testes de API e E2E
+conferem as presenças antes e depois.
+
+**Auditoria:** `crm_task_created`, `crm_task_updated`, `crm_task_done` e `crm_task_deleted`, no mesmo batch da escrita e
+com a mesma condição sobre o estado lido (se alguém mexeu no meio, 409 e nada é gravado). Título e descrição nunca entram
+(`docs/auditoria.md`). **Anonimização:** título e descrição substituídos; datas, horário e responsável preservados.
+
+**Telas:**
+- **Alunos › Acompanhamento** (a central):
+  - "Minhas tarefas" ou "Toda a equipe";
+  - situações com contadores, com destaque para as atrasadas;
+  - busca por título ou nome, período (próximos 7 ou 30 dias, últimos 30) e responsável (em "Toda a equipe");
+  - "Carregar mais" e "Nova tarefa", que pede o interessado (aberto ou perdido) ou o aluno;
+  - no rodapé, o atalho para os alunos sem treinar há 14+ dias.
+- **Linha da tarefa:**
+  - círculo para concluir com um toque (desativado para quem não pode);
+  - título, que abre a tarefa;
+  - vencimento ("Atrasada · 22 nov às 10:00", "Hoje", "Amanhã às 18:30");
+  - nome da ficha, que abre a ficha, e o responsável.
+- **Tarefa (folha):** descrição, vencimento, ficha, responsável, quem criou e quem concluiu, com Concluir, Reabrir, Editar e
+  Excluir conforme `can`, e o motivo quando não pode.
+- **Formulário:** título, descrição, data com atalhos (Hoje, Amanhã, Em 3 dias, Em 1 semana), horário opcional e
+  responsável.
+- **Ficha do interessado:** seção Tarefas, acima do histórico, com "Nova tarefa" sem sair da ficha. Concluídas ficam
+  recolhidas em "Ver concluídas".
+- **Ficha do aluno:** aba Tarefas, separada de Presenças, incluindo as tarefas de quando era interessado.
+- **Painel:** "Acompanhamento", com vencidas, para hoje e próximas da própria pessoa, e as 5 primeiras até 7 dias. Cada
+  item abre a tarefa ou a ficha; os números abrem a central já filtrada.
+- **Lembretes:** só dentro do app (Painel, central e destaque das atrasadas). Nada de notificação, WhatsApp ou e-mail.
+- **PWA:** o service worker subiu para `tatame-pwa-5` (`crm.js` e `crm.css` mudaram; nenhum arquivo novo).
+
+**Testes:**
+- `tests/crm_tarefas.mjs` (API, no `npm test`);
+- `tests/e2e_crm_tarefas.mjs` (`npm run test:e2e:crm` roda os três E2E do CRM);
+- matriz de permissões e catálogo de auditoria atualizados.
+
+**Limitações:**
+- a escolha do interessado em "Nova tarefa" pela central lista os 100 mais recentes (pela ficha, qualquer um);
+- sem tarefas recorrentes;
+- o "hoje" da tela é o do carregamento do app: aberta além da meia-noite, os rótulos relativos só se atualizam ao recarregar.
+  A situação "atrasada" vem sempre do servidor.

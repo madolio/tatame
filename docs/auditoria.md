@@ -128,6 +128,18 @@ da perda nunca entram.
 Negação (`action_denied`, motivo `autoria_ou_prazo`): `crm_interaction_update` e `crm_interaction_delete`. Ocorre quando o
 professor tenta mexer numa interação de outra pessoa ou registrada há 7 dias ou mais.
 
+CRM-05 (tarefas). Alvo nulo, só ids e marcadores. O título e a descrição da tarefa nunca entram.
+
+| Evento | Alvo | `detail` |
+|---|---|---|
+| `crm_task_created` | — | `tarefa`, `lead` **ou** `aluno` (a ficha), `responsavel`, `horario` (se tem horário) |
+| `crm_task_updated` | — | `tarefa`, `campos` (só os nomes: `title`, `notes`, `due_date`, `due_time`, `assignee_id`) |
+| `crm_task_done` | — | `tarefa`, `concluida` (`true` ao concluir, `false` ao reabrir) |
+| `crm_task_deleted` | — | `tarefa`, `concluida` (se estava concluída) |
+
+Negação (`action_denied`, motivo `autoria_ou_prazo`): `crm_task_update` e `crm_task_delete` (tarefa de outra pessoa ou criada
+há 7 dias ou mais) e `crm_task_done` (concluir sem ser responsável nem autor; reabrir sem ter concluído ou depois de 7 dias).
+
 ## O que nunca é registrado
 
 Senha, hash, sal, token ou cookie de sessão, cookie de aparelho, código de recuperação ou de ativação; nome, apelido, e-mail,
