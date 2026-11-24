@@ -45,7 +45,7 @@ Eventos novos (6.4-C, `staff_id` nulo):
 |---|---|---|
 | `setup_completed` | staff (o primeiro administrador, que é também o ator) | `papel` |
 | `logout` | staff (a conta da sessão) | — |
-| `staff_created` | staff | `papel` (`admin` = criação de administrador) |
+| `staff_created` | staff | `papel` (`admin` = criação de administrador), `ator_papel` (papel de quem cadastrou, conferido no mesmo comando do `INSERT`; professor só cadastra professor). Eventos anteriores não têm `ator_papel` |
 | `staff_role_changed` | staff | `de`, `para` |
 | `staff_deactivated` / `staff_reactivated` | staff | `sessoes_encerradas`, `codigos_de_recuperacao_invalidados` / — |
 | `staff_updated` | staff | `campos` (só nomes: `name`, `belt`) |

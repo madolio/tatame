@@ -162,7 +162,11 @@ const get = (w, id) => w.row('SELECT id, name, role, belt, active, pass_hash FRO
 { const w = world(); const s = await boot(w);
   const c = await w.call('POST', '/api/staff', { name: 'Prof Dois', email: 'p2@x.test', password: 'pedra-lisa-42', role: 'professor' }, { cookie: s.a1 });
   ok(c.status === 201 && c.body.role === 'professor' && c.body.active === 1, 'criação de usuário');
-  ok((await w.call('POST', '/api/staff', { name: 'X Y', email: 'p3@x.test', password: 'pedra-lisa-42' }, { cookie: s.prof })).status === 403, 'professor não cria usuário');
+  // Regra de produto (GRD-01 pós-revisão): professor cadastra professor, nunca administrador.
+  const pc = await w.call('POST', '/api/staff', { name: 'X Y', email: 'p3@x.test', password: 'pedra-lisa-42' }, { cookie: s.prof });
+  ok(pc.status === 201 && pc.body.role === 'professor', 'professor cria professor');
+  ok((await w.call('POST', '/api/staff', { name: 'X Z', email: 'p4@x.test', password: 'pedra-lisa-42', role: 'admin' }, { cookie: s.prof })).status === 403
+    && !w.DB.raw.prepare("SELECT 1 x FROM staff WHERE email = 'p4@x.test'").get(), 'professor não cria administrador (403, nada gravado)');
   const P2 = c.body.id;
   ok((await put(w, s.a1, P2, { name: 'Prof Dois', role: 'admin' })).status === 200 && get(w, P2).role === 'admin', 'promover a admin');
   ok((await put(w, s.a1, P2, { name: 'Prof Dois', role: 'professor' })).status === 200 && get(w, P2).role === 'professor', 'rebaixar a professor');

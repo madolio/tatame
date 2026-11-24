@@ -808,7 +808,10 @@ VIEWS.ajustes = () => {
       <b>Aprendizado</b> (média do nível 0–5 nas técnicas do currículo até a faixa do aluno): ${S.labels.learning.map(([n, l]) => `${l} ${n}%+`).join(' · ')}<hr class="sep">
       <b>Dificuldade do aluno</b>: técnica vista em 2 ou mais aulas e ainda com nível 2 ou menos. <b>Sem treinar</b>: aluno ativo sem presença há ${crmRiskDays()} dias ou mais (limite em Alunos › Acompanhamento › Retenção).</div>
     ${adm ? `<div class="section-title"><h2>Equipe</h2><button class="link" data-act="staff-edit">+ Adicionar</button></div>
-      <div class="list">${S.staff.map(p => `<button class="item" data-act="staff-edit" data-id="${p.id}" style="${p.active ? '' : 'opacity:.5'}"><div class="avatar">${esc(initials(p.name))}</div><div class="grow"><b class="small">${esc(p.name)}</b><div class="muted xs">${esc(p.email || '')} · ${p.role === 'admin' ? 'Administrador' : 'Professor'}${p.active ? '' : ' · sem acesso'}</div></div>${p.belt ? belt(p.belt) : ''}</button>`).join('')}</div>` : ''}
+      <div class="list">${S.staff.map(p => `<button class="item" data-act="staff-edit" data-id="${p.id}" style="${p.active ? '' : 'opacity:.5'}"><div class="avatar">${esc(initials(p.name))}</div><div class="grow"><b class="small">${esc(p.name)}</b><div class="muted xs">${esc(p.email || '')} · ${p.role === 'admin' ? 'Administrador' : 'Professor'}${p.active ? '' : ' · sem acesso'}</div></div>${p.belt ? belt(p.belt) : ''}</button>`).join('')}</div>`
+      : `<div class="section-title"><h2>Equipe</h2><button class="link" data-act="staff-edit">+ Adicionar professor</button></div>
+      <div class="list" id="staff-ro">${S.staff.map(p => `<div class="item" style="${p.active ? '' : 'opacity:.5'}"><div class="avatar">${esc(initials(p.name))}</div><div class="grow"><b class="small">${esc(p.name)}</b><div class="muted xs">${p.role === 'admin' ? 'Administrador' : 'Professor'}${p.active ? '' : ' · sem acesso'}</div></div>${p.belt ? belt(p.belt) : ''}</div>`).join('')}</div>
+      <p class="muted xs">Você pode cadastrar professores. Cadastrar administradores, editar, trocar função ou senha e desativar acessos é com o administrador.</p>`}
     <div class="section-title"><h2>Minha conta</h2></div>
     <form id="pw" class="card form-grid" novalidate><label class="field"><span>Senha atual</span><input class="input" type="password" name="current" autocomplete="current-password"></label>
       <label class="field"><span>Nova senha</span><input class="input" type="password" name="password" autocomplete="new-password" minlength="10"></label><button class="btn ghost full">Trocar senha</button></form>
@@ -832,14 +835,19 @@ VIEWS.ajustes = () => {
   };
 };
 
+// Administrador: cadastra e edita (função, senha, acesso). Professor: só cadastra professor; não edita ninguém (a API também
+// recusa: POST com função administrador e qualquer PUT são 403) e não vê e-mails da equipe.
 function openStaff(id) {
+  const adm = isAdmin();
+  if (id && !adm) return;
   const p = id ? S.staff.find(x => x.id === id) : { role: 'professor', active: 1 };
   const w = sheet(`${sheetHead(id ? 'Editar acesso' : 'Novo professor')}<form id="sf" class="form-grid" novalidate>
     <label class="field full"><span>Nome</span><input class="input" name="name" maxlength="80" value="${esc(p.name || '')}" autofocus required></label>
     ${id ? '' : '<label class="field full"><span>E-mail (login)</span><input class="input" type="email" name="email" required></label>'}
-    <label class="field"><span>Função</span><select class="input" name="role"><option value="professor" ${p.role === 'professor' ? 'selected' : ''}>Professor</option><option value="admin" ${p.role === 'admin' ? 'selected' : ''}>Administrador</option></select></label>
+    ${adm ? `<label class="field"><span>Função</span><select class="input" name="role"><option value="professor" ${p.role === 'professor' ? 'selected' : ''}>Professor</option><option value="admin" ${p.role === 'admin' ? 'selected' : ''}>Administrador</option></select></label>`
+      : '<input type="hidden" name="role" value="professor"><div class="field"><span>Função</span><div class="input" aria-readonly="true">Professor</div></div>'}
     <label class="field"><span>Faixa</span><select class="input" name="belt"><option value="">–</option>${BELTS.map(b => `<option value="${b}" ${p.belt === b ? 'selected' : ''}>${cap(b)}</option>`).join('')}</select></label>
-    <label class="field full"><span>${id ? 'Nova senha (deixe em branco para manter)' : 'Senha inicial (mín. 8)'}</span><input class="input" type="text" name="password" autocomplete="new-password"></label>
+    <label class="field full"><span>${id ? 'Nova senha (deixe em branco para manter)' : 'Senha inicial (mín. 10)'}</span><input class="input" type="text" name="password" autocomplete="new-password"></label>
     ${id ? `<label class="field full row" style="gap:8px"><input type="checkbox" name="active" ${p.active ? 'checked' : ''}> <span style="margin:0">Pode acessar o sistema</span></label>` : ''}
     <div class="err full" id="sf-err"></div><button class="btn full">Salvar</button></form>`);
   $('#sf', w).onsubmit = async e => {

@@ -117,8 +117,17 @@ const T = [
   ['DELETE', `/api/techniques/${tech.id}`, null, [401, 403, 'skip']],
   ['PUT', '/api/rules', { rules: [{ belt: 'branca', degree_months: 3, degree_classes: 24, belt_months: 12, belt_classes: 120, curriculum_pct: 70, next_min_age: 16 }] }, [401, 403, 'ok']],
   ['PUT', '/api/settings', { academy_name: 'Academia Matriz' }, [401, 403, 'ok']],
-  ['POST', '/api/staff', { name: 'Mais Um', email: 'm@x.com', password: 'cordafina-71' }, [401, 403, 'ok']],
+  // Equipe: professor cadastra professor (nunca administrador); administrador cadastra os dois. Editar, papel, senha e
+  // desativação (PUT) continuam só do administrador. Regras e corridas em tests/staff_create.mjs.
+  ['POST', '/api/staff', { name: 'Professor da Matriz', email: 'pm1@x.com', password: 'cordafina-71', role: 'professor' }, [401, 'ok', 'skip']],
+  ['POST', '/api/staff', { name: 'Professor da Matriz Dois', email: 'pm2@x.com', password: 'cordafina-72', role: 'professor' }, [401, 'skip', 'ok']],
+  ['POST', '/api/staff', { name: 'Sem Papel', email: 'pm3@x.com', password: 'cordafina-73' }, [401, 'ok', 'skip']],
+  ['POST', '/api/staff', { name: 'Admin da Matriz', email: 'am@x.com', password: 'cordafina-74', role: 'admin' }, [401, 403, 'ok']],
+  ['POST', '/api/staff', { name: 'Papel Inválido', email: 'pi@x.com', password: 'cordafina-75', role: 'root' }, [401, 400, 400]],
   ['PUT', `/api/staff/${staffId}`, { name: 'Professora Dois' }, [401, 403, 'ok']],
+  ['PUT', `/api/staff/${staffId}`, { role: 'admin' }, [401, 403, 'skip']],
+  ['PUT', `/api/staff/${staffId}`, { password: 'cordafina-senha-nova' }, [401, 403, 'skip']],
+  ['PUT', `/api/staff/${staffId}`, { active: false }, [401, 403, 'skip']],
   ['GET', '/api/export/alunos.csv', null, [401, 403, 'ok']],
   // Portal do Aluno (P2): sessão própria (cookie tatame_pid). O cookie da EQUIPE nunca autentica no portal: professor e admin = 401.
   ['POST', '/api/portal/activate', { email: 'nao@x.com', code: 'AAAAA-AAAAA-AAAAA-AAAAA-AAAAA-A', password: 'senhanova123' }, [400, 400, 400]],

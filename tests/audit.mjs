@@ -74,10 +74,10 @@ const E = (event, actor, tt, tid, extra = {}) => ({ event, staff_id: null, actor
   const n0 = w.count();
   const cp = await w.call('POST', '/api/staff', { name: 'Prof Um', email: 'p1@x.test', password: 'pedra-lisa-42', role: 'professor', belt: 'roxa' }, { cookie: admin });
   const P = cp.body.id;
-  ok(cp.status === 201 && w.count() === n0 + 1 && is(w.shape(w.last()), E('staff_created', A1, 'staff', P, { detail: { papel: 'professor' } })), 'criação de professor: staff_created com ator (admin), alvo (a conta nova) e papel');
+  ok(cp.status === 201 && w.count() === n0 + 1 && is(w.shape(w.last()), E('staff_created', A1, 'staff', P, { detail: { papel: 'professor', ator_papel: 'admin' } })), 'criação de professor: staff_created com ator (admin), alvo (a conta nova), papel e papel do ator');
   const ca = await w.call('POST', '/api/staff', { name: 'Admin Dois', email: 'a2@x.test', password: 'kimono-azul-26', role: 'admin' }, { cookie: admin });
   const A2 = ca.body.id;
-  ok(ca.status === 201 && is(w.shape(w.last()), E('staff_created', A1, 'staff', A2, { detail: { papel: 'admin' } })), 'criação de ADMINISTRADOR: staff_created com papel "admin"');
+  ok(ca.status === 201 && is(w.shape(w.last()), E('staff_created', A1, 'staff', A2, { detail: { papel: 'admin', ator_papel: 'admin' } })), 'criação de ADMINISTRADOR: staff_created com papel "admin"');
   ok((await w.call('POST', '/api/staff', { name: 'Repetido', email: 'p1@x.test', password: 'pedra-lisa-43', role: 'professor' }, { cookie: admin })).status === 409 && w.ev('staff_created').length === 2, 'criação recusada (e-mail repetido): nenhum evento');
 
   let n = w.count();
@@ -290,6 +290,15 @@ const AFTER_KEYS = 'class_id,date,start_time,end_time,modality,instructor_id,rol
     '5 tentativas de exportar como professor: todas 403 e UM action_denied (limite por ator e ação em 15 min: a tabela não enche)');
   ok((await w.call('PUT', '/api/settings', { academy_name: 'Tentativa' }, { cookie: prof })).status === 403 && w.count() === n + 2 && is(w.shape(w.last()), E('action_denied', P, 'settings', 'academy_name', { outcome: 'denied', detail: { acao: 'settings_update', motivo: 'requer_admin' } })), 'outra ação negada: um action_denied próprio');
   ok((await w.call('POST', '/api/staff', { name: 'X', email: 'x@x.test', password: 'pedra-lisa-99', role: 'admin' }, { cookie: prof })).status === 403 && is(w.shape(w.last()), E('action_denied', P, null, null, { outcome: 'denied', detail: { acao: 'staff_create', motivo: 'requer_admin' } })), 'professor tenta criar administrador: action_denied sem alvo (a conta não existe)');
+  ok(w.row("SELECT count(*) n FROM staff WHERE email = 'x@x.test'").n === 0 && w.ev('staff_created').every(e => e.target_id !== null), 'professor tentando criar administrador: nenhuma conta e nenhum staff_created');
+  // Professor cadastra professor: o ator do evento é o professor, com ator_papel "professor" (sem e-mail ou nome no detail).
+  { const nc = w.count(), cp2 = await w.call('POST', '/api/staff', { name: 'Prof Novo', email: 'pn@x.test', password: 'pedra-lisa-55', role: 'professor' }, { cookie: prof });
+    ok(cp2.status === 201 && cp2.body.role === 'professor' && !('email' in cp2.body) && w.count() === nc + 1 && is(w.shape(w.last()), E('staff_created', P, 'staff', cp2.body.id, { detail: { papel: 'professor', ator_papel: 'professor' } })),
+      'professor cadastra professor: staff_created com ator = o professor, ator_papel "professor"; resposta sem e-mail');
+    const sp = await w.call('POST', '/api/staff', { name: 'Sem Papel', email: 'sp@x.test', password: 'pedra-lisa-56' }, { cookie: prof });
+    ok(sp.status === 201 && sp.body.role === 'professor' && w.last().detail === '{"papel":"professor","ator_papel":"professor"}', 'sem papel no pedido: professor');
+    const nb = w.count();
+    ok((await w.call('POST', '/api/staff', { name: 'Raiz', email: 'rz@x.test', password: 'pedra-lisa-57', role: 'root' }, { cookie: prof })).status === 400 && w.count() === nb, 'papel fora da lista: 400, nada gravado'); }
   w.DB.raw.exec("CREATE TRIGGER falha BEFORE INSERT ON audit_log WHEN NEW.event = 'action_denied' BEGIN SELECT RAISE(ABORT, 'falha simulada'); END;");
   const r403 = await w.call('DELETE', '/api/classes/' + crypto.randomUUID(), undefined, { cookie: prof });
   const C = (await w.call('POST', '/api/classes', { name: 'Turma', weekday: 1, start_time: '19:00', end_time: '20:00' }, { cookie: admin })).body.id;

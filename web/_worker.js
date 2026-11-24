@@ -347,7 +347,8 @@ const AUDIT_EVENTS = {
   // ----- novos (6.4-C): staff_id NULL -----
   setup_completed: { target: ['staff'], outcomes: ['ok'], detail: { papel: AUD_ONE('admin') } },
   logout: { target: ['staff'], outcomes: ['ok'] },
-  staff_created: { target: ['staff'], outcomes: ['ok'], detail: { papel: AUD_ONE(...ROLES) } },
+  // ator_papel: o papel de quem cadastrou, conferido no banco no mesmo comando do INSERT (professor cadastra professor).
+  staff_created: { target: ['staff'], outcomes: ['ok'], detail: { papel: AUD_ONE(...ROLES), ator_papel: AUD_ONE(...ROLES) } },
   staff_updated: { target: ['staff'], outcomes: ['ok'], detail: { campos: AUD_LIST(AUD_ONE('name', 'belt'), 2) } },
   staff_role_changed: { target: ['staff'], outcomes: ['ok'], detail: { de: AUD_ONE(...ROLES), para: AUD_ONE(...ROLES) } },
   staff_deactivated: { target: ['staff'], outcomes: ['ok'], detail: { sessoes_encerradas: AUD_BOOL, codigos_de_recuperacao_invalidados: AUD_BOOL } },
@@ -2832,20 +2833,40 @@ async function route(req, env, url, ctx) {
     ]);
     return json({ ok: true });
   }
+  // Cadastro de membro da equipe. Administrador cadastra professor ou administrador; professor cadastra só professor (nunca
+  // administrador: 403 e action_denied staff_create). Não existe cadastro público: só alguém da equipe logado cadastra.
+  // Editar, trocar papel, senha ou desativar (PUT /api/staff/:id) continua só do administrador.
   if (path === '/api/staff' && method === 'POST') {
-    await admin('staff_create');
     const b = await body();
+    // Papel validado explicitamente: ausente = professor; qualquer outro valor = 400. Pedir administrador exige ser administrador.
+    const role = oneOf(b.role, ['admin', 'professor'], 'Função', 'professor');
+    if (role === 'admin') await admin('staff_create');
     const email = checkEmail(b.email);
+    const name = str(b.name, { min: 2, max: 80, field: 'Nome', required: true }), belt = oneOf(b.belt, BELTS, 'Faixa', null);
     if (await first(db, 'SELECT id FROM staff WHERE email = ?', email)) throw new HttpError(409, 'Já existe alguém da equipe com esse e-mail.');
-    const { hash, salt } = await hashPassword(checkPassword(b.password, { email, name: b.name }));
+    const { hash, salt } = await hashPassword(checkPassword(b.password, { email, name }));
     const id = uuid();
-    const name = str(b.name, { min: 2, max: 80, field: 'Nome', required: true }), role = oneOf(b.role, ['admin', 'professor'], 'Função', 'professor'), belt = oneOf(b.belt, BELTS, 'Faixa', null);
-    // Criação de membro da equipe (papel no detail: criação de administrador = papel "admin"). E-mail e nome não vão para a auditoria.
-    await db.batch([
-      db.prepare('INSERT INTO staff (id, name, email, pass_hash, pass_salt, role, belt) VALUES (?,?,?,?,?,?,?)').bind(id, name, email, hash, salt, role, belt),
-      audit(db, 'staff_created', { actor: me.id, target: ['staff', id], detail: { papel: role } })
-    ]);
-    return json(await first(db, 'SELECT id, name, email, role, belt, active FROM staff WHERE id = ?', id), 201);
+    // Guarda no próprio INSERT (padrão V8 do PUT): quem cadastra ainda está ATIVO e com o MESMO papel lido no começo da
+    // requisição, e administrador só nasce de administrador. Desativado ou rebaixado no meio do caminho: nada é gravado.
+    // O evento entra no mesmo batch, só se a conta nova existe (ator = quem cadastrou; ator_papel = o papel conferido).
+    const guard = "EXISTS (SELECT 1 FROM staff WHERE id = ? AND active = 1 AND role = ? AND (? = 'professor' OR role = 'admin'))", G = [me.id, me.role, role];
+    let res;
+    try {
+      res = await db.batch([
+        db.prepare(`INSERT INTO staff (id, name, email, pass_hash, pass_salt, role, belt) SELECT ?, ?, ?, ?, ?, ?, ? WHERE ${guard}`).bind(id, name, email, hash, salt, role, belt, ...G),
+        audit(db, 'staff_created', { actor: me.id, target: ['staff', id], detail: { papel: role, ator_papel: me.role } }, { where: 'EXISTS (SELECT 1 FROM staff WHERE id = ?)', params: [id] })
+      ]);
+    } catch (e) { if (/UNIQUE/i.test(String(e && e.message))) throw new HttpError(409, 'Já existe alguém da equipe com esse e-mail.'); throw e; }
+    if (res?.[0]?.meta?.changes !== 1) {
+      const now = await first(db, 'SELECT role, active FROM staff WHERE id = ?', me.id);
+      if (!now || !now.active) throw new HttpError(401, 'Sessão expirada. Entre novamente.');
+      if (role === 'admin' && now.role !== 'admin') { await auditDenied(db, me.id, 'staff_create', 'requer_admin', null); throw new HttpError(403, 'Apenas o administrador pode fazer isso.'); }
+      throw new HttpError(409, 'Seu perfil de acesso mudou enquanto você cadastrava. Recarregue e tente de novo.');
+    }
+    // Professor não vê e-mail da equipe (como em /api/state): a resposta para ele vem sem o e-mail.
+    const out = await first(db, 'SELECT id, name, email, role, belt, active FROM staff WHERE id = ?', id);
+    if (me.role !== 'admin') delete out.email;
+    return json(out, 201);
   }
   if ((m = path.match(/^\/api\/staff\/([0-9a-f-]{36})$/)) && method === 'PUT') {
     await admin('staff_update', UUID_RE.test(m[1]) ? ['staff', m[1]] : null);
