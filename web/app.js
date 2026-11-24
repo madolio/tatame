@@ -465,6 +465,8 @@ VIEWS.aluno = id => {
       <div class="list">${lessons.map(l => `<button class="item" data-act="lesson-open" data-id="${l.id}"><div class="grow"><b class="small">${sd(l.date)} · ${l.start_time}</b><div class="muted xs">${esc(l.class_name || 'Aula avulsa')}${l.title ? ` · ${esc(l.title)}` : ''}</div></div>${I('right', 15)}</button>`).join('') || '<div class="empty">Nenhuma presença registrada.</div>'}</div>`;
   } else if (tab === 'acompanhamento') {
     body = crmStudentTasks(s, detail.crm_lead);   // CRM (web/crm.js): tarefas e histórico comercial, separados das presenças
+  } else if (tab === 'materiais') {
+    body = stkStudentSection(s);   // EST-01 (web/estoque.js): materiais recebidos, separados de presença, tarefas e CRM
   } else if (tab === 'portal') {
     body = portalPanel(s);
   } else {
@@ -482,7 +484,7 @@ VIEWS.aluno = id => {
       <div class="stat"><div class="stat-label">Frequência</div><div class="stat-value">${n1(m.weekly_avg)}<small>aulas/sem</small></div><div class="delta ${m.at_risk ? 'down' : ''}">${m.classes_last_30d} em 30 dias · última ${ago(m.last_attendance)}</div></div>
       <div class="stat"><div class="stat-label">No sistema</div><div class="stat-value">${m.classes_total}<small>aulas</small></div><div class="delta">${n1(m.mat_hours)} h de tatame${s.imported_classes_belt ? ` · +${s.imported_classes_belt} antes` : ''}</div></div>
     </div>
-    <div class="tabs" role="tablist">${[['graduacao', 'Graduação'], ['tecnicas', 'Técnicas'], ['presencas', 'Presenças'], ['acompanhamento', 'Acompanhamento'], ['dados', 'Dados'], ['portal', 'Portal']].map(([k, l]) => `<button data-act="detail-tab" data-id="${k}" class="${tab === k ? 'on' : ''}" role="tab" aria-selected="${tab === k}">${l}</button>`).join('')}</div>
+    <div class="tabs" role="tablist">${[['graduacao', 'Graduação'], ['tecnicas', 'Técnicas'], ['presencas', 'Presenças'], ['acompanhamento', 'Acompanhamento'], ['materiais', 'Materiais'], ['dados', 'Dados'], ['portal', 'Portal']].map(([k, l]) => `<button data-act="detail-tab" data-id="${k}" class="${tab === k ? 'on' : ''}" role="tab" aria-selected="${tab === k}">${l}</button>`).join('')}</div>
     <div class="tab-body">${body}</div>`,
     after() {
       if (tab === 'presencas') Charts.bars($('#ch-stu'), weekly.map(w => ({ label: sd(w.week), value: w.count, tip: `<b>${w.count} aula${w.count === 1 ? '' : 's'}</b> · semana de ${sd(w.week)}` })), { empty: 'Ainda sem presenças' });
