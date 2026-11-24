@@ -213,7 +213,7 @@ function renderShell() {
 }
 let lastRoute = '';
 function renderSide(r) {
-  $$('.nav a').forEach(a => { const on = a.dataset.tab === r || (ALUNOS_ROUTES.includes(r) && a.dataset.tab === 'alunos'); a.classList.toggle('on', on); if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+  $$('.nav a').forEach(a => { const on = a.dataset.tab === r || (ALUNOS_ROUTES.includes(r) && a.dataset.tab === 'alunos') || (['estoque', 'produto'].includes(r) && a.dataset.tab === 'ajustes'); a.classList.toggle('on', on); if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
   const due = S.dashboard.todays.filter(c => !c.lesson).length;
   $('[data-count=alunos]').textContent = S.students.filter(s => s.status === 'ativo').length;
   const dc = $('[data-count=aulas]'); dc.textContent = due || ''; dc.classList.toggle('due', due > 0); dc.title = due ? `${due} chamada${due > 1 ? 's' : ''} pendente${due > 1 ? 's' : ''} hoje` : '';
@@ -791,6 +791,7 @@ VIEWS.ajustes = () => {
   return {
     html: `<div class="top"><div><h1>Ajustes</h1><div class="sub">${esc(S.me.name)} · ${S.me.role === 'admin' ? 'Administrador' : 'Professor'}</div></div><button class="icon-btn" data-act="logout" aria-label="Sair">${I('logout', 18)}</button></div>
     ${adm ? `<form id="acad" class="card row" novalidate><label class="field grow"><span>Nome da academia</span><input class="input" name="academy_name" maxlength="80" value="${esc(S.settings.academy_name || '')}"></label><button class="btn" style="align-self:flex-end">Salvar</button></form>` : ''}
+    <a class="card row stk-entry" href="#estoque">${I('book', 20)}<span class="grow"><b>Produtos e estoque</b><span class="muted xs" style="display:block">Quimonos, faixas e materiais: saldos, entradas, saídas e entregas aos alunos</span></span>${I('right', 16)}</a>
     <div class="section-title"><h2>Critérios de graduação</h2>${adm ? '' : '<span class="muted xs">só o administrador edita</span>'}</div>
     <form id="rules" class="card" novalidate><div class="table-wrap"><table class="rules"><thead><tr><th>Faixa</th><th>Meses entre graus</th><th>Aulas entre graus</th><th>Meses na faixa</th><th>Aulas na faixa</th><th>Currículo %</th><th>Idade p/ próxima</th></tr></thead>
       <tbody>${BELTS.map(b => { const r = S.rules.find(x => x.belt === b); const black = b === 'preta'; const inp = (k, v) => `<td><input class="input" name="${b}.${k}" inputmode="decimal" value="${v ?? ''}" ${adm && !(black && k !== 'degree_months' && k !== 'degree_classes') ? '' : 'disabled'} aria-label="${k} ${b}"></td>`;
@@ -1115,6 +1116,7 @@ document.addEventListener('click', e => {
 window.addEventListener('hashchange', () => {
   closeSheet();
   crmOnNav();   // CRM-05: tarefas voltam do servidor ao trocar de tela (web/crm.js)
+  stkOnNav();   // EST-01: produto e materiais voltam do servidor (web/estoque.js)
   const [r, id] = route();
   if (r === 'aluno' && (!detail || detail.student.id !== id)) { S.ui.detailTab = 'graduacao'; detail = null; }
   if (r === 'aulas') lessonsCache = null;
