@@ -227,7 +227,7 @@ salto e o resultado. Nunca guardam nomes de aluno, faixa, sistema ou critério, 
   - permissões, CSRF, Portal e isolamento;
   - integridade, imutabilidade, anonimização, rollback e auditoria;
   - a graduação de jiu-jitsu antiga intacta.
-- **E2E:** `tests/e2e_graduacao.mjs` (`npm run test:e2e:graduacao`), 16 passos: administrador no desktop (1280x800) e professor
+- **E2E:** `tests/e2e_graduacao.mjs` (`npm run test:e2e:graduacao`), 15 passos: administrador no desktop (1280x800) e professor
   no celular (390x844).
 - **Demais suítes:** a matriz de permissões (`tests/permissions.mjs`), o catálogo de auditoria (`tests/audit.mjs`) e a cadeia de
   migrações (schema, backup, banco sintético, reversão e integridade) incluem a 009.
