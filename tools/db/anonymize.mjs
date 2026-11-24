@@ -68,6 +68,13 @@ export const RULES = {
   crm_interactions: { columns: { id: 'keep', lead_id: 'keep', student_id: 'keep', kind: 'keep', body: REDACTED, occurred_at: 'keep', staff_id: 'keep', lesson_id: 'keep',
     from_stage_id: 'keep', to_stage_id: 'keep', created_at: 'keep', updated_at: 'keep', outcome: 'keep' } },
   crm_tasks: { columns: { id: 'keep', lead_id: 'keep', student_id: 'keep', title: REDACTED, notes: ifSet('notes', REDACTED), due_date: 'keep', due_time: 'keep', assignee_id: 'keep', done_at: 'keep', done_by: 'keep', created_by: 'keep', created_at: 'keep', updated_at: 'keep' } },
+  // EST-01 (008): catálogo é configuração (scan); a observação da movimentação é texto livre (substituída). Quantidades,
+  // saldos, motivos, datas, aluno da entrega (id) e quem registrou (id) ficam: são o histórico do estoque.
+  stock_categories: { columns: { id: 'keep', name: 'scan', active: 'keep', created_at: 'keep', updated_at: 'keep' } },
+  stock_products: { columns: { id: 'keep', name: 'scan', description: ifSet('description', REDACTED), category_id: 'keep', active: 'keep', created_by: 'keep', created_at: 'keep', updated_at: 'keep' } },
+  stock_variants: { columns: { id: 'keep', product_id: 'keep', name: 'scan', size: 'scan', color: 'scan', sku: 'scan', min_qty: 'keep', qty: 'keep', active: 'keep', created_at: 'keep', updated_at: 'keep' } },
+  stock_movements: { columns: { id: 'keep', variant_id: 'keep', direction: 'keep', kind: 'keep', quantity: 'keep', qty_before: 'keep', qty_after: 'keep', note: ifSet('note', REDACTED),
+    student_id: 'keep', corrects_id: 'keep', request_id: 'keep', staff_id: 'keep', occurred_at: 'keep' } },
   student_instructors: { columns: { id: 'keep', student_id: 'keep', staff_id: 'keep', since: 'keep', ended_at: 'keep', created_by: 'keep', created_at: 'keep' } },
   attendance: { columns: { lesson_id: 'keep', student_id: 'keep' } },
   techniques: { columns: { id: 'keep', name: 'scan', category: 'keep', min_belt: 'keep', difficulty: 'keep', description: 'scan', active: 'keep' } },
@@ -97,7 +104,7 @@ function sensitiveValues(db, tables) {
   grab('staff', ['name', 'email', 'pass_hash', 'pass_salt'], ['name']);
   grab('students', ['name', 'nickname', 'phone', 'email', 'goals', 'notes'], ['name', 'nickname']);
   grab('crm_leads', ['name', 'contact_name', 'phone', 'email', 'interest', 'source_detail', 'lost_reason'], ['name', 'contact_name']);
-  grab('crm_interactions', ['body']); grab('crm_tasks', ['title', 'notes']);
+  grab('crm_interactions', ['body']); grab('crm_tasks', ['title', 'notes']); grab('stock_movements', ['note']); grab('stock_products', ['description']);
   grab('lessons', ['title', 'notes']); grab('agenda_exceptions', ['reason']); grab('promotions', ['notes']); grab('skills', ['note']); grab('audit_log', ['detail']);
   grab('auth_sessions', ['token_hash']); grab('password_resets', ['code_hash']); grab('login_attempts', ['key']);
   if (tables.includes('settings')) for (const r of db.prepare("SELECT value FROM settings WHERE key IN ('academy_name', 'setup_token')").all()) add(r.value, false);

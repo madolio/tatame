@@ -24,18 +24,19 @@ export async function syntheticSql(variant = 'completo') {
   const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date());
   const world = await openWorld(today); await buildManual(world); unfreezeClock();
   const raw = world.DB.raw;
-  raw.exec("CREATE TABLE IF NOT EXISTS d1_migrations(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE, applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL); INSERT INTO d1_migrations (name) VALUES ('000_base.sql'), ('001_recuperacao_senha.sql'), ('002_marcador_de_chamada.sql'), ('003_auditoria_e_ultimo_admin.sql'), ('004_agenda_cancelamento.sql'), ('005_portal_aluno.sql'), ('006_diario_de_aulas.sql'), ('007_crm.sql')");
+  raw.exec("CREATE TABLE IF NOT EXISTS d1_migrations(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE, applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL); INSERT INTO d1_migrations (name) VALUES ('000_base.sql'), ('001_recuperacao_senha.sql'), ('002_marcador_de_chamada.sql'), ('003_auditoria_e_ultimo_admin.sql'), ('004_agenda_cancelamento.sql'), ('005_portal_aluno.sql'), ('006_diario_de_aulas.sql'), ('007_crm.sql'), ('008_estoque.sql')");
   let text = dumpSql(raw);
   if (variant === 'completo') return text;
   const db = loadSql(text);
   try {
+    db.exec(down('008_estoque'));   // NUMERAÇÃO PROVISÓRIA (docs/estoque.md)
     db.exec(down('007_crm'));   // NUMERAÇÃO PROVISÓRIA (docs/crm.md)
     db.exec(down('006_diario_de_aulas'));
     db.exec(down('005_portal_aluno'));
     db.exec(down('004_agenda_cancelamento'));
     db.exec(down('003_auditoria_e_ultimo_admin'));
     db.exec(down('002_marcador_de_chamada'));
-    if (variant === 'sem-002') db.exec("DELETE FROM d1_migrations WHERE name IN ('002_marcador_de_chamada.sql', '003_auditoria_e_ultimo_admin.sql', '004_agenda_cancelamento.sql', '005_portal_aluno.sql', '006_diario_de_aulas.sql', '007_crm.sql')");
+    if (variant === 'sem-002') db.exec("DELETE FROM d1_migrations WHERE name IN ('002_marcador_de_chamada.sql', '003_auditoria_e_ultimo_admin.sql', '004_agenda_cancelamento.sql', '005_portal_aluno.sql', '006_diario_de_aulas.sql', '007_crm.sql', '008_estoque.sql')");
     else { db.exec(down('001_recuperacao_senha')); db.exec('DROP TABLE d1_migrations'); }
     text = dumpSql(db);
   } finally { db.close(); }

@@ -33,7 +33,7 @@ try {
   r = await local('baseline-register', '--env', 'local', '--sqlite', f, '--confirm-baseline=000_base.sql');
   ok(r.code === 0 && /registrada: 000_base\.sql/.test(r.out), 'baseline-register: só 000_base registrada');
   r = await local('migrate', '--env', 'local', '--sqlite', f);
-  ok(r.code === 0 && /aplicada: 001_recuperacao_senha\.sql/.test(r.out) && /aplicada: 002_marcador_de_chamada\.sql/.test(r.out) && /aplicada: 003_auditoria_e_ultimo_admin\.sql/.test(r.out) && /aplicada: 004_agenda_cancelamento/.test(r.out) && /aplicada: 005_portal_aluno/.test(r.out) && /aplicada: 006_diario_de_aulas/.test(r.out) && /aplicada: 007_crm/.test(r.out), 'migrate: aplica 001 a 007, nesta ordem');
+  ok(r.code === 0 && /aplicada: 001_recuperacao_senha\.sql/.test(r.out) && /aplicada: 002_marcador_de_chamada\.sql/.test(r.out) && /aplicada: 003_auditoria_e_ultimo_admin\.sql/.test(r.out) && /aplicada: 004_agenda_cancelamento/.test(r.out) && /aplicada: 005_portal_aluno/.test(r.out) && /aplicada: 006_diario_de_aulas/.test(r.out) && /aplicada: 007_crm/.test(r.out) && /aplicada: 008_estoque/.test(r.out), 'migrate: aplica 001 a 007, nesta ordem');
   r = await local('check', '--env', 'local', '--sqlite', f);
   ok(r.code === 0 && new RegExp(`registradas: ${migrationFiles().join(', ')}`).test(r.out), 'check depois: as 6 registradas, schema esperado, integridade e FKs ok');
   r = await local('migrate', '--env', 'local', '--sqlite', f);
@@ -46,7 +46,7 @@ try {
   ok(verifyContent(s2, m2).ok && m2.migrations.join() === '000_base.sql,001_recuperacao_senha.sql', '--sem-002 continua igual: 000 e 001 registradas');
   const full = await syntheticSql('completo');
   const mf = buildManifest(full, { source_env: 'sintetico', source_database: 'x', wrangler: 'n/a', anonymized: true });
-  ok(verifyContent(full, mf).ok && mf.migrations.length === 8, 'completo: 000 a 007 registradas');
+  ok(verifyContent(full, mf).ok && mf.migrations.length === 9, 'completo: 000 a 008 registradas');
   await assert.rejects(syntheticSql('outra'), /variante desconhecida/); ok(true, 'variante desconhecida recusada');
   console.log('\nSINTÉTICO OK');
 } finally { try { rmSync(tmp, { recursive: true, force: true }); } catch { /* Windows: arquivo aberto após falha */ } }
