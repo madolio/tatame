@@ -48,6 +48,10 @@ const leadMove = (await call(admin, 'POST', '/api/crm/leads', { name: 'Lead Funi
 const leadLose = (await call(admin, 'POST', '/api/crm/leads', { name: 'Lead Perda', phone: '11 97777-2222', source: 'site' })).body.lead;
 const noteByAdmin = n => call(admin, 'POST', `/api/crm/leads/${leadMove.id}/interactions`, { kind: 'nota', body: `nota da matriz ${n}`, occurred_at: NOW }).then(r => r.body.interaction);
 const intAdmin = await noteByAdmin(1), intAdmin2 = await noteByAdmin(2);
+// CRM-05: tarefas. Do administrador para a Professora Dois (o professor da matriz não é autor nem responsável) e uma para o professor.
+const TODAY = NOW.slice(0, 10), profId = (await call(admin, 'GET', '/api/state')).body.staff.find(s => s.email === 'prof@x.com').id;
+const taskBy = (assignee, n) => call(admin, 'POST', '/api/crm/tasks', { student_id: stu.id, title: `tarefa da matriz ${n}`, due_date: TODAY, assignee_id: assignee }).then(r => r.body.task);
+const taskAdmin = await taskBy(staffId, 1), taskAdmin2 = await taskBy(staffId, 2), taskProf = await taskBy(profId, 3);
 
 // ---------- tabela ----------
 // esperado: 'ok' = 2xx; número = status exato. Ordem: anônimo, professor, administrador.
@@ -145,6 +149,18 @@ const T = [
   ['PUT', `/api/crm/interactions/${intAdmin.id}`, { kind: 'nota', body: 'editada na matriz', occurred_at: NOW }, [401, 403, 'ok']],
   ['DELETE', `/api/crm/interactions/${intAdmin2.id}`, null, [401, 403, 'ok']],
   ['DELETE', '/api/crm/interactions/00000000-0000-4000-8000-000000000000', null, [401, 404, 404]],
+  // CRM-05: tarefas. Os dois perfis listam e criam; editar e excluir: autor em até 7 dias ou admin; concluir: responsável, autor ou admin.
+  ['GET', '/api/crm/tasks', null, [401, 'ok', 'ok']],
+  ['GET', '/api/crm/tasks?status=velhas', null, [401, 400, 400]],
+  ['POST', '/api/crm/tasks', { lead_id: lead.id, title: 'Tarefa da matriz', due_date: TODAY, assignee_id: staffId }, [401, 'ok', 'ok']],
+  ['POST', '/api/crm/tasks', { lead_id: lead.id, student_id: stu.id, title: 'Duas fichas', due_date: TODAY, assignee_id: staffId }, [401, 400, 400]],
+  ['GET', `/api/crm/tasks/${taskAdmin.id}`, null, [401, 'ok', 'ok']],
+  ['PUT', `/api/crm/tasks/${taskAdmin.id}`, { title: 'tarefa editada na matriz', due_date: TODAY, assignee_id: staffId }, [401, 403, 'ok']],
+  ['POST', `/api/crm/tasks/${taskAdmin.id}/done`, {}, [401, 403, 'ok']],
+  ['POST', `/api/crm/tasks/${taskProf.id}/done`, {}, [401, 'ok', 'skip']],
+  ['POST', `/api/crm/tasks/${taskProf.id}/done`, { done: false }, [401, 'ok', 'skip']],
+  ['DELETE', `/api/crm/tasks/${taskAdmin2.id}`, null, [401, 403, 'ok']],
+  ['DELETE', '/api/crm/tasks/00000000-0000-4000-8000-000000000000', null, [401, 404, 404]],
   ['GET', '/api/nao-existe', null, [401, 404, 404]]
 ];
 const who = [['anônimo', ''], ['professor', prof], ['administrador', admin]];

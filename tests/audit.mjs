@@ -401,6 +401,16 @@ const AFTER_KEYS = 'class_id,date,start_time,end_time,modality,instructor_id,rol
   ok(throws(() => V('crm_interaction_deleted', { detail: { lead: id2, interacao: id, tipo: 'nota' } }), /ator/), 'crm_interaction_deleted: exige ator');
   ok(!throws(() => V('action_denied', { actor: id, outcome: 'denied', detail: { acao: 'crm_interaction_update', motivo: 'autoria_ou_prazo' } }), /./)
     && !throws(() => V('action_denied', { actor: id, outcome: 'denied', detail: { acao: 'crm_interaction_delete', motivo: 'autoria_ou_prazo' } }), /./), 'action_denied aceita a edição e a exclusão de interação');
+  // CRM-05: tarefas (ids, a ficha, o responsável e marcadores; nunca o título nem a descrição)
+  ok(!throws(() => V('crm_task_created', { actor: id, detail: { tarefa: id, lead: id2, responsavel: id, horario: true } }), /./)
+    && !throws(() => V('crm_task_created', { actor: id, detail: { tarefa: id, aluno: id2, responsavel: id, horario: false } }), /./), 'crm_task_created: tarefa, interessado ou aluno, responsável e horário');
+  ok(throws(() => V('crm_task_created', { actor: id, detail: { tarefa: id, lead: id2, responsavel: id, horario: false, titulo: 'Ligar' } }), /titulo/), 'crm_task_created: título recusado');
+  ok(throws(() => V('crm_task_created', { actor: id, detail: { tarefa: id, aluno: 'Henrique', responsavel: id, horario: false } }), /aluno/), 'crm_task_created: aluno só por id');
+  ok(!throws(() => V('crm_task_updated', { actor: id, detail: { tarefa: id, campos: ['due_date', 'assignee_id'] } }), /./)
+    && throws(() => V('crm_task_updated', { actor: id, detail: { tarefa: id, campos: ['done_at'] } }), /campos/), 'crm_task_updated: só campos editáveis');
+  ok(!throws(() => V('crm_task_done', { actor: id, detail: { tarefa: id, concluida: false } }), /./) && throws(() => V('crm_task_done', { actor: id, detail: { tarefa: id, concluida: 'sim' } }), /concluida/), 'crm_task_done: concluída ou reaberta (booleano)');
+  ok(throws(() => V('crm_task_deleted', { detail: { tarefa: id, concluida: true } }), /ator/), 'crm_task_deleted: exige ator');
+  ok(['crm_task_update', 'crm_task_delete', 'crm_task_done'].every(acao => !throws(() => V('action_denied', { actor: id, outcome: 'denied', detail: { acao, motivo: 'autoria_ou_prazo' } }), /./)), 'action_denied aceita editar, excluir e concluir/reabrir tarefa');
   const used = [...readFileSync(WORKER, 'utf8').matchAll(/audit\(db, '([a-z_]+)'/g)].map(m => m[1]);
   ok(used.length >= 30 && used.every(e => e in H.__EVENTS), `todo evento gravado pelo Worker está no catálogo (${new Set(used).size} eventos distintos nas chamadas)`);
   ok(!/INSERT INTO audit_log/.test(readFileSync(WORKER, 'utf8').replace(/const cols = 'INSERT INTO audit_log[^']*'/, '')), 'nenhum INSERT em audit_log fora do helper'); }
