@@ -96,7 +96,9 @@ ok(lo && lo.category === 'horario' && lo.label === 'Horário das aulas' && lo.re
 const lr = one('SELECT status, stage_id, lost_category, lost_reason, lost_by, lost_stage_id, lost_at FROM crm_leads WHERE id = ?', L2);
 ok(lr.lost_category === 'horario' && lr.lost_by === ANA && lr.lost_stage_id === S.exp && lr.lost_at, 'perda: colunas estruturadas no banco (relatórios da CRM-08)');
 h = await hist(ana, L2);
-ok(h.items[0].kind === 'sistema' && h.items[0].from_stage.id === S.exp && h.items[0].to_stage.id === S.perdido && /^Perdido: Horário das aulas/.test(h.items[0].body), 'perda: registro no histórico');
+// A movimentação anterior e a perda podem cair no mesmo milissegundo (empate desfeito pelo id): procura o registro, não a posição.
+const hp = h.items.filter(i => i.to_stage && i.to_stage.id === S.perdido);
+ok(hp.length === 1 && hp[0].kind === 'sistema' && hp[0].from_stage.id === S.exp && /^Perdido: Horário das aulas/.test(hp[0].body), 'perda: registro no histórico');
 a = lastAudit('crm_lead_lost');
 ok(a && a.d.lead === L2 && a.d.motivo === 'horario' && a.d.etapa === S.exp && !a.detail.includes('manhã'), 'perda: auditoria sem o texto do detalhe');
 ok((await call(ana, 'POST', `/api/crm/leads/${L2}/lose`, { category: 'preco' })).status === 409, 'perder de novo: 409');
