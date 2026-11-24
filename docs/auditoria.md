@@ -253,3 +253,14 @@ remoção deve ser uma operação explícita e registrada (e alinhada à retenç
   do servidor, porque o `PUT` de aluno trata campo ausente como vazio. A API é a autoridade; os botões só orientam.
 - **Limites desta etapa:** as cascatas (`ON DELETE CASCADE`) continuam no schema; um `DELETE` direto por SQL ainda apagaria o
   histórico (sem trigger nem migração 004 por decisão; revisitar junto com a eliminação de dados da LGPD, ainda não feita).
+
+EST-01 (produtos e estoque, migração 008). Alvo nulo; ids, campos e quantidades; nunca nome de produto, observação ou dado do
+aluno. Entradas, saídas e entregas comuns ficam na própria `stock_movements` (imutável), sem evento duplicado. Negações:
+`action_denied` com `stock_admin` (catálogo) ou `stock_adjust` (ajuste e correção).
+
+| Evento | `detail` |
+|---|---|
+| `stock_category_created` / `stock_category_updated` | `categoria`; `campos` (`name`, `active`) |
+| `stock_product_created` / `stock_product_updated` | `produto`, `variacoes`, `categoria`; `campos` (`name`, `description`, `category_id`, `active`) |
+| `stock_variant_created` / `stock_variant_updated` | `produto`, `variacao`, `saldo_inicial`; `campos` (`name`, `size`, `color`, `sku`, `min_qty`, `active`) |
+| `stock_adjusted` | `movimento`, `variacao`, `motivo` (`ajuste_entrada`, `ajuste_saida`, `correcao`), `quantidade`, `corrige` |
