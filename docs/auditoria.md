@@ -53,7 +53,7 @@ Eventos novos (6.4-C, `staff_id` nulo):
 | `student_updated` | student | `campos` (só os nomes dos campos alterados, nunca os valores) |
 | `student_status_changed` | student | `de`, `para` (desativação, trancamento, reativação) |
 | `student_graduation_corrected` | student | `antes`, `depois` (datas de faixa/grau e aulas anteriores ao sistema) |
-| `student_deleted` | student | `presencas`, `graduacoes`, `avaliacoes`: sempre 0 desde a 6.4-D (só aluno sem histórico pode ser excluído; a mesma condição do `DELETE` garante os zeros) |
+| `student_deleted` | student | `presencas`, `graduacoes`, `avaliacoes` (sempre 0), mais contagens reais calculadas dentro da transação (Política A+): `checkins`, `interacoes`, `tarefas_abertas`, `tarefas_concluidas`, `portal_vinculos`, `portal_contas`, `portal_sessoes`, `portal_convites`, `indicacoes`, `professores` |
 | `promotion_created` | promotion | `aluno`, `tipo`, `de_faixa`, `de_graus`, `para_faixa`, `para_graus`, `data`, `criterios_cumpridos` |
 | `promotion_undone` | promotion | `aluno`, `tipo`, de/para da graduação desfeita |
 | `lesson_created` | lesson | `turma`, `data`, `alunos`, `tecnicas`, `chamada` |
@@ -239,20 +239,22 @@ Nada é apagado automaticamente: a tabela cresce sem limite até haver uma polí
 A sugestão de **24 meses** (auditoria da Etapa 6.4) é uma hipótese, **não** uma decisão aprovada. Quando aprovada, a
 remoção deve ser uma operação explícita e registrada (e alinhada à retenção dos backups), não um efeito colateral.
 
-## Exclusão de aluno (V12, Etapa 6.4-D)
+## Exclusão de aluno (V12, Etapa 6.4-D e Política A+ P3-3)
 
-- **Exclusão definitiva:** só administrador, e só de aluno **sem histórico**: nenhuma linha em `attendance`, `promotions`,
-  `skills` ou `skill_history` (inclui o "visto em aula" que sobra quando uma aula é excluída). É o caso de um cadastro feito
-  por engano. Com histórico: **409** e nada é apagado; o caminho é **inativar** (situação "inativo"), que preserva tudo.
-- **Atomicidade:** a condição "existe e não tem histórico" vale **dentro** do batch: o `student_deleted` (primeiro comando) e
-  o `DELETE` (último) levam a mesma condição, e o número de linhas apagadas decide a resposta (200, 404 ou 409). Histórico
-  gravado em paralelo (uma chamada ao mesmo tempo) ou duas exclusões simultâneas: nunca há exclusão parcial nem evento sem
-  exclusão. Testado com atrasos aleatórios (`tests/student_delete.mjs`).
-- **A interface** mostra "Excluir" só quando a ficha não tem histórico e, com histórico, "Inativar" com a explicação; um 409
-  vindo do servidor (histórico surgido depois de abrir a ficha) oferece inativar. "Inativar" envia o cadastro completo lido
-  do servidor, porque o `PUT` de aluno trata campo ausente como vazio. A API é a autoridade; os botões só orientam.
-- **Limites desta etapa:** as cascatas (`ON DELETE CASCADE`) continuam no schema; um `DELETE` direto por SQL ainda apagaria o
-  histórico (sem trigger nem migração 004 por decisão; revisitar junto com a eliminação de dados da LGPD, ainda não feita).
+- **Exclusão definitiva:** só administrador, e só de aluno **sem histórico oficial**: nenhuma linha em `attendance`, `promotions`,
+  `skills`, `skill_history`, `grad_enrollments`, `grad_records`, `grad_evaluations`, `stock_movements`, `crm_leads.student_id`
+  ou `checkin_requests` com `status = 'confirmed'` (mesmo sem presença atual). Com histórico: **409** e nada é apagado; o caminho é
+  **inativar** (situação "inativo"), que preserva tudo.
+- **Prévia (`GET /api/students/:id/delete-preview`):** consulta administrativa que informa `allowed`, `blockers`, contagens
+  dos registros auxiliares que serão removidos, contas do Portal afetadas (sem dados pessoais) e `preview_token`. Se o cliente
+  enviar `preview_token` no `DELETE /api/students/:id` e o estado tiver mudado desde a prévia, a API responde **409**
+  (`code: 'preview_stale'`) e exige nova prévia.
+- **Limpeza explícita e atomicidade:** tudo ocorre em um único `db.batch` (revalidando administrador ativo e ausência de bloqueios
+  dentro da transação, sem depender de `ON DELETE CASCADE`): grava `student_deleted` com as contagens reais calculadas no banco,
+  remove `checkin_requests`, `crm_interactions`, `crm_tasks`, `student_instructors`, zera `crm_leads.referred_student_id`, exclui
+  fisicamente contas do Portal órfãs (sem outro vínculo ativo) junto com suas sessões e convites (preservando integralmente contas
+  de responsável com outros alunos ativos), remove `portal_links` e, por último, exclui o registro em `students`. Testado em
+  `tests/student_delete.mjs`.
 
 EST-01 (produtos e estoque, migração 009). Alvo nulo; ids, campos e quantidades; nunca nome de produto, observação ou dado do
 aluno. Entradas, saídas e entregas comuns ficam na própria `stock_movements` (imutável), sem evento duplicado. Negações:
