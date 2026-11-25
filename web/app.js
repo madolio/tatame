@@ -66,7 +66,8 @@ function toast(msg, type = 'info') {
 }
 
 // ---------- API ----------
-class ApiError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
+// data: o corpo JSON da resposta de erro (ex.: { error, code: 'preview_stale', requires_preview }), para quem precisa do código.
+class ApiError extends Error { constructor(status, msg, data = null) { super(msg); this.status = status; this.data = data; } }
 async function api(method, path, body) {
   let r;
   try {
@@ -74,7 +75,7 @@ async function api(method, path, body) {
   } catch { throw new ApiError(0, 'Sem conexão com o servidor. Verifique sua internet.'); }
   const data = await r.json().catch(() => ({}));
   if (r.status === 401 && path !== '/api/login') { S.loaded = false; renderLogin('Sua sessão expirou. Entre novamente.'); throw new ApiError(401, data.error || 'Sessão expirada.'); }
-  if (!r.ok) throw new ApiError(r.status, data.error || 'Algo deu errado. Tente de novo.');
+  if (!r.ok) throw new ApiError(r.status, data.error || 'Algo deu errado. Tente de novo.', data);
   return data;
 }
 async function busy(btn, fn, okMsg) {
@@ -1029,6 +1030,95 @@ function journalEditor(id) {
 // ausente como vazio (mandar só { status } apagaria apelido, telefone, observações...). As datas de graduação e as aulas
 // anteriores ao sistema ficam de fora de propósito: ausentes, o servidor as mantém como estão.
 const STUDENT_PUT_FIELDS = ['name', 'nickname', 'birth_date', 'sex', 'phone', 'email', 'start_date', 'prior_months', 'weight_kg', 'goals', 'notes'];
+// =====================================================================
+// P3-3: exclusão segura de aluno (Política A+). Contrato em docs/exclusao-de-alunos.md.
+// 1. GET /api/students/:id/delete-preview: bloqueios (histórico oficial) ou o que será removido junto, e um preview_token.
+// 2. Bloqueado: mostra os motivos reais e oferece inativar (o caminho de sempre). Permitido: lista o que sai, destaca tarefas
+//    abertas e contas do Portal, e só libera "Excluir" com o nome do aluno redigitado.
+// 3. DELETE com { preview_token }. 409 preview_stale (algo mudou desde a prévia): nova prévia e nova confirmação, nunca repete
+//    sozinho. 409 de histórico: volta para a tela de bloqueio com o motivo do servidor. Nada aqui decide regra: a API decide.
+// =====================================================================
+const DEL_ROWS = [
+  ['checkins', n => plural(n, 'pedido de check-in não confirmado', 'pedidos de check-in não confirmados')],
+  ['crm_interactions', n => plural(n, 'interação do acompanhamento (CRM)', 'interações do acompanhamento (CRM)')],
+  ['crm_tasks_open', n => plural(n, 'tarefa aberta', 'tarefas abertas'), 'warn'],
+  ['crm_tasks_done', n => plural(n, 'tarefa concluída', 'tarefas concluídas')],
+  ['portal_links', n => plural(n, 'vínculo com o Portal do Aluno', 'vínculos com o Portal do Aluno')],
+  ['portal_accounts_delete', n => plural(n, 'conta do Portal sem outro aluno (é excluída)', 'contas do Portal sem outro aluno (são excluídas)'), 'warn'],
+  ['portal_sessions', n => plural(n, 'sessão aberta no Portal (é encerrada)', 'sessões abertas no Portal (são encerradas)')],
+  ['portal_invites', n => plural(n, 'convite do Portal', 'convites do Portal')],
+  ['crm_referrals', n => plural(n, 'indicação de interessado (o interessado fica, sem o indicador)', 'indicações de interessados (os interessados ficam, sem o indicador)')],
+  ['student_instructors', n => plural(n, 'professor responsável desvinculado', 'professores responsáveis desvinculados')]
+];
+// Nome redigitado: sem diferença de espaços nem de maiúsculas; acentos contam (é o nome como está no cadastro).
+const delNameKey = v => String(v || '').trim().replace(/\s+/g, ' ').toLocaleLowerCase('pt-BR');
+async function openStudentDelete(id, btn) {
+  const s = stuById(id) || (detail && detail.student && detail.student.id === id ? detail.student : null);
+  const pv = await busy(btn, () => api('GET', `/api/students/${id}/delete-preview`));
+  if (pv) studentDeleteSheet(id, s, pv);
+}
+function studentDeleteBlocked(id, s, blockers, msg) {
+  const inactive = s && s.status === 'inativo';
+  const w = sheet(`${sheetHead('Exclusão não permitida')}
+    <p class="small" style="margin:0 0 12px">${esc(msg || 'Este aluno tem histórico oficial e não pode ser excluído.')}</p>
+    ${blockers && blockers.length ? `<div class="list" id="del-blockers" aria-label="Motivos do bloqueio">${blockers.map(b => `<div class="item"><div class="grow small">${esc(b.message)}</div><span class="tag">${b.count}</span></div>`).join('')}</div>` : ''}
+    <p class="muted small" style="margin:4px 0 18px">${inactive ? 'O aluno já está inativo: o histórico fica guardado e ele não aparece nas listas de ativos.' : 'Inativar tira o aluno das listas de ativos e das novas chamadas, guarda todo o histórico e dá para reativar depois em Situação.'}</p>
+    <div class="row"><button class="btn ghost grow" data-x="no">${inactive ? 'Fechar' : 'Cancelar'}</button>${inactive ? '' : '<button class="btn grow" data-x="inactivate">Inativar</button>'}</div>`);
+  w.querySelector('[data-x=no]').onclick = () => closeSheet();
+  const ia = w.querySelector('[data-x=inactivate]');
+  if (ia) ia.onclick = async () => { closeSheet(); await inactivateStudent(id); };
+}
+function studentDeleteSheet(id, s, pv, notice = '') {
+  if (!pv.allowed) return studentDeleteBlocked(id, s, pv.blockers, notice || (pv.blockers.length ? 'Este aluno tem registros oficiais que ficam no histórico:' : ''));
+  const name = (s && s.name) || '';
+  const c = pv.counts || {};
+  const rows = DEL_ROWS.filter(([k]) => c[k] > 0);
+  const kept = c.portal_accounts_preserve > 0 ? `<p class="muted xs" style="margin:6px 0 0">${plural(c.portal_accounts_preserve, 'conta de responsável continua', 'contas de responsável continuam')} no Portal, com os outros alunos vinculados.</p>` : '';
+  const w = sheet(`${sheetHead('Excluir aluno')}
+    ${notice ? `<p class="small" role="status" id="del-notice" style="margin:0 0 12px;color:var(--warn)">${esc(notice)}</p>` : ''}
+    <p class="small" style="margin:0 0 12px">O cadastro de <b>${esc(name)}</b> será apagado definitivamente. Não há presenças, graduações, avaliações nem outro histórico oficial.</p>
+    ${rows.length ? `<p class="muted xs" style="margin:0 0 4px">Também serão removidos:</p>
+      <div class="list" id="del-effects">${rows.map(([k, label, tone]) => `<div class="item" data-k="${k}"><div class="grow small">${esc(label(c[k]))}</div>${tone ? '<span class="tag warn">atenção</span>' : ''}</div>`).join('')}</div>${kept}`
+      : '<p class="muted small" id="del-effects-none" style="margin:0 0 12px">Nenhum outro registro será removido.</p>'}
+    ${c.crm_tasks_open > 0 ? `<p class="small" style="margin:6px 0 0;color:var(--warn)">${plural(c.crm_tasks_open, 'tarefa aberta deixará', 'tarefas abertas deixarão')} de aparecer para quem é responsável.</p>` : ''}
+    <form id="del-form" novalidate style="margin-top:16px">
+      <label class="field"><span>Para confirmar, digite o nome do aluno: <b>${esc(name)}</b></span>
+        <input class="input" name="confirm_name" autocomplete="off" autocapitalize="off" spellcheck="false" autofocus aria-describedby="del-err"></label>
+      <div class="err" id="del-err" role="alert"></div>
+      <div class="row" style="margin-top:14px"><button type="button" class="btn ghost grow" data-x="no">Cancelar</button>
+        <button type="submit" class="btn danger grow" id="del-ok" disabled aria-disabled="true">Excluir definitivamente</button></div>
+    </form>`);
+  const f = $('#del-form', w), inp = f.elements.namedItem('confirm_name'), ok = $('#del-ok', w), err = $('#del-err', w);
+  const matches = () => !!name && delNameKey(inp.value) === delNameKey(name);
+  inp.oninput = () => { err.textContent = ''; const m = matches(); ok.disabled = !m; ok.setAttribute('aria-disabled', String(!m)); };
+  w.querySelector('[data-x=no]').onclick = () => closeSheet();
+  let sending = false;
+  f.onsubmit = async e => {
+    e.preventDefault();
+    if (sending) return;
+    if (!matches()) { err.textContent = 'O nome digitado não confere com o cadastro.'; inp.focus(); return; }
+    sending = true; ok.disabled = true; ok.classList.add('loading');
+    try {
+      await api('DELETE', '/api/students/' + id, { preview_token: pv.preview_token });
+      w._onClose = null; closeSheet(); toast('Aluno excluído.', 'success');
+      detail = null; await refresh(); location.hash = 'alunos';
+    } catch (x) {
+      sending = false; ok.classList.remove('loading');
+      if (x.status === 401) return;
+      if (x.status === 404) { closeSheet(); toast(x.message || 'Aluno não encontrado.', 'error'); detail = null; await refresh(); location.hash = 'alunos'; return; }
+      if (x.status === 409 || x.status === 400) {
+        // Algo mudou desde a prévia (preview_stale), a prévia ficou inválida (400) ou surgiu histórico (409): nova prévia, nova confirmação.
+        const stale = x.status === 400 || (x.data && x.data.code === 'preview_stale');
+        let fresh = null; try { fresh = await api('GET', `/api/students/${id}/delete-preview`); } catch (y) { if (y.status === 401) return; }
+        if (!fresh) { ok.disabled = !matches(); err.textContent = x.message + ' Não foi possível carregar a prévia nova; tente de novo.'; return; }
+        if (!fresh.allowed) { detail = null; return studentDeleteBlocked(id, s, fresh.blockers, x.message); }
+        return studentDeleteSheet(id, s, fresh, stale ? 'Os registros deste aluno mudaram desde a prévia. Confira a lista atualizada e confirme de novo.' : x.message);
+      }
+      // 403, falha de rede e demais erros: a mensagem fica na própria folha, nada é repetido sozinho.
+      ok.disabled = !matches(); err.textContent = x.message || 'Erro inesperado.';
+    }
+  };
+}
 async function inactivateStudent(id) {
   const d = await busy(null, async () => {
     const cur = (await api('GET', '/api/students/' + id)).student;
@@ -1046,17 +1136,7 @@ const ACT = {
   'stu-filter': el => { S.ui.stuFilter = el.dataset.id; render(); },
   'alunos-tab': el => { location.hash = el.dataset.id; },
   'student-new': () => { const w = sheet(`${sheetHead('Novo aluno')}${studentForm(null)}`); w.querySelector('#stu-form').classList.remove('card'); bindStudentForm(null); },
-  'student-delete': async el => {
-    const id = el.dataset.id;
-    if (!(await confirmBox('Excluir aluno?', 'O cadastro será apagado definitivamente. Este aluno não tem presenças, graduações nem avaliações.', 'Excluir'))) return;
-    try {
-      await api('DELETE', '/api/students/' + id); toast('Aluno excluído.', 'success'); detail = null; await refresh(); location.hash = 'alunos';
-    } catch (e) {
-      // 409: o servidor encontrou histórico (por exemplo, uma chamada gravada depois que a ficha foi aberta). Nada foi apagado.
-      if (e.status === 409) { detail = null; if (await confirmBox('Exclusão não permitida', e.message, 'Inativar', false)) await inactivateStudent(id); else render(); }
-      else if (e.status !== 401) toast(e.message || 'Erro inesperado.', 'error');
-    }
-  },
+  'student-delete': el => openStudentDelete(el.dataset.id, el),
   'student-inactivate': async el => {
     if (!(await confirmBox('Inativar aluno?', 'O aluno sai das listas de ativos e das novas chamadas. Presenças, graduações e avaliações continuam guardadas, e dá para reativar depois em Situação.', 'Inativar', false))) return;
     await inactivateStudent(el.dataset.id);
