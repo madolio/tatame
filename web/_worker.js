@@ -321,7 +321,7 @@ const CRM_LOST = { preco: 'Preço', horario: 'Horário das aulas', distancia: 'D
 const DENY_ACTIONS = ['student_delete', 'student_graduation_fix', 'promotion_undo', 'lesson_update', 'lesson_delete', 'class_delete',
   'technique_create', 'technique_update', 'technique_delete', 'rules_update', 'settings_update', 'staff_create', 'staff_update', 'students_export',
   'lesson_cancel', 'agenda_holiday', 'portal_link_revoke', 'portal_account_revoke', 'journal_save', 'checkin_decide', 'crm_lead_delete', 'crm_interaction_update', 'crm_interaction_delete',
-  'crm_task_update', 'crm_task_delete', 'crm_task_done', 'crm_reports', 'crm_reports_export'];
+  'crm_task_update', 'crm_task_delete', 'crm_task_done', 'crm_reports', 'crm_reports_export', 'notice_update', 'notice_delete'];
 const TARGET_ID = { staff: AUD_ID, student: AUD_ID, lesson: AUD_ID, promotion: AUD_ID, class: AUD_ID, technique: v => typeof v === 'string' && /^\d{1,10}$/.test(v),
   rules: v => v === null, settings: AUD_ONE('academy_name', 'risk_days'), export: AUD_ONE('alunos.csv', 'crm_relatorio.csv') };
 const PROMO = { aluno: AUD_ID, tipo: AUD_ONE('grau', 'faixa'), de_faixa: AUD_ONE(...BELTS), de_graus: AUD_INT(0, 6), para_faixa: AUD_ONE(...BELTS), para_graus: AUD_INT(0, 6) };
@@ -417,7 +417,11 @@ const AUDIT_EVENTS = {
   // CRM-06: conversão. Ids, o modo (aluno novo ou já cadastrado), a etapa de onde saiu e se estava perdido; nenhum dado pessoal.
   crm_lead_converted: { target: [null], outcomes: ['ok'], detail: { lead: AUD_ID, aluno: AUD_ID, modo: AUD_ONE('novo', 'vincular'), etapa: AUD_ID, perdido: AUD_BOOL } },
   // CRM-08: exportação do relatório do CRM. Só o número de linhas e QUAIS filtros (nunca nomes, ids escolhidos ou valores).
-  crm_report_exported: { target: ['export'], outcomes: ['ok'], detail: { linhas: AUD_INT(0, 100000), todo_periodo: AUD_BOOL, filtros: AUD_LIST(AUD_ONE('responsavel', 'etapa', 'situacao'), 3) } }
+  crm_report_exported: { target: ['export'], outcomes: ['ok'], detail: { linhas: AUD_INT(0, 100000), todo_periodo: AUD_BOOL, filtros: AUD_LIST(AUD_ONE('responsavel', 'etapa', 'situacao'), 3) } },
+  // ----- Mural de avisos (migração 009). Alvo nulo (o CHECK de target_type da 003 é fechado) e o UUID em `aviso`. Título e texto nunca entram. -----
+  notice_created: { target: [null], outcomes: ['ok'], detail: { aviso: AUD_ID, publico: AUD_ONE('todos', 'alunos', 'responsaveis'), turma: AUD_BOOL, fixado: AUD_BOOL } },
+  notice_updated: { target: [null], outcomes: ['ok'], detail: { aviso: AUD_ID, campos: AUD_LIST(AUD_ONE('title', 'body', 'audience', 'class_id', 'pinned', 'starts_on', 'ends_on'), 7) } },
+  notice_deleted: { target: [null], outcomes: ['ok'], detail: { aviso: AUD_ID, estava: AUD_ONE('agendado', 'no_ar', 'encerrado') } }
 };
 // Valores da linha, já conferidos. target = [tipo, id] ou null. targetSql: id do alvo calculado no banco (técnica recém-criada).
 function auditValues(event, { actor = null, target = null, outcome = 'ok', detail = null } = {}, targetSql = false) {
@@ -725,6 +729,15 @@ async function portalRoute(req, db, path, method, body, ctx) {
     return portalJson({ ok: true }, 200, portalCookie('', 0));
   }
 
+  // ----- Mural de avisos (migração 009): só os no ar hoje, para o tipo desta conta. Projeção fechada: sem autor nem dados de equipe. -----
+  if (path === '/api/portal/notices' && method === 'GET') {
+    if (!(await hasNotices(db))) throw new HttpError(501, 'O mural de avisos ainda não está disponível nesta academia.');
+    const today = todayStr(), aud = me.kind === 'guardian' ? 'responsaveis' : 'alunos';
+    const rows = await all(db, `${NOTICE_SELECT} WHERE n.starts_on <= ? AND (n.ends_on IS NULL OR n.ends_on >= ?) AND n.audience IN ('todos', ?)
+      ORDER BY n.pinned DESC, n.starts_on DESC, n.created_at DESC LIMIT ${NOTICE_PORTAL_MAX}`, today, today, aud);
+    return json({ notices: rows.map(n => ({ id: n.id, title: n.title, body: n.body, class: noticeClass(n), pinned: !!n.pinned, starts_on: n.starts_on, ends_on: n.ends_on })) });
+  }
+
   // ----- Check-in (migração 007): o aluno SOLICITA; a presença só existe depois que a equipe confirma. -----
   // O aluno da URL é conferido contra a lista da sessão (conta própria ou responsável com vínculo ativo); outro aluno = 404.
   if ((m = path.match(/^\/api\/portal\/students\/([^/]+)\/checkin(?:\/([0-9a-f-]{36})\/cancel)?$/))) {
@@ -782,6 +795,43 @@ async function portalRoute(req, db, path, method, body, ctx) {
   }
 
   throw new HttpError(404, 'Rota não encontrada.');
+}
+
+// ---------- Mural de avisos (migração 009, docs/avisos.md) ----------
+// A equipe publica; o Portal mostra os avisos no ar para o TIPO de conta (aluno ou responsável). Não existe matrícula em turma: a
+// turma do aviso é só referência ("sobre a turma X"), nunca um filtro de quem vê. Sem a tabela, rotas 501 e telas sem o mural.
+const NOTICE_AUDIENCES = ['todos', 'alunos', 'responsaveis'], NOTICE_LIST_MAX = 200, NOTICE_PORTAL_MAX = 20;
+const NOTICE_FIELDS = ['title', 'body', 'audience', 'class_id', 'pinned', 'starts_on', 'ends_on'];
+const noticesSeen = new WeakSet();
+async function hasNotices(db) {
+  if (noticesSeen.has(db)) return true;
+  const r = await first(db, "SELECT 1 x FROM sqlite_master WHERE type = 'table' AND name = 'notices'");
+  if (r) noticesSeen.add(db);
+  return !!r;
+}
+const NOTICE_SELECT = `SELECT n.*, c.name class_name, c.weekday class_weekday, c.start_time class_start, s.name author_name
+  FROM notices n LEFT JOIN classes c ON c.id = n.class_id LEFT JOIN staff s ON s.id = n.created_by`;
+// Campo ausente no PUT = mantém o atual. Datas são dias locais da academia; sem início = hoje; fim opcional, nunca antes do início.
+async function noticeFields(db, b, ex = null) {
+  const has = k => Object.prototype.hasOwnProperty.call(b, k), pick = k => has(k) ? b[k] : ex ? ex[k] : undefined;
+  const title = str(pick('title'), { min: 2, max: 80, field: 'Título', required: true });
+  const text = str(pick('body'), { min: 1, max: 2000, field: 'Texto', required: true });
+  const audience = oneOf(pick('audience'), NOTICE_AUDIENCES, 'Público', 'todos');
+  const class_id = idOf(pick('class_id'), 'Turma');
+  if (class_id && (!ex || class_id !== ex.class_id) && !(await first(db, 'SELECT 1 x FROM classes WHERE id = ? AND active = 1', class_id))) throw new HttpError(404, 'Turma não encontrada.');
+  const pinned = flag(pick('pinned'), 'Fixar no topo', 0);
+  const starts_on = date(pick('starts_on'), 'Data de início', false, { future: true }) || (ex ? ex.starts_on : todayStr());
+  const ends_on = date(pick('ends_on'), 'Data de fim', false, { future: true });
+  if (ends_on && ends_on < starts_on) bad('A data de fim não pode ser antes da data de início.');
+  if (starts_on > addDays(todayStr(), 366) || (ends_on && ends_on > addDays(todayStr(), 366 * 2))) bad('Datas muito distantes: use até um ano para o início.');
+  return { title, body: text, audience, class_id, pinned, starts_on, ends_on };
+}
+const noticePhase = (n, today) => n.starts_on > today ? 'agendado' : n.ends_on && n.ends_on < today ? 'encerrado' : 'no_ar';
+const noticeClass = n => n.class_id && n.class_name ? { id: n.class_id, name: n.class_name, weekday: n.class_weekday, start_time: n.class_start } : null;
+function noticeOut(n, me, ownDays, today) {
+  const mine = n.created_by === me.id && Date.now() - Date.parse(n.created_at) < ownDays * 864e5;
+  return { id: n.id, title: n.title, body: n.body, audience: n.audience, class: noticeClass(n), pinned: !!n.pinned, starts_on: n.starts_on, ends_on: n.ends_on,
+    phase: noticePhase(n, today), author: n.author_name || null, created_at: n.created_at, updated_at: n.updated_at, can_edit: me.role === 'admin' || mine };
 }
 
 // ---------- Check-in pelo Portal (migração 007) ----------
@@ -2819,6 +2869,51 @@ async function route(req, env, url, ctx) {
   // Professor e administrador fazem o dia a dia: ver, cadastrar, editar, arquivar e restaurar. Exclusão definitiva: só o
   // administrador, e só de interessado NÃO convertido (o histórico de um convertido pertence à ficha do aluno; o gatilho
   // crm_leads_converted_no_delete garante o mesmo no banco). Nada aqui grava presença.
+  // ---------- mural de avisos (migração 009): professor e administrador publicam; editar e excluir = autor em até OWN_DAYS dias ou admin ----------
+  if (path === '/api/notices' || /^\/api\/notices\/[0-9a-f-]{36}$/.test(path)) {
+    if (!(await hasNotices(db))) throw new HttpError(501, 'O mural de avisos ainda não está disponível nesta instalação.');
+    const today = todayStr();
+    if (path === '/api/notices' && method === 'GET') {
+      const rows = await all(db, `${NOTICE_SELECT} ORDER BY n.pinned DESC, n.starts_on DESC, n.created_at DESC LIMIT ${NOTICE_LIST_MAX}`);
+      return json({ notices: rows.map(n => noticeOut(n, me, OWN_DAYS, today)), today });
+    }
+    if (path === '/api/notices' && method === 'POST') {
+      const o = await noticeFields(db, await body()), id = uuid();
+      const cond = o.class_id ? 'EXISTS (SELECT 1 FROM classes WHERE id = ?)' : '1 = 1', cp = o.class_id ? [o.class_id] : [];
+      const res = await db.batch([
+        audit(db, 'notice_created', { actor: me.id, detail: { aviso: id, publico: o.audience, turma: !!o.class_id, fixado: !!o.pinned } }, { where: cond, params: cp }),
+        db.prepare(`INSERT INTO notices (id, title, body, audience, class_id, pinned, starts_on, ends_on, created_by) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ${cond}`)
+          .bind(id, o.title, o.body, o.audience, o.class_id, o.pinned, o.starts_on, o.ends_on, me.id, ...cp)
+      ]);
+      if (res[1].meta?.changes !== 1) throw new HttpError(409, 'A turma escolhida não existe mais. Recarregue e tente de novo.');
+      return json({ notice: noticeOut(await first(db, `${NOTICE_SELECT} WHERE n.id = ?`, id), me, OWN_DAYS, today) }, 201);
+    }
+    const nid = path.slice('/api/notices/'.length);
+    const ex = await first(db, 'SELECT * FROM notices WHERE id = ?', nid);
+    if (!ex) throw new HttpError(404, 'Aviso não encontrado.');
+    if (method === 'PUT') {
+      await ownRecent(ex.created_by, ex.created_at, 'avisos', 'notice_update', null);
+      const b = await body(), o = await noticeFields(db, b, ex);
+      const campos = NOTICE_FIELDS.filter(k => Object.prototype.hasOwnProperty.call(b, k) && String(o[k] ?? '') !== String(ex[k] ?? ''));
+      if (!campos.length) return json({ notice: noticeOut(await first(db, `${NOTICE_SELECT} WHERE n.id = ?`, nid), me, OWN_DAYS, today) });
+      await db.batch([
+        audit(db, 'notice_updated', { actor: me.id, detail: { aviso: nid, campos } }, { where: 'EXISTS (SELECT 1 FROM notices WHERE id = ?)', params: [nid] }),
+        db.prepare(`UPDATE notices SET title = ?, body = ?, audience = ?, class_id = ?, pinned = ?, starts_on = ?, ends_on = ?, updated_at = ${nowIsoSql} WHERE id = ?`)
+          .bind(o.title, o.body, o.audience, o.class_id, o.pinned, o.starts_on, o.ends_on, nid)
+      ]);
+      return json({ notice: noticeOut(await first(db, `${NOTICE_SELECT} WHERE n.id = ?`, nid), me, OWN_DAYS, today) });
+    }
+    if (method === 'DELETE') {
+      await ownRecent(ex.created_by, ex.created_at, 'avisos', 'notice_delete', null);
+      const res = await db.batch([
+        audit(db, 'notice_deleted', { actor: me.id, detail: { aviso: nid, estava: noticePhase(ex, today) } }, { where: 'EXISTS (SELECT 1 FROM notices WHERE id = ?)', params: [nid] }),
+        db.prepare('DELETE FROM notices WHERE id = ?').bind(nid)
+      ]);
+      if (res[1].meta?.changes !== 1) throw new HttpError(404, 'Aviso não encontrado.');
+      return json({ ok: true });
+    }
+    throw new HttpError(405, 'Método não permitido.');
+  }
   if (path === '/api/crm/leads' && method === 'GET') {
     const q = url.searchParams;
     const status = oneOf(q.get('status'), ['aberto', 'convertido', 'perdido', 'todos'], 'Situação', 'aberto');

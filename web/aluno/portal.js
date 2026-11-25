@@ -81,15 +81,27 @@
   // Uma resposta que chega depois da troca de aluno ou de tela é descartada (não pinta dados de outro aluno na tela atual).
   const stale = c => c.student.id !== S.sid;
 
+  // Mural de avisos (migração 009): os no ar hoje para o tipo desta conta (aluno ou responsável). Sem a migração (501) ou com erro,
+  // a seção não aparece e o resto da tela segue normal. Texto longo: começo visível e o resto em "Ler tudo".
+  async function noticesBlock(c) {
+    let d; try { d = await c.api('GET', '/api/portal/notices'); } catch { return ''; }
+    if (!d || !d.notices || !d.notices.length) return '';
+    const body = t => t.length > 280 ? `<p>${esc(t.slice(0, 240).trimEnd())}…</p><details class="n-more"><summary>Ler tudo</summary><p>${esc(t)}</p></details>` : `<p>${esc(t)}</p>`;
+    return `<section class="card notices" aria-label="Avisos da academia"><div class="sec-head"><h2>Avisos da academia</h2></div>
+      <ul class="notice-list">${d.notices.map(n => `<li class="notice${n.pinned ? ' pinned' : ''}">
+        <b>${n.pinned ? '<span class="pill">Fixado</span> ' : ''}${esc(n.title)}</b>${body(n.body)}
+        <span class="n-meta">${n.class ? `Turma ${esc(n.class.name)} · ${WD[n.class.weekday]} ${esc(n.class.start_time)} · ` : ''}${n.ends_on ? `até ${dshort(n.ends_on)}` : `desde ${dshort(n.starts_on)}`}</span></li>`).join('')}</ul></section>`;
+  }
+
   async function homeView(c) {
-    const d = await c.api('GET', `/api/portal/students/${encodeURIComponent(c.student.id)}`);
+    const [d, nb] = await Promise.all([c.api('GET', `/api/portal/students/${encodeURIComponent(c.student.id)}`), noticesBlock(c)]);
     if (stale(c)) return null;
     const s = d.student, a = d.attendance, p = d.progress, today = d.today, nx = nextLabel(p.next);
     const lessons = d.next_lessons.map(l => `<li class="lesson">
         <div class="date-chip${l.date === today ? ' now' : ''}"><b>${dparts(l.date).day}</b><span>${WDS[dparts(l.date).wd]}</span></div>
         <div class="grow"><div class="l-top"><b>${esc(l.name)}</b><span class="time">${esc(l.start_time)}–${esc(l.end_time)}</span></div>
           <div class="l-meta">${relDay(l.date, today)}${lessonMeta(l) ? ' · ' + lessonMeta(l) : ''}</div></div></li>`).join('');
-    return `<section class="card hero">
+    return nb + `<section class="card hero">
         <div class="hero-row"><div><div class="eyebrow">Graduação atual</div><h2 class="hero-title">${esc(beltName(s.belt, s.degrees))}</h2></div>
           ${s.status === 'trancado' ? '<span class="pill warn">Matrícula trancada</span>' : ''}</div>
         ${beltBar(s.belt, s.degrees)}
@@ -234,7 +246,7 @@
   const firstName = n => esc(String(n || '').split(' ')[0]);
   async function familyView(c) {
     const seq = ++famSeq, kids = c.me.students;
-    const res = await Promise.allSettled(kids.map(k => c.api('GET', `/api/portal/students/${encodeURIComponent(k.id)}`)));
+    const [res, nb] = await Promise.all([Promise.allSettled(kids.map(k => c.api('GET', `/api/portal/students/${encodeURIComponent(k.id)}`))), noticesBlock(c)]);
     if (seq !== famSeq || route() !== 'familia') return null;
     const ok = res.map((r, i) => ({ kid: kids[i], d: r.status === 'fulfilled' && r.value.student && r.value.student.id === kids[i].id ? r.value : null, err: r.status === 'rejected' ? r.reason : null }));
     if (ok.some(x => x.err && x.err.status === 401)) return null;
@@ -275,7 +287,7 @@
         <button class="btn kid-open" data-act="open-kid" data-id="${esc(kid.id)}">Abrir portal de ${firstName(kid.name)} <span aria-hidden="true">→</span></button>
       </article>`;
     };
-    return `<section class="fam-summary">
+    return nb + `<section class="fam-summary">
         <div class="fs"><b>${kids.length}</b><span>alunos vinculados</span></div>
         <div class="fs"><b>${sum(d => d.attendance.last_30d)}</b><span>aulas da família em 30 dias</span></div>
         <div class="fs"><b>${readyN}</b><span>com critérios cumpridos</span></div>

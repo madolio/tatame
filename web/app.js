@@ -346,6 +346,7 @@ VIEWS.painel = () => {
           : '<div class="chart-empty">Avalie os alunos nas técnicas ensinadas para identificar dificuldades</div>'}</section>
     </div>
     <div class="dash-col">
+      ${avDashSection()}
       <section style="--o:2"><div class="section-title"><h2>Aptos para graduar</h2><span class="muted xs num">${ready.length}</span></div>
         <div class="list">${ready.map(s => stuRow(s, `pronto para <b style="color:var(--good)">${nextLabel(s.metrics.next)}</b>`)).join('') || '<div class="empty">Ninguém cumpre todos os critérios ainda.</div>'}</div>
         ${near.length ? `<div class="section-title sub"><h2>Quase lá</h2><span class="muted xs">75%+ dos critérios</span></div><div class="list">${near.map(s => stuRow(s, `${s.metrics.progress}% para ${nextLabel(s.metrics.next)}`)).join('')}</div>` : ''}
@@ -360,6 +361,7 @@ VIEWS.painel = () => {
   return {
     html, after() {
       crmDashLoad();   // CRM-05: tarefas da própria pessoa (web/crm.js)
+      avLoad(true);    // mural de avisos (web/avisos.js), sempre atual ao abrir o Painel
       Charts.bars($('#ch-week'), D.weekly.map(w => ({ label: sd(w.week), value: w.attendance, tip: `<b>${w.attendance} presenças</b> · ${w.unique_students} alunos · ${w.lessons} aulas<br>semana de ${sd(w.week)}` })), { empty: 'Faça a primeira chamada para ver a frequência' });
     }
   };

@@ -7,8 +7,8 @@
 //  3. Sem conexão, uma navegação cai em /offline.html (o app depende da API para mostrar dados).
 // Mudou a lista de arquivos ou a lógica? Suba VERSION: os caches antigos DA EQUIPE (tatame-pwa-*) são apagados na ativação;
 // os do portal (tatame-aluno-*) são do /aluno/sw.js e ficam.
-const VERSION = 'tatame-pwa-9';   // 3: check-in (casa) e telas do CRM; 4 a 8: CRM-04 a CRM-08; 9: integração Check-in + CRM (integracao-final)
-const SHELL = ['/', '/app.css', '/app.js', '/charts.js', '/agenda.css', '/agenda.js', '/checkin.css', '/checkin.js', '/crm.css', '/crm.js', '/pwa.css', '/pwa.js', '/offline.html', '/manifest.webmanifest',
+const VERSION = 'tatame-pwa-10';   // 3: check-in (casa) e telas do CRM; 4 a 8: CRM-04 a CRM-08; 9: integração Check-in + CRM; 10: mural de avisos
+const SHELL = ['/', '/app.css', '/app.js', '/charts.js', '/agenda.css', '/agenda.js', '/checkin.css', '/checkin.js', '/crm.css', '/crm.js', '/avisos.css', '/avisos.js', '/pwa.css', '/pwa.js', '/offline.html', '/manifest.webmanifest',
   '/icon.svg', '/icons/icon-192.png', '/icons/icon-512.png', '/icons/apple-touch-icon.png'];
 
 self.addEventListener('install', e => {

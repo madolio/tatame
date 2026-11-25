@@ -71,6 +71,8 @@ export const RULES = {
   crm_interactions: { columns: { id: 'keep', lead_id: 'keep', student_id: 'keep', kind: 'keep', body: REDACTED, occurred_at: 'keep', staff_id: 'keep', lesson_id: 'keep',
     from_stage_id: 'keep', to_stage_id: 'keep', created_at: 'keep', updated_at: 'keep', outcome: 'keep' } },
   crm_tasks: { columns: { id: 'keep', lead_id: 'keep', student_id: 'keep', title: REDACTED, notes: ifSet('notes', REDACTED), due_date: 'keep', due_time: 'keep', assignee_id: 'keep', done_at: 'keep', done_by: 'keep', created_by: 'keep', created_at: 'keep', updated_at: 'keep' } },
+  // 009 (mural de avisos): título e texto são livres e podem citar pessoas, sempre substituídos. Público, turma, datas e ids ficam.
+  notices: { columns: { id: 'keep', title: REDACTED, body: REDACTED, audience: 'keep', class_id: 'keep', pinned: 'keep', starts_on: 'keep', ends_on: 'keep', created_by: 'keep', created_at: 'keep', updated_at: 'keep' } },
   student_instructors: { columns: { id: 'keep', student_id: 'keep', staff_id: 'keep', since: 'keep', ended_at: 'keep', created_by: 'keep', created_at: 'keep' } },
   attendance: { columns: { lesson_id: 'keep', student_id: 'keep' } },
   techniques: { columns: { id: 'keep', name: 'scan', category: 'keep', min_belt: 'keep', difficulty: 'keep', description: 'scan', active: 'keep' } },

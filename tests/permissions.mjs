@@ -61,6 +61,10 @@ const stuRet = (await call(admin, 'POST', '/api/students', { name: 'Aluno Retenc
 const stuOff = (await call(admin, 'POST', '/api/students', { name: 'Aluno Inativo', start_date: ago(60), status: 'inativo' })).body.student;
 const retAdmin = (await call(admin, 'POST', `/api/students/${stuRet.id}/interactions`, { kind: 'ligacao', body: 'ligação da matriz', occurred_at: NOW, outcome: 'sem_resposta' })).body.interaction;
 
+// Mural de avisos (009): um aviso do administrador (o professor não é autor) e dois do professor (ele edita e exclui os seus).
+const noticeBy = (ck, n) => call(ck, 'POST', '/api/notices', { title: `Aviso da matriz ${n}`, body: 'Texto do aviso.' }).then(r => r.body.notice);
+const noticeAdmin = await noticeBy(admin, 1), noticeProf = await noticeBy(prof, 2), noticeProfDel = await noticeBy(prof, 3);
+
 // ---------- tabela ----------
 // esperado: 'ok' = 2xx; número = status exato. Ordem: anônimo, professor, administrador.
 // Linhas marcadas com "efeito" alteram dados; são executadas só pelo perfil que pode, por último, para não quebrar as outras.
@@ -132,6 +136,15 @@ const T = [
   ['PUT', `/api/lessons/${lessonJournal.id}/journal`, { content: 'Conteúdo da aula de teste.' }, [401, 403, 'ok']],
   // Check-in pelo portal (007): lista e decisão são da equipe; regras de autoria, duplicidade e concorrência em tests/checkin_requests.mjs.
   ['GET', '/api/checkin/requests', null, [401, 'ok', 'ok']],
+  // Mural de avisos (009): equipe lê e publica; editar e excluir = autor em até 7 dias ou administrador. Portal: só com sessão do portal.
+  ['GET', '/api/notices', null, [401, 'ok', 'ok']],
+  ['POST', '/api/notices', { title: 'Aviso novo', body: 'Texto.', audience: 'responsaveis' }, [401, 'ok', 'ok']],
+  ['PUT', `/api/notices/${noticeAdmin.id}`, { title: 'Aviso do admin editado' }, [401, 403, 'ok']],
+  ['PUT', `/api/notices/${noticeProf.id}`, { title: 'Aviso do professor editado' }, [401, 'ok', 'ok']],
+  ['DELETE', `/api/notices/${noticeAdmin.id}`, null, [401, 403, 'skip']],
+  ['DELETE', `/api/notices/${noticeProfDel.id}`, null, [401, 'ok', 'skip']],
+  ['DELETE', `/api/notices/${noticeProf.id}`, null, [401, 'skip', 'ok']],
+  ['GET', '/api/portal/notices', null, [401, 401, 401]],
   ['POST', '/api/checkin/requests/00000000-0000-4000-8000-000000000000/confirm', null, [401, 404, 404]],
   ['POST', '/api/checkin/requests/00000000-0000-4000-8000-000000000000/reject', null, [401, 404, 404]],
   ['GET', `/api/portal/students/${stu.id}/checkin`, null, [401, 401, 401]],   // só a sessão do portal (cookie da equipe não serve)

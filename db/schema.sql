@@ -562,4 +562,22 @@ INSERT OR IGNORE INTO crm_stages (id, name, position, outcome) VALUES
   ('0c7a0000-0000-4000-8000-000000000006', 'Matriculado', 90, 'ganho'),
   ('0c7a0000-0000-4000-8000-000000000007', 'Perdido', 100, 'perdido');
 
+-- ---------- Mural de avisos (migração 009, docs/avisos.md) ----------
+-- Público por TIPO de conta do Portal (aluno ou responsável); a turma é só referência informativa (não existe matrícula em turma).
+CREATE TABLE IF NOT EXISTS notices (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL CHECK (length(trim(title)) BETWEEN 2 AND 80),
+  body TEXT NOT NULL CHECK (length(trim(body)) BETWEEN 1 AND 2000),
+  audience TEXT NOT NULL DEFAULT 'todos' CHECK (audience IN ('todos', 'alunos', 'responsaveis')),
+  class_id TEXT REFERENCES classes (id) ON DELETE SET NULL,
+  pinned INTEGER NOT NULL DEFAULT 0 CHECK (pinned IN (0, 1)),
+  -- Vigência em datas LOCAIS da academia (America/Sao_Paulo): aparece no Portal de starts_on até ends_on (inclusive; sem fim = até sair).
+  starts_on TEXT NOT NULL CHECK (starts_on GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
+  ends_on TEXT CHECK (ends_on IS NULL OR (ends_on GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' AND ends_on >= starts_on)),
+  created_by TEXT REFERENCES staff (id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  updated_at TEXT
+);
+CREATE INDEX IF NOT EXISTS notices_live ON notices (starts_on, ends_on);
+
 INSERT OR IGNORE INTO settings (key, value) VALUES ('academy_name', NULL), ('setup_done', '0');
