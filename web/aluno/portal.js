@@ -432,11 +432,19 @@
     renderShell(r);
   }
 
-  function authFrame(inner) {
+  function authFrame(inner, tab = 'entrar') {
     root.innerHTML = `<div class="auth"><div class="auth-top"><div class="brand"><span class="mark" aria-hidden="true">T</span>
-        <div><b>Tatame</b><small>${esc(S.academy || 'Portal do Aluno')}</small></div></div></div>
-      <div class="auth-main">${inner}</div>
-      <p class="auth-foot">Portal do Aluno. O acesso é liberado pela academia; não há cadastro aberto.</p></div>`;
+        <div><b>Tatame</b><small>${esc(S.academy || 'Portal do Aluno')}</small></div></div>
+        <a class="auth-staff-link" href="/">Sou da academia</a></div>
+      <div class="auth-main">
+        <div class="auth-kicker">Portal do Aluno</div>
+        <div class="auth-tabs" role="tablist" aria-label="Modo de acesso">
+          <a href="#/entrar" role="tab" aria-selected="${tab === 'entrar'}" class="${tab === 'entrar' ? 'on' : ''}">Entrar</a>
+          <a href="#/ativar" role="tab" aria-selected="${tab === 'ativar'}" class="${tab === 'ativar' ? 'on' : ''}">Já tenho convite</a>
+        </div>
+        ${inner}
+      </div>
+      <p class="auth-foot">Portal do Aluno · O acesso é liberado por convite da academia; não há cadastro aberto.</p></div>`;
   }
   const noticeHtml = () => { const n = S.notice; S.notice = null; return n ? `<div class="alert ${n.kind}" role="status">${esc(n.text)}</div>` : ''; };
   const pwField = (name, label, ac, extra = '') => `<label class="field"><span>${label}</span><div class="input-wrap">
@@ -477,7 +485,7 @@
         ${pwField('confirm', 'Repita a senha', 'new-password', 'maxlength="128"')}
         <p class="hint">De 10 a 128 caracteres. Evite senhas óbvias e não use seu e-mail ou nome.</p>
         <button class="btn" type="submit">Ativar e entrar</button></form>
-      <p class="switch">Já ativou? <a class="link-btn" href="#/entrar">Entrar</a></p>`);
+      <p class="switch">Já ativou? <a class="link-btn" href="#/entrar">Entrar</a></p>`, 'ativar');
     $('#f-act').onsubmit = async e => {
       e.preventDefault(); const f = e.target;
       const email = f.email.value.trim(), code = f.code.value.trim(), password = f.password.value, confirm = f.confirm.value;
