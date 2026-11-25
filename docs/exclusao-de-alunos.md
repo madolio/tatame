@@ -1,7 +1,8 @@
 # Exclusão segura de alunos (P3-3, Política A+): interface e contrato
 
-Frontend: branch `implementacao-p3-3-frontend` (base `e7aedad`). Backend de referência: `implementacao-p3-3-backend` @ `4ce8530`
-(Gemini). A regra é do servidor; a tela só mostra o que a API devolve e nunca decide se pode ou não excluir.
+Integrado na branch `integracao-p3-3`: backend `implementacao-p3-3-backend` @ `7cb656b` (Gemini) + frontend
+`implementacao-p3-3-frontend` @ `fdbf608`, sobre `integracao-final-2` @ `e7aedad`. A regra é do servidor; a tela só mostra o
+que a API devolve e nunca decide se pode ou não excluir. Contrato final: **v2** (seção 2).
 
 ## 1. Fluxo na ficha do aluno (aba Dados, só administrador)
 
@@ -24,8 +25,9 @@ Frontend: branch `implementacao-p3-3-frontend` (base `e7aedad`). Backend de refe
 |---|---|
 | 200 | "Aluno excluído.", recarrega os dados e volta para a lista de alunos |
 | 409 `code: "preview_stale"` | busca uma prévia nova e reabre a folha com o aviso "Os registros deste aluno mudaram desde a prévia"; o nome precisa ser redigitado. **Nunca repete a exclusão sozinha** |
+| 409 `code: "preview_expired"` (prévia com mais de 10 min) | busca uma prévia nova e reabre a folha com a mensagem de expiração do servidor; nome redigitado de novo |
 | 409 sem `code` (histórico surgiu) | busca a prévia nova e mostra a folha de bloqueio com a mensagem do servidor e Inativar |
-| 400 (token inválido) | tratado como prévia desatualizada: prévia nova e nova confirmação |
+| 400 `code: "preview_required"` ou `"preview_invalid"` | tratado como prévia desatualizada: prévia nova e nova confirmação |
 | 403 | mensagem da API na própria folha; nada é apagado |
 | 404 | "Aluno não encontrado", recarrega e volta para a lista |
 | 401 | tela de login (comportamento geral do app) |
@@ -33,9 +35,10 @@ Frontend: branch `implementacao-p3-3-frontend` (base `e7aedad`). Backend de refe
 
 Se a prévia nova também falhar, a mensagem original fica na folha com um pedido para tentar de novo. Erros nunca são escondidos.
 
-## 2. Contrato usado (backend `4ce8530`)
+## 2. Contrato final (v2, backend `7cb656b`)
 
-`GET /api/students/:id/delete-preview` (só administrador; 403 com `action_denied` para professor; 404 se o aluno não existe):
+`GET /api/students/:id/delete-preview`: a autorização vem **antes** da existência (professor recebe 403 com `action_denied`
+mesmo para um id que não existe, sem enumeração); administrador com aluno inexistente recebe 404.
 
 ```json
 {
@@ -50,27 +53,60 @@ Se a prévia nova também falhar, a mensagem original fica na folha com um pedid
   "open_tasks": 0,
   "portal_accounts": { "delete": 0, "preserve": 0, "affected": [{ "id": "uuid", "kind": "student", "action": "delete", "other_active_students": 0, "sessions": 0, "invites": 0 }] },
   "referrals_to_clear": 0,
-  "preview_token": "v1.<10 contagens>.<digest>"
+  "preview_token": "v2.<student_id>.<emitido_em>.<10 contagens>.<state_hash>.<hmac>"
 }
 ```
+
+**`preview_token` v2:** `v2.<uuid do aluno>.<segundos Unix da emissão>.<10 contagens>.<32 hex do estado>.<64 hex de HMAC>`.
+
+- **Assinado:** HMAC-SHA256 com chave derivada (HKDF-SHA256) do `pass_hash` do administrador que pediu a prévia, sobre
+  `v2|<id do administrador>|<id do aluno>|<carga>`. Só serve para esse administrador e esse aluno; trocar a senha invalida os
+  tokens anteriores. A tela trata o token como opaco.
+- **Validade:** 10 minutos (`DELETE_PREVIEW_TTL_SEC = 600`); emissão até 60 s no futuro é tolerada (relógio).
+- **Estado:** o `state_hash` resume o snapshot inteiro (bloqueios, check-ins, interações, tarefas, vínculos e contas do Portal,
+  indicações, professores); as 10 contagens são conferidas de novo **dentro** do batch de exclusão.
+- **Sem dado pessoal** no token. Não vai para a auditoria (`student_deleted` guarda só contagens).
 
 Códigos de bloqueio: `attendance`, `promotions`, `skills`, `skill_history`, `grad_enrollments`, `grad_records`,
 `grad_evaluations`, `stock_movements`, `crm_converted`, `checkin_confirmed`. A tela usa `message` e `count`, nunca o código para
 montar texto, então códigos novos aparecem sem mudança na interface.
 
-`DELETE /api/students/:id` com corpo `{ "preview_token": "..." }` (também aceito em `x-delete-preview` ou `?preview_token=`).
-Estado diferente da prévia: `409 { "error", "code": "preview_stale", "requires_preview": true }`.
+`DELETE /api/students/:id` com corpo `{ "preview_token": "..." }`; **o token é obrigatório**. Ordem das verificações e respostas:
+
+| Ordem | Situação | Resposta |
+|---|---|---|
+| 1 | não é administrador | 403 (`action_denied`) |
+| 2 | corpo maior que o limite | 413 |
+| 3 | sem token | 400 `preview_required` |
+| 4 | formato inválido, outro aluno ou assinatura que não confere | 400 `preview_invalid` |
+| 5 | emitido há mais de 10 min | 409 `preview_expired` |
+| 6 | histórico oficial (bloqueio) | 409 com a mensagem do bloqueio (sem `code`) |
+| 7 | estado diferente do da prévia | 409 `preview_stale` |
+| 8 | batch não apagou (corrida): ator sem acesso / aluno sumiu / histórico novo / outro | 401 / 403 / 404 / 409 / 409 `preview_stale` |
+| — | sucesso | 200 `{ "ok": true }` |
+
+Todas as respostas `preview_*` trazem `requires_preview: true`. A exclusão (auditoria com contagens reais, limpeza explícita
+dos registros auxiliares, contas órfãs do Portal, vínculos e o aluno) é **um batch só**, condicionado ao administrador ativo, à
+ausência de histórico oficial e às contagens da prévia.
 
 Para ler o `code`, o `ApiError` do app passou a guardar o corpo da resposta de erro em `e.data` (compatível com todos os usos).
 
-## 3. Pontos do backend para revisão (não alterados aqui)
+## 3. Pendências (registradas na integração)
 
-1. **`preview_token` é opcional no `DELETE`:** sem ele, a exclusão acontece sem conferir o snapshot. A tela sempre envia; um
-   cliente antigo ou outra ferramenta não. Sugestão: exigir o token (400/409 sem ele) depois que a interface for integrada.
-2. **404 antes de 403 na prévia:** o professor consegue saber se um id de aluno existe. Baixo impacto (ids são UUID), mas a
-   ordem do `DELETE` é a inversa.
-3. `parseStudentDeleteToken(token, id)` ignora o segundo argumento; o vínculo com o aluno vem do digest comparado com a prévia
-   atual, o que basta.
+Resolvidos no backend `7cb656b`: o token passou a ser obrigatório, a prévia verifica a autorização antes da existência e o
+token ficou vinculado ao aluno (e ao administrador) por assinatura.
+
+1. **Token também aceito na URL** (`?preview_token=`) e no cabeçalho `x-delete-preview`. A tela usa só o corpo. Token em URL
+   pode ir para logs de acesso e histórico; o risco é baixo (sem dado pessoal, 10 min, vale só com a sessão e o cabeçalho CSRF
+   do mesmo administrador), mas a sugestão é aceitar **só o corpo**.
+2. **Janela entre o `state_hash` e o batch:** o hash completo é conferido antes do batch; dentro dele, só as 10 contagens.
+   Uma troca que mantenha as contagens (um check-in apagado e outro criado no mesmo instante) passaria. Impacto baixo: são
+   registros auxiliares que a exclusão removeria de qualquer forma.
+3. **Exclusão dupla na tela:** se outro administrador excluir o mesmo aluno (com registros auxiliares) entre a prévia e a
+   confirmação, a resposta é `preview_stale` e a prévia nova dá 404; a folha mostra a mensagem com "tente de novo" em vez de
+   voltar à lista. Correção pequena no frontend (tratar o 404 da prévia nova como "aluno não encontrado").
+4. A chave do HMAC deriva do `pass_hash`: quem tem leitura do banco consegue forjar um token, mas ainda precisaria da sessão do
+   administrador e do cabeçalho CSRF para usá-lo.
 
 ## 4. Testes
 
@@ -80,5 +116,5 @@ Para ler o `code`, o `ApiError` do app passou a guardar o corpo da resposta de e
   início, falha de rede e nova tentativa manual, administrador rebaixado (403 na folha), professor sem o botão e com 403 na API,
   exclusão concluída com a lista atualizada, folhas sem rolagem horizontal, nenhum erro de JavaScript.
 - `tests/e2e.mjs`: o passo de exclusão usa o fluxo novo.
-- Antes da integração, os E2E carregam o worker do backend de referência pelo git (`tests/worker_ref.mjs`, ref em
-  `TATAME_WORKER_REF`); depois, o `web/_worker.js` local.
+- Na branch integrada, os E2E usam o `web/_worker.js` local (`tests/worker_ref.mjs` só lê outro ref pelo git quando o worker
+  local não tem a prévia). Testes de API do backend: `tests/student_delete.mjs` (no `npm test`).
