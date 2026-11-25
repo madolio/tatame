@@ -17,7 +17,8 @@
     "test:e2e:exclusao": "node tests/e2e_student_delete.mjs",
     "test:e2e:acesso": "node tests/e2e_acesso.mjs",
     "test:preview": "node tests/preview_deploy.mjs && node tests/preview_flag.mjs",
-    "preview:deploy": "node tools/preview-deploy.mjs"
+    "preview:deploy": "node tools/preview-deploy.mjs",
+    "test:producao-compat": "node tests/producao_compat.mjs"
   },
   "devDependencies": {
     "playwright-core": "^1.50.0",
