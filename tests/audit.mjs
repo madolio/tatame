@@ -143,13 +143,15 @@ const E = (event, actor, tt, tid, extra = {}) => ({ event, staff_id: null, actor
   ok((await w.call('DELETE', '/api/students/' + S, undefined, { cookie: prof })).status === 403 && is(w.shape(w.last()), E('action_denied', P, 'student', S, { outcome: 'denied', detail: { acao: 'student_delete', motivo: 'requer_admin' } })), 'professor tenta excluir aluno: 403 e action_denied');
   // 6.4-D (V12): aluno com histórico não é mais excluído (409, nada apagado, nenhum student_deleted); detalhes em tests/student_delete.mjs
   n = w.count();
-  ok((await w.call('DELETE', '/api/students/' + S, undefined, { cookie: admin })).status === 409 && w.count() === n && !w.ev('student_deleted').length && w.row('SELECT count(*) n FROM students WHERE id = ?', S).n === 1,
+  const pvS = await w.call('GET', `/api/students/${S}/delete-preview`, undefined, { cookie: admin });
+  ok((await w.call('DELETE', '/api/students/' + S, { preview_token: pvS.body.preview_token }, { cookie: admin })).status === 409 && w.count() === n && !w.ev('student_deleted').length && w.row('SELECT count(*) n FROM students WHERE id = ?', S).n === 1,
     'exclusão de aluno COM histórico (6.4-D): 409, cadastro mantido e nenhum student_deleted');
   ok(L && w.row('SELECT count(*) n FROM attendance WHERE lesson_id = ?', L).n === 1, 'presença preservada (sem cascata)');
   const S0 = (await w.call('POST', '/api/students', { name: 'Cadastro Por Engano', start_date: '2025-01-10' }, { cookie: admin })).body.student.id;
   n = w.count();
-  ok((await w.call('DELETE', '/api/students/' + S0, undefined, { cookie: admin })).status === 200 && w.count() === n + 1 && is(w.shape(w.last()), E('student_deleted', A1, 'student', S0, { detail: { presencas: 0, graduacoes: 0, avaliacoes: 0 } })),
-    'exclusão de aluno SEM histórico: um student_deleted no formato da 6.4-C (contagens 0), sem dados do aluno');
+  const pvS0 = await w.call('GET', `/api/students/${S0}/delete-preview`, undefined, { cookie: admin });
+  ok((await w.call('DELETE', '/api/students/' + S0, { preview_token: pvS0.body.preview_token }, { cookie: admin })).status === 200 && w.count() === n + 1 && is(w.shape(w.last()), E('student_deleted', A1, 'student', S0, { detail: { presencas: 0, graduacoes: 0, avaliacoes: 0, checkins: 0, interacoes: 0, tarefas_abertas: 0, tarefas_concluidas: 0, portal_vinculos: 0, portal_contas: 0, portal_sessoes: 0, portal_convites: 0, indicacoes: 0, professores: 0 } })),
+    'exclusão de aluno SEM histórico: um student_deleted com contagens reais da Política A+, sem dados do aluno');
   const dump = JSON.stringify(w.rows('SELECT * FROM audit_log'));
   ok(Object.values(PII).every(v => !dump.includes(v)) && !dump.includes('Outro Apelido') && !dump.includes('90000-0000') && !dump.includes('2000-05-05') && !dump.includes('Temporário'), 'nenhum nome, apelido, telefone, e-mail, nascimento, objetivo ou observação de aluno na auditoria'); }
 
@@ -328,9 +330,10 @@ const AFTER_KEYS = 'class_id,date,start_time,end_time,modality,instructor_id,rol
   ok((await w.call('POST', '/api/staff', { name: 'Prof X', email: 'px@x.test', password: 'pedra-lisa-77', role: 'admin' }, { cookie: admin })).status === 500 && w.count() === n, 'escrita principal falha: nenhum staff_created');
   w.DB.raw.exec('DROP TRIGGER falha');
   const S = (await w.call('POST', '/api/students', { name: 'Aluno Z', start_date: '2024-01-10' }, { cookie: admin })).body.student.id;
+  const pvZ = await w.call('GET', `/api/students/${S}/delete-preview`, undefined, { cookie: admin });
   w.DB.raw.exec("CREATE TRIGGER falha BEFORE DELETE ON students BEGIN SELECT RAISE(ABORT, 'falha simulada'); END;");
   n = w.count();
-  ok((await w.call('DELETE', '/api/students/' + S, undefined, { cookie: admin })).status === 500 && w.count() === n && w.row('SELECT count(*) n FROM students WHERE id = ?', S).n === 1, 'exclusão falha: nenhum student_deleted e o aluno continua');
+  ok((await w.call('DELETE', '/api/students/' + S, { preview_token: pvZ.body.preview_token }, { cookie: admin })).status === 500 && w.count() === n && w.row('SELECT count(*) n FROM students WHERE id = ?', S).n === 1, 'exclusão falha: nenhum student_deleted e o aluno continua');
   w.DB.raw.exec('DROP TRIGGER falha'); }
 
 // ================= compatibilidade com os eventos anteriores =================

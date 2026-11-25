@@ -126,7 +126,8 @@ console.log('-- revogação e exclusão --');
   await call('POST', `/api/portal/links/${link}/revoke`, { cookie: admin });
   ok((await call('GET', `/api/portal/students/${TEO}`, { cookie: maeCk })).status === 401 && (await login('mae@x.test', PW)).status === 403, 'vínculo revogado: sessão aberta cai e o login é recusado'); }
 { const s = await stu('Caio Removido', yearsAgo(40)); const ck = (await activate('caio@x.test', (await issue(s, { kind: 'student', email: 'caio@x.test' })).code)).cookie;
-  ok((await call('DELETE', `/api/students/${s}`, { cookie: admin })).status === 200, 'equipe exclui o aluno (sem histórico)');
+  const pv = await call('GET', `/api/students/${s}/delete-preview`, { cookie: admin });
+  ok((await call('DELETE', `/api/students/${s}`, { cookie: admin, body: { preview_token: pv.body.preview_token } })).status === 200, 'equipe exclui o aluno (sem histórico)');
   ok(count('SELECT count(*) n FROM portal_links WHERE student_id = ?', s) === 0 && (await call('GET', '/api/portal/me', { cookie: ck })).status === 401, 'vínculos somem junto e a sessão da conta cai (sem vínculo)'); }
 
 // ================= erros =================

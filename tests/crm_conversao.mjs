@@ -101,7 +101,8 @@ ok((await call(ana, 'POST', `/api/crm/leads/${JU}/stage`, { stage_id: NEG })).st
   && (await call(ana, 'PUT', `/api/crm/leads/${JU}`, { name: 'Julia', phone: '11 91111-0001', source: 'site' })).status === 409 && (await call(admin, 'DELETE', `/api/crm/leads/${JU}`)).status === 409, 'não se desfaz pela API: mover, perder, editar e excluir 409');
 let threw = false; try { raw.prepare("UPDATE crm_leads SET status = 'aberto', student_id = NULL, converted_at = NULL WHERE id = ?").run(JU); } catch { threw = true; }
 ok(threw && leadRow(JU).status === 'convertido', 'nem pelo banco (gatilho de conversão definitiva)');
-r = await call(admin, 'DELETE', `/api/students/${JU_STU}`);
+const pvJu = await call(admin, 'GET', `/api/students/${JU_STU}/delete-preview`);
+r = await call(admin, 'DELETE', `/api/students/${JU_STU}`, { preview_token: pvJu.body.preview_token });
 ok(r.status === 409 && /interessado convertido/.test(r.body.error) && one('SELECT 1 x FROM students WHERE id = ?', JU_STU), 'aluno vindo da conversão não é excluído (409 claro; inativar)');
 
 console.log('-- modo vincular: aluno já cadastrado --');

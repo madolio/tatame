@@ -178,7 +178,8 @@ ok(attSnap() === ATT0 && one('SELECT count(*) n FROM students').n === STU0 && on
   'entregas não criam presença, aluno, conta ou convite do Portal');
 const cols = all("SELECT name FROM pragma_table_info('stock_movements')").map(c => c.name).join();
 ok(!/price|preco|valor|amount|pag/.test(cols) && !/price|preco|valor/.test(all("SELECT name FROM pragma_table_info('stock_variants')").map(c => c.name).join()), 'nenhum campo de preço, valor ou pagamento');
-ok((await call(admin, 'DELETE', `/api/students/${LUCAS}`)).status === 409 && one('SELECT count(*) n FROM students WHERE id = ?', LUCAS).n === 1, 'aluno que recebeu material não é excluído (409, inativar)');
+const pvLuc = await call(admin, 'GET', `/api/students/${LUCAS}/delete-preview`);
+ok((await call(admin, 'DELETE', `/api/students/${LUCAS}`, { preview_token: pvLuc.body.preview_token })).status === 409 && one('SELECT count(*) n FROM students WHERE id = ?', LUCAS).n === 1, 'aluno que recebeu material não é excluído (409, inativar)');
 
 console.log('-- inativos --');
 await call(admin, 'PUT', `/api/stock/variants/${A4.id}`, { name: 'A4', size: 'A4', min_qty: 1, active: false });
