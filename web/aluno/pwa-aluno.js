@@ -13,6 +13,20 @@
 (() => {
   'use strict';
   const root = document.documentElement;
+
+  // Ambiente de PREVIEW (preview.tatame.com.br e o *.pages.dev do projeto tatame-preview): faixa fixa no topo para nunca
+  // confundir com a produção. Decidido só pelo endereço (nenhuma variável, segredo ou chamada à API); em qualquer outro
+  // endereço, inclusive a produção, nada acontece. A versão publicada vem de /preview-version.json, gerado no deploy do preview.
+  if (/^(preview\.tatame\.com\.br|([0-9a-z-]+\.)?tatame-preview\.pages\.dev)$/i.test(location.hostname)) {
+    root.classList.add('is-preview');
+    const flag = document.createElement('div');
+    flag.className = 'preview-flag'; flag.setAttribute('role', 'note'); flag.textContent = 'PREVIEW · dados fictícios';
+    const put = () => { if (!document.querySelector('.preview-flag')) document.body.appendChild(flag); };
+    if (document.body) put(); else document.addEventListener('DOMContentLoaded', put);
+    fetch('/preview-version.json', { cache: 'no-store' }).then(r => (r.ok ? r.json() : null)).then(v => {
+      if (v && /^[0-9a-f]{7,40}$/.test(String(v.commit || ''))) flag.textContent = `PREVIEW · dados fictícios · ${String(v.commit).slice(0, 7)}`;
+    }).catch(() => {});
+  }
   const mq = window.matchMedia('(display-mode: standalone)');
   const standalone = () => mq.matches || window.navigator.standalone === true;
   const ios = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);

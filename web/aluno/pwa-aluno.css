@@ -64,3 +64,8 @@ html.pa-standalone .nav, html.pa-standalone .btn { -webkit-user-select: none; us
 .pa-net.back::before { background: var(--good, #3FB27F); }
 .pa-net.off { border-color: rgba(232,180,76,.45); }
 @media (prefers-reduced-motion: reduce) { .pa-net { transition: none; } }
+
+/* Faixa do ambiente de PREVIEW (só em preview.tatame.com.br / tatame-preview.pages.dev; ver o script). Não captura toques. */
+.preview-flag { position: fixed; top: env(safe-area-inset-top, 0px); left: 50%; transform: translateX(-50%); z-index: 2147483000;
+  pointer-events: none; background: #E8B44C; color: #111; font: 700 11px/1 system-ui, -apple-system, sans-serif; letter-spacing: .06em;
+  padding: 5px 10px; border-radius: 0 0 8px 8px; box-shadow: 0 2px 10px rgba(0,0,0,.35); white-space: nowrap; }
