@@ -148,8 +148,8 @@ const E = (event, actor, tt, tid, extra = {}) => ({ event, staff_id: null, actor
   ok(L && w.row('SELECT count(*) n FROM attendance WHERE lesson_id = ?', L).n === 1, 'presença preservada (sem cascata)');
   const S0 = (await w.call('POST', '/api/students', { name: 'Cadastro Por Engano', start_date: '2025-01-10' }, { cookie: admin })).body.student.id;
   n = w.count();
-  ok((await w.call('DELETE', '/api/students/' + S0, undefined, { cookie: admin })).status === 200 && w.count() === n + 1 && is(w.shape(w.last()), E('student_deleted', A1, 'student', S0, { detail: { presencas: 0, graduacoes: 0, avaliacoes: 0 } })),
-    'exclusão de aluno SEM histórico: um student_deleted no formato da 6.4-C (contagens 0), sem dados do aluno');
+  ok((await w.call('DELETE', '/api/students/' + S0, undefined, { cookie: admin })).status === 200 && w.count() === n + 1 && is(w.shape(w.last()), E('student_deleted', A1, 'student', S0, { detail: { presencas: 0, graduacoes: 0, avaliacoes: 0, checkins: 0, interacoes: 0, tarefas_abertas: 0, tarefas_concluidas: 0, portal_vinculos: 0, portal_contas: 0, portal_sessoes: 0, portal_convites: 0, indicacoes: 0, professores: 0 } })),
+    'exclusão de aluno SEM histórico: um student_deleted com contagens reais da Política A+, sem dados do aluno');
   const dump = JSON.stringify(w.rows('SELECT * FROM audit_log'));
   ok(Object.values(PII).every(v => !dump.includes(v)) && !dump.includes('Outro Apelido') && !dump.includes('90000-0000') && !dump.includes('2000-05-05') && !dump.includes('Temporário'), 'nenhum nome, apelido, telefone, e-mail, nascimento, objetivo ou observação de aluno na auditoria'); }
 

@@ -62,8 +62,10 @@ const del = (w, ck, id) => w.call('DELETE', '/api/students/' + id, undefined, { 
   const r = await del(w, admin, S);
   const ev = w.deleted(S);
   ok(r.status === 200 && !w.row('SELECT 1 x FROM students WHERE id = ?', S), 'aluno sem histórico: 200 e cadastro apagado');
-  ok(ev.length === 1 && ev[0].actor_id === A1 && ev[0].target_type === 'student' && ev[0].outcome === 'ok' && ev[0].staff_id === null && ev[0].detail === '{"presencas":0,"graduacoes":0,"avaliacoes":0}' && w.audits() === a0 + 1,
-    'exatamente um student_deleted (ator, alvo, resultado, formato da 6.4-C com contagens 0) e nenhum outro evento');
+  ok(ev.length === 1 && ev[0].actor_id === A1 && ev[0].target_type === 'student' && ev[0].outcome === 'ok' && ev[0].staff_id === null
+    && ev[0].detail === JSON.stringify({ presencas: 0, graduacoes: 0, avaliacoes: 0, checkins: 0, interacoes: 0, tarefas_abertas: 0, tarefas_concluidas: 0, portal_vinculos: 0, portal_contas: 0, portal_sessoes: 0, portal_convites: 0, indicacoes: 0, professores: 0 })
+    && w.audits() === a0 + 1,
+    'exatamente um student_deleted (ator, alvo, resultado, contagens reais da Política A+) e nenhum outro evento');
   const t1 = JSON.parse(w.totals());
   ok(t1[0] === t0[0] - 1 && t1.slice(1).join() === t0.slice(1).join(), 'só a linha do aluno saiu: aulas, presenças, graduações e avaliações intactas');
   ok((await del(w, admin, S)).status === 404 && w.deleted(S).length === 1, 'excluir de novo: 404, nenhum evento a mais');
@@ -196,4 +198,249 @@ const del = (w, ck, id) => w.call('DELETE', '/api/students/' + id, undefined, { 
   ok((await uiPut('inativo', prof)).status === 200 && w.row('SELECT status FROM students WHERE id = ?', S).status === 'inativo', 'professor continua podendo mudar a situação (permissões inalteradas)'); }
 
 ok(errs.filter(e => !/falha simulada/.test(e)).length === 0, 'nenhum erro inesperado no console do Worker');
-console.log('\nEXCLUSÃO DE ALUNOS (V12) OK');
+
+// ================= P3-3 (Política A+): prévia, bloqueios ampliados, limpeza explícita, Portal e concorrência =================
+console.log('\n-- Política A+ (P3-3) --');
+const TODAY = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date());
+const previewOf = (w, ck, id) => w.call('GET', `/api/students/${id}/delete-preview`, undefined, { cookie: ck });
+const delWith = (w, ck, id, token) => w.call('DELETE', `/api/students/${id}`, token ? { preview_token: token } : undefined, { cookie: ck });
+const portalCall = async (w, method, path, body, cookie = '') => {
+  const r = await W.fetch(new Request('https://t.test' + path, { method, headers: { 'content-type': 'application/json', 'x-tatame': '1', cookie, 'cf-connecting-ip': '198.51.100.77' }, body: body === undefined ? undefined : JSON.stringify(body) }), { DB: w.DB, ASSETS: { fetch: () => new Response('') } });
+  const text = await r.text(); let json = null; try { json = JSON.parse(text); } catch {}
+  return { status: r.status, body: json, cookie: ((r.headers.getSetCookie?.() || []).find(c => c.startsWith('tatame_pid=')) || '').split(';')[0] };
+};
+const activatePortal = async (w, admin, sid, kind, email, name, pw = 'portal-senha-99') => {
+  const inv = await w.call('POST', `/api/students/${sid}/portal/invite`, kind === 'student' ? { kind, email } : { kind, email, name }, { cookie: admin });
+  assert.strictEqual(inv.status, 200, 'invite ' + JSON.stringify(inv.body));
+  const code = inv.body.issued.code;
+  if (!code) return { account_id: inv.body.issued.account_id, code: null, cookie: null };
+  const act = await portalCall(w, 'POST', '/api/portal/activate', { email, code, password: pw, password_confirm: pw });
+  assert.strictEqual(act.status, 200, 'activate ' + JSON.stringify(act.body));
+  return { account_id: inv.body.issued.account_id, code, cookie: act.cookie };
+};
+
+// 1. Bloqueios ampliados: grad_enrollments, grad_records, grad_evaluations, stock_movements, crm_leads.student_id, checkin confirmed SEM presença
+{ const w = world(); const { admin, prof, A1 } = await boot(w);
+  const sys = (await w.call('POST', '/api/grad/systems', { modality: 'Jiu-jitsu', name: 'P33', levels: [{ name: 'Branca', degrees: 4 }] }, { cookie: admin })).body.system;
+  const lv = sys.levels[0];
+  const prod = (await w.call('POST', '/api/stock/products', { name: 'Kimono P33', variants: [{ name: 'A2', initial_qty: 10 }] }, { cookie: admin })).body.product_id;
+  const vA2 = (await w.call('GET', `/api/stock/products/${prod}`, undefined, { cookie: admin })).body.variants[0].id;
+  const lead = (await w.call('POST', '/api/crm/leads', { name: 'Lead Conv', phone: '11 98888-1234', source: 'site' }, { cookie: admin })).body.lead;
+
+  // 1a. grad_enrollments (+ grad_records + grad_evaluations)
+  const sGrad = await mk(w, admin, 'Aluno Grad P33');
+  const enr = (await w.call('POST', '/api/grad/enrollments', { request_id: 'req-p33-enr-01', student_id: sGrad, system_id: sys.id, level_id: lv.id, since: '2025-01-01' }, { cookie: admin })).body.enrollment;
+  await w.call('POST', '/api/grad/evaluations', { request_id: 'req-p33-ev-01', enrollment_id: enr.id, result: 'aprovado' }, { cookie: admin });
+  const pg = await previewOf(w, admin, sGrad);
+  ok(pg.status === 200 && pg.body.allowed === false && ['grad_enrollments', 'grad_records', 'grad_evaluations'].every(c => pg.body.blockers.some(b => b.code === c)), 'prévia lista grad_enrollments, grad_records e grad_evaluations como bloqueios');
+  ok((await del(w, admin, sGrad)).status === 409 && w.row('SELECT count(*) n FROM students WHERE id = ?', sGrad).n === 1, 'graduação por modalidade bloqueia exclusão (409)');
+
+  // 1b. stock_movements
+  const sStk = await mk(w, admin, 'Aluno Estoque P33');
+  await w.call('POST', '/api/stock/movements', { request_id: 'req-p33-stk-01', variant_id: vA2, kind: 'entrega', quantity: 1, student_id: sStk }, { cookie: admin });
+  const ps = await previewOf(w, admin, sStk);
+  ok(ps.body.allowed === false && ps.body.blockers.some(b => b.code === 'stock_movements') && (await del(w, admin, sStk)).status === 409, 'stock_movements bloqueia exclusão (prévia + 409)');
+
+  // 1c. crm_leads.student_id (convertido)
+  const sCrm = await mk(w, admin, 'Aluno CRM Conv');
+  await w.call('POST', `/api/crm/leads/${lead.id}/convert`, { mode: 'vincular', student_id: sCrm }, { cookie: admin });
+  const pc = await previewOf(w, admin, sCrm);
+  ok(pc.body.allowed === false && pc.body.blockers.some(b => b.code === 'crm_converted') && (await del(w, admin, sCrm)).status === 409, 'crm_leads.student_id bloqueia exclusão (prévia + 409)');
+
+  // 1d. check-in confirmed MESMO SEM presença atual em attendance
+  const sCk = await mk(w, admin, 'Aluno Checkin Confirmado');
+  w.DB.raw.prepare(`INSERT INTO checkin_requests (id, student_id, date, slot, name, start_time, end_time, status, decided_by, decided_at) VALUES (?, ?, '2025-06-10', 'c:x', 'Noite', '19:00', '20:00', 'confirmed', ?, '2025-06-10T19:00:00.000Z')`).run(crypto.randomUUID(), sCk, A1);
+  ok(w.row('SELECT count(*) n FROM attendance WHERE student_id = ?', sCk).n === 0, 'cenário: check-in confirmed sem nenhuma linha em attendance');
+  const pck = await previewOf(w, admin, sCk);
+  ok(pck.body.allowed === false && pck.body.blockers.some(b => b.code === 'checkin_confirmed') && (await del(w, admin, sCk)).status === 409 && w.row('SELECT count(*) n FROM students WHERE id = ?', sCk).n === 1,
+    'check-in confirmed sem presença bloqueia exclusão (prévia + 409)');
+
+  // 1e. Professor tentando acessar prévia -> 403 + action_denied
+  ok((await previewOf(w, prof, sCk)).status === 403 && (await previewOf(w, '', sCk)).status === 401, 'delete-preview: 403 para professor e 401 para anônimo');
+}
+
+// 2. Limpeza explícita completa, conta própria, reutilização de e-mail, prévia e auditoria real
+{ const w = world(); const { admin, A1, P } = await boot(w);
+  const S = await mk(w, admin, 'Aluna Limpeza Completa');
+  const own = await activatePortal(w, admin, S, 'student', 'reuso.propria@x.test');
+  // Reemite um convite pendente para a conta própria (além da sessão ativa já criada)
+  await w.call('POST', `/api/students/${S}/portal/invite`, { account_id: own.account_id }, { cookie: admin });
+  // Check-ins não confirmados (pending, rejected, cancelled)
+  w.DB.raw.prepare(`INSERT INTO checkin_requests (id, student_id, account_id, date, slot, name, start_time, end_time, status) VALUES (?, ?, ?, '2025-06-11', 'c:1', 'Manhã', '08:00', '09:00', 'pending')`).run(crypto.randomUUID(), S, own.account_id);
+  w.DB.raw.prepare(`INSERT INTO checkin_requests (id, student_id, account_id, date, slot, name, start_time, end_time, status, decided_by, decided_at) VALUES (?, ?, ?, '2025-06-11', 'c:2', 'Tarde', '14:00', '15:00', 'rejected', ?, '2025-06-11T14:05:00.000Z')`).run(crypto.randomUUID(), S, own.account_id, A1);
+  w.DB.raw.prepare(`INSERT INTO checkin_requests (id, student_id, account_id, date, slot, name, start_time, end_time, status, decided_at) VALUES (?, ?, ?, '2025-06-11', 'c:3', 'Noite', '19:00', '20:00', 'cancelled', '2025-06-11T18:50:00.000Z')`).run(crypto.randomUUID(), S, own.account_id);
+  // CRM: 1 interação, 1 tarefa aberta, 1 tarefa concluída, 1 lead com referred_student_id
+  await w.call('POST', `/api/students/${S}/interactions`, { kind: 'whatsapp', body: 'contato sigiloso', occurred_at: TODAY + 'T10:00' }, { cookie: admin });
+  const tOpen = (await w.call('POST', '/api/crm/tasks', { student_id: S, title: 'Tarefa aberta', due_date: TODAY, assignee_id: P }, { cookie: admin })).body.task.id;
+  const tDone = (await w.call('POST', '/api/crm/tasks', { student_id: S, title: 'Tarefa concluída', due_date: TODAY, assignee_id: P }, { cookie: admin })).body.task.id;
+  await w.call('POST', `/api/crm/tasks/${tDone}/done`, {}, { cookie: admin });
+  const leadRef = (await w.call('POST', '/api/crm/leads', { name: 'Indicado', phone: '11 97777-8888', source: 'indicacao', referred_student_id: S }, { cookie: admin })).body.lead.id;
+  // Professor responsável
+  w.DB.raw.prepare(`INSERT INTO student_instructors (id, student_id, staff_id, since, created_by) VALUES (?, ?, ?, '2025-01-01', ?)`).run(crypto.randomUUID(), S, P, A1);
+
+  const pv = await previewOf(w, admin, S);
+  ok(pv.status === 200 && pv.body.allowed === true && pv.body.blockers.length === 0
+    && pv.body.counts.checkins === 3 && pv.body.counts.crm_interactions === 1
+    && pv.body.counts.crm_tasks_open === 1 && pv.body.counts.crm_tasks_done === 1 && pv.body.open_tasks === 1
+    && pv.body.counts.portal_links === 1 && pv.body.counts.portal_accounts_delete === 1 && pv.body.counts.portal_accounts_preserve === 0
+    && pv.body.counts.portal_sessions === 1 && pv.body.counts.portal_invites === 2
+    && pv.body.counts.crm_referrals === 1 && pv.body.referrals_to_clear === 1 && pv.body.counts.student_instructors === 1
+    && !JSON.stringify(pv.body).includes('reuso.propria@x.test') && !JSON.stringify(pv.body).includes('Aluna Limpeza'),
+    'prévia retorna contagens exatas, tarefas abertas, conta do Portal afetada, indicações e sem PII');
+
+  // Token malformado -> 400
+  ok((await delWith(w, admin, S, 'token-invalido')).status === 400, 'preview_token malformado: 400');
+
+  // Estado muda entre prévia e confirmação (nova tarefa) -> 409 preview_stale exigindo nova prévia
+  const tExtra = (await w.call('POST', '/api/crm/tasks', { student_id: S, title: 'Mudou depois da prévia', due_date: TODAY, assignee_id: P }, { cookie: admin })).body.task.id;
+  const stale = await delWith(w, admin, S, pv.body.preview_token);
+  ok(stale.status === 409 && stale.body.code === 'preview_stale' && stale.body.requires_preview === true && w.row('SELECT count(*) n FROM students WHERE id = ?', S).n === 1,
+    'estado mudou após a prévia: 409 (preview_stale) exige nova prévia e nada é apagado');
+  await w.call('DELETE', `/api/crm/tasks/${tExtra}`, undefined, { cookie: admin });
+
+  // Nova prévia + exclusão confirmada
+  const pv2 = await previewOf(w, admin, S);
+  const res = await delWith(w, admin, S, pv2.body.preview_token);
+  ok(res.status === 200 && !w.row('SELECT 1 x FROM students WHERE id = ?', S), 'exclusão com prévia atual: 200 e aluno removido');
+  ok(w.row('SELECT count(*) n FROM checkin_requests WHERE student_id = ?', S).n === 0
+    && w.row('SELECT count(*) n FROM crm_interactions WHERE student_id = ?', S).n === 0
+    && w.row('SELECT count(*) n FROM crm_tasks WHERE student_id = ?', S).n === 0
+    && w.row('SELECT count(*) n FROM student_instructors WHERE student_id = ?', S).n === 0
+    && w.row('SELECT count(*) n FROM portal_links WHERE student_id = ?', S).n === 0
+    && w.row('SELECT referred_student_id FROM crm_leads WHERE id = ?', leadRef).referred_student_id === null,
+    'todos os registros auxiliares removidos e referred_student_id zerado no lead');
+  ok(w.row('SELECT count(*) n FROM portal_accounts WHERE id = ?', own.account_id).n === 0
+    && w.row('SELECT count(*) n FROM portal_sessions WHERE account_id = ?', own.account_id).n === 0
+    && w.row('SELECT count(*) n FROM portal_invites WHERE account_id = ?', own.account_id).n === 0,
+    'conta própria do Portal, sessões e convites excluídos fisicamente (sem credenciais órfãs)');
+  ok((await portalCall(w, 'GET', '/api/portal/me', undefined, own.cookie)).status === 401
+    && (await portalCall(w, 'POST', '/api/portal/login', { email: 'reuso.propria@x.test', password: 'portal-senha-99' })).status === 401,
+    'sessão antiga e login da conta excluída devolvem 401');
+  // Reutilização do e-mail em novo aluno
+  const S2 = await mk(w, admin, 'Novo Aluno Mesmo Email');
+  const reused = await activatePortal(w, admin, S2, 'student', 'reuso.propria@x.test');
+  ok(reused.account_id && reused.account_id !== own.account_id && (await portalCall(w, 'GET', '/api/portal/me', undefined, reused.cookie)).status === 200,
+    'e-mail da conta própria excluída pode ser reutilizado em novo aluno');
+  // Auditoria real e sem PII
+  const ev = w.deleted(S).pop(), det = JSON.parse(ev.detail);
+  ok(det.presencas === 0 && det.graduacoes === 0 && det.avaliacoes === 0 && det.checkins === 3 && det.interacoes === 1
+    && det.tarefas_abertas === 1 && det.tarefas_concluidas === 1 && det.portal_vinculos === 1 && det.portal_contas === 1
+    && det.portal_sessoes === 1 && det.portal_convites === 2 && det.indicacoes === 1 && det.professores === 1,
+    'auditoria student_deleted registra todas as contagens reais calculadas na transação');
+  ok(!/reuso\.propria|Aluna Limpeza|contato sigiloso|Tarefa aberta|portal-senha-99/.test(ev.detail), 'auditoria sem nome, e-mail, senha ou texto livre');
+  ok(tOpen && w.DB.raw.prepare('PRAGMA foreign_key_check').all().length === 0 && w.DB.raw.prepare('PRAGMA integrity_check').get().integrity_check === 'ok', 'foreign_key_check e integrity_check ok');
+}
+
+// 3. Responsável com 2 alunos (preserva) vs responsável com 1 aluno (exclui fisicamente + reutiliza e-mail sem ressuscitar sessão)
+{ const w = world(); const { admin } = await boot(w);
+  const f1 = await mk(w, admin, 'Filho Um'), f2 = await mk(w, admin, 'Filho Dois');
+  const mae = await activatePortal(w, admin, f1, 'guardian', 'mae.p33@x.test', 'Mãe P33');
+  await activatePortal(w, admin, f2, 'guardian', 'mae.p33@x.test', 'Mãe P33');
+  // Excluir Filho Um: mãe ainda tem Filho Dois ativo -> conta, sessão e vínculo do Filho Dois preservados
+  const pv1 = await previewOf(w, admin, f1);
+  ok(pv1.body.portal_accounts.delete === 0 && pv1.body.portal_accounts.preserve === 1 && pv1.body.counts.portal_sessions === 0,
+    'prévia com responsável de 2 filhos: conta marcada como preserve, 0 sessões a encerrar');
+  ok((await delWith(w, admin, f1, pv1.body.preview_token)).status === 200, 'exclusão do primeiro filho: 200');
+  const meAfter1 = await portalCall(w, 'GET', '/api/portal/me', undefined, mae.cookie);
+  ok(meAfter1.status === 200 && meAfter1.body.students.length === 1 && meAfter1.body.students[0].id === f2
+    && w.row('SELECT count(*) n FROM portal_accounts WHERE id = ?', mae.account_id).n === 1
+    && w.row('SELECT count(*) n FROM portal_sessions WHERE account_id = ?', mae.account_id).n === 1,
+    'responsável com outro vínculo ativo: conta, sessão e vínculo do segundo filho preservados integralmente');
+  // Agora excluir Filho Dois (último vínculo ativo da mãe): conta, sessão e convites excluídos fisicamente
+  const pv2 = await previewOf(w, admin, f2);
+  ok(pv2.body.portal_accounts.delete === 1 && pv2.body.portal_accounts.preserve === 0 && pv2.body.counts.portal_sessions === 1,
+    'prévia do último filho do responsável: conta marcada como delete');
+  ok((await delWith(w, admin, f2, pv2.body.preview_token)).status === 200, 'exclusão do último filho: 200');
+  ok(w.row('SELECT count(*) n FROM portal_accounts WHERE id = ?', mae.account_id).n === 0
+    && w.row('SELECT count(*) n FROM portal_sessions WHERE account_id = ?', mae.account_id).n === 0
+    && w.row('SELECT count(*) n FROM portal_invites WHERE account_id = ?', mae.account_id).n === 0
+    && (await portalCall(w, 'GET', '/api/portal/me', undefined, mae.cookie)).status === 401,
+    'responsável sem vínculo ativo restante: conta, sessões e convites excluídos fisicamente');
+  // Reutilizar e-mail do responsável em novo aluno: sessão antiga NÃO ressuscita
+  const f3 = await mk(w, admin, 'Filho Tres');
+  const maeNova = await activatePortal(w, admin, f3, 'guardian', 'mae.p33@x.test', 'Mãe P33');
+  ok(maeNova.account_id !== mae.account_id && (await portalCall(w, 'GET', '/api/portal/me', undefined, mae.cookie)).status === 401
+    && (await portalCall(w, 'GET', '/api/portal/me', undefined, maeNova.cookie)).status === 200,
+    'e-mail do responsável reutilizável após exclusão e sessão antiga nunca ressuscita');
+}
+
+// 4. FK desligada (PRAGMA foreign_keys = OFF): limpeza explícita não depende de ON DELETE CASCADE
+{ const w = world(); const { admin, P, A1 } = await boot(w);
+  const S = await mk(w, admin, 'Aluno Sem FK');
+  const acc = await activatePortal(w, admin, S, 'student', 'semfk@x.test');
+  w.DB.raw.prepare(`INSERT INTO checkin_requests (id, student_id, account_id, date, slot, name, start_time, end_time, status) VALUES (?, ?, ?, '2025-06-15', 'c:fk', 'Noite', '19:00', '20:00', 'pending')`).run(crypto.randomUUID(), S, acc.account_id);
+  await w.call('POST', `/api/students/${S}/interactions`, { kind: 'nota', body: 'nota sem fk', occurred_at: TODAY + 'T10:00' }, { cookie: admin });
+  await w.call('POST', '/api/crm/tasks', { student_id: S, title: 'Tarefa sem fk', due_date: TODAY, assignee_id: P }, { cookie: admin });
+  w.DB.raw.prepare(`INSERT INTO student_instructors (id, student_id, staff_id, since, created_by) VALUES (?, ?, ?, '2025-01-01', ?)`).run(crypto.randomUUID(), S, P, A1);
+  const lead = (await w.call('POST', '/api/crm/leads', { name: 'Ind FK', phone: '11 96666-5555', source: 'indicacao', referred_student_id: S }, { cookie: admin })).body.lead.id;
+  w.DB.raw.exec('PRAGMA foreign_keys = OFF');
+  const r = await del(w, admin, S);
+  w.DB.raw.exec('PRAGMA foreign_keys = ON');
+  ok(r.status === 200 && !w.row('SELECT 1 x FROM students WHERE id = ?', S)
+    && w.row('SELECT count(*) n FROM checkin_requests WHERE student_id = ?', S).n === 0
+    && w.row('SELECT count(*) n FROM crm_interactions WHERE student_id = ?', S).n === 0
+    && w.row('SELECT count(*) n FROM crm_tasks WHERE student_id = ?', S).n === 0
+    && w.row('SELECT count(*) n FROM student_instructors WHERE student_id = ?', S).n === 0
+    && w.row('SELECT count(*) n FROM portal_links WHERE student_id = ?', S).n === 0
+    && w.row('SELECT count(*) n FROM portal_accounts WHERE id = ?', acc.account_id).n === 0
+    && w.row('SELECT count(*) n FROM portal_sessions WHERE account_id = ?', acc.account_id).n === 0
+    && w.row('SELECT count(*) n FROM portal_invites WHERE account_id = ?', acc.account_id).n === 0
+    && w.row('SELECT referred_student_id FROM crm_leads WHERE id = ?', lead).referred_student_id === null
+    && w.DB.raw.prepare('PRAGMA foreign_key_check').all().length === 0
+    && w.DB.raw.prepare('PRAGMA integrity_check').get().integrity_check === 'ok',
+    'PRAGMA foreign_keys = OFF: limpeza explícita remove tudo sem depender de CASCADE e passa em foreign_key_check/integrity_check');
+}
+
+// 5. Concorrência (convite, check-in, confirmação de check-in, interação CRM, admin desativado) e rollback em falha no meio
+{ const w = world(); const { admin, A1 } = await boot(w);
+  await w.call('POST', '/api/staff', { name: 'Admin Dois', email: 'a2@x.test', password: 'kimono-azul-26', role: 'admin' }, { cookie: admin });
+  const a2 = (await w.call('POST', '/api/login', { email: 'a2@x.test', password: 'kimono-azul-26' })).session;
+  const A2 = w.row("SELECT id FROM staff WHERE email = 'a2@x.test'").id;
+
+  // 5a. Admin desativado entre a leitura e o batch -> 401, nada apagado
+  const sAdm = await mk(w, admin, 'Aluno Admin Desativado');
+  w.ctl.beforeBatch = () => w.DB.raw.prepare('UPDATE staff SET active = 0 WHERE id = ?').run(A2);
+  ok((await del(w, a2, sAdm)).status === 401 && w.row('SELECT count(*) n FROM students WHERE id = ?', sAdm).n === 1 && !w.deleted(sAdm).length,
+    'administrador desativado antes do batch: 401, aluno preservado e sem student_deleted');
+  w.DB.raw.prepare('UPDATE staff SET active = 1 WHERE id = ?').run(A2);
+
+  // 5b. Convite do Portal criado antes do batch (com preview_token -> 409 stale; sem token -> limpa conta nova)
+  const sInv = await mk(w, admin, 'Aluno Corrida Convite');
+  const pvInv = await previewOf(w, admin, sInv);
+  w.ctl.beforeBatch = async () => { await w.call('POST', `/api/students/${sInv}/portal/invite`, { kind: 'student', email: 'corrida.inv@x.test' }, { cookie: admin }); };
+  const rInv = await delWith(w, admin, sInv, pvInv.body.preview_token);
+  ok(rInv.status === 409 && rInv.body.code === 'preview_stale' && w.row('SELECT count(*) n FROM students WHERE id = ?', sInv).n === 1
+    && w.row("SELECT count(*) n FROM portal_accounts WHERE email = 'corrida.inv@x.test'").n === 1,
+    'corrida com convite do Portal (com prévia): 409 preview_stale, aluno e convite preservados');
+
+  // 5c. Check-in confirmado gravado antes do batch -> 409 bloqueio, nada apagado
+  const sConf = await mk(w, admin, 'Aluno Corrida Confirm');
+  w.ctl.beforeBatch = () => w.DB.raw.prepare(`INSERT INTO checkin_requests (id, student_id, date, slot, name, start_time, end_time, status, decided_by, decided_at) VALUES (?, ?, '2025-06-15', 'c:cf', 'Noite', '19:00', '20:00', 'confirmed', ?, '2025-06-15T19:00:00.000Z')`).run(crypto.randomUUID(), sConf, A1);
+  ok((await del(w, admin, sConf)).status === 409 && w.row('SELECT count(*) n FROM students WHERE id = ?', sConf).n === 1 && !w.deleted(sConf).length,
+    'corrida com confirmação de check-in antes do batch: 409 e nada apagado');
+
+  // 5d. Interação CRM gravada antes do batch (com prévia -> 409; sem prévia -> limpa e audita interacoes: 1)
+  const sInt = await mk(w, admin, 'Aluno Corrida CRM');
+  const pvInt = await previewOf(w, admin, sInt);
+  w.ctl.beforeBatch = async () => { await w.call('POST', `/api/students/${sInt}/interactions`, { kind: 'nota', body: 'nota paralela', occurred_at: TODAY + 'T12:00' }, { cookie: admin }); };
+  ok((await delWith(w, admin, sInt, pvInt.body.preview_token)).status === 409 && w.row('SELECT count(*) n FROM crm_interactions WHERE student_id = ?', sInt).n === 1,
+    'corrida com interação CRM (com prévia): 409 preview_stale, interação preservada');
+  ok((await del(w, admin, sInt)).status === 200 && JSON.parse(w.deleted(sInt).pop().detail).interacoes === 1,
+    'exclusão subsequente sem prévia limpa a interação e audita interacoes: 1');
+
+  // 5e. Falha simulada no meio do batch (DELETE FROM portal_accounts) -> rollback integral
+  const sFail = await mk(w, admin, 'Aluno Falha Meio Batch');
+  const fAcc = await activatePortal(w, admin, sFail, 'student', 'falha.meio@x.test');
+  w.DB.raw.exec("CREATE TRIGGER falha_portal BEFORE DELETE ON portal_accounts BEGIN SELECT RAISE(ABORT, 'falha simulada'); END;");
+  const rf = await del(w, admin, sFail);
+  w.DB.raw.exec('DROP TRIGGER falha_portal');
+  ok(rf.status === 500 && w.row('SELECT count(*) n FROM students WHERE id = ?', sFail).n === 1
+    && w.row('SELECT count(*) n FROM portal_accounts WHERE id = ?', fAcc.account_id).n === 1
+    && w.row('SELECT count(*) n FROM portal_sessions WHERE account_id = ?', fAcc.account_id).n === 1
+    && w.row('SELECT count(*) n FROM portal_invites WHERE account_id = ?', fAcc.account_id).n === 1
+    && !w.deleted(sFail).length,
+    'falha simulada no DELETE FROM portal_accounts: 500 com rollback integral (aluno, conta, sessão, convite e auditoria intactos)');
+  ok(w.DB.raw.prepare('PRAGMA foreign_key_check').all().length === 0 && w.DB.raw.prepare('PRAGMA integrity_check').get().integrity_check === 'ok', 'integridade final do banco após todos os cenários P3-3');
+}
+
+console.log('\nEXCLUSÃO DE ALUNOS (V12 + POLÍTICA A+) OK');

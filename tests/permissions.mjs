@@ -92,6 +92,7 @@ const T = [
   ['PUT', '/api/me/password', { current: 'x', password: 'senhanova123' }, [401, 400, 400]],
   ['GET', '/api/state', null, [401, 'ok', 'ok']],
   ['GET', `/api/students/${stu.id}`, null, [401, 'ok', 'ok']],
+  ['GET', `/api/students/${stu.id}/delete-preview`, null, [401, 403, 'ok']],
   ['POST', '/api/students', { name: 'Novo Aluno', start_date: ago(1), belt: 'roxa', belt_since: ago(100), imported_classes_belt: 10 }, [401, 'ok', 'ok']],
   ['PUT', `/api/students/${stu.id}`, { name: 'Aluno Base', start_date: ago(400), phone: '11 99999-0000' }, [401, 'ok', 'ok']],
   ['PUT', `/api/students/${stu.id}`, { name: 'Aluno Base', start_date: ago(400), belt_since: ago(300) }, [401, 403, 'ok']],
