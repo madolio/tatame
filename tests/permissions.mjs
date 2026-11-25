@@ -104,7 +104,12 @@ const T = [
   ['DELETE', `/api/techniques/${tech.id}`, null, [401, 403, 'skip']],
   ['PUT', '/api/rules', { rules: [{ belt: 'branca', degree_months: 3, degree_classes: 24, belt_months: 12, belt_classes: 120, curriculum_pct: 70, next_min_age: 16 }] }, [401, 403, 'ok']],
   ['PUT', '/api/settings', { academy_name: 'Academia Matriz' }, [401, 403, 'ok']],
-  ['POST', '/api/staff', { name: 'Mais Um', email: 'm@x.com', password: 'cordafina-71' }, [401, 403, 'ok']],
+  // Regra de negócio: professor cadastra PROFESSOR (papel padrão ou explícito); administrador, só o administrador cria.
+  ['POST', '/api/staff', { name: 'Mais Um', email: 'm@x.com', password: 'cordafina-71' }, [401, 'skip', 'ok']],
+  ['POST', '/api/staff', { name: 'Prof Pelo Prof', email: 'pp@x.com', password: 'cordafina-72' }, [401, 'ok', 'skip']],
+  ['POST', '/api/staff', { name: 'Prof Explicito', email: 'pe@x.com', password: 'cordafina-73', role: 'professor' }, [401, 'ok', 'skip']],
+  ['POST', '/api/staff', { name: 'Admin Pelo Prof', email: 'ap@x.com', password: 'cordafina-74', role: 'admin' }, [401, 403, 'skip']],
+  ['POST', '/api/staff', { name: 'Admin Pelo Admin', email: 'aa@x.com', password: 'cordafina-75', role: 'admin' }, [401, 'skip', 'ok']],
   ['PUT', `/api/staff/${staffId}`, { name: 'Professora Dois' }, [401, 403, 'ok']],
   ['GET', '/api/export/alunos.csv', null, [401, 403, 'ok']],
   // Portal do Aluno (P2): sessão própria (cookie tatame_pid). O cookie da EQUIPE nunca autentica no portal: professor e admin = 401.

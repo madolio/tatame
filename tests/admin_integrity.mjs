@@ -162,7 +162,15 @@ const get = (w, id) => w.row('SELECT id, name, role, belt, active, pass_hash FRO
 { const w = world(); const s = await boot(w);
   const c = await w.call('POST', '/api/staff', { name: 'Prof Dois', email: 'p2@x.test', password: 'pedra-lisa-42', role: 'professor' }, { cookie: s.a1 });
   ok(c.status === 201 && c.body.role === 'professor' && c.body.active === 1, 'criação de usuário');
-  ok((await w.call('POST', '/api/staff', { name: 'X Y', email: 'p3@x.test', password: 'pedra-lisa-42' }, { cookie: s.prof })).status === 403, 'professor não cria usuário');
+  // Regra de negócio: professor cadastra professor, nunca administrador; editar alguém da equipe continua só do administrador.
+  const pp = await w.call('POST', '/api/staff', { name: 'X Y', email: 'p3@x.test', password: 'pedra-lisa-42' }, { cookie: s.prof });
+  ok(pp.status === 201 && pp.body.role === 'professor' && get(w, pp.body.id).role === 'professor', 'professor cria professor (papel padrão)');
+  const nAdm = w.admins(), nStaff = w.row('SELECT count(*) n FROM staff').n;
+  const pa = await w.call('POST', '/api/staff', { name: 'Z W', email: 'p4@x.test', password: 'pedra-lisa-42', role: 'admin' }, { cookie: s.prof });
+  ok(pa.status === 403 && w.admins() === nAdm && w.row('SELECT count(*) n FROM staff').n === nStaff && !w.row("SELECT id FROM staff WHERE email = 'p4@x.test'"), 'professor NÃO cria administrador: 403 e nada gravado');
+  ok(w.row("SELECT count(*) n FROM audit_log WHERE event = 'action_denied' AND actor_id = ? AND outcome = 'denied' AND detail LIKE '%staff_create%' AND detail LIKE '%requer_admin%'", s.PROF).n >= 1, 'tentativa do professor de criar administrador fica na auditoria (action_denied)');
+  ok((await put(w, s.prof, pp.body.id, { name: 'X Y', role: 'admin' })).status === 403 && get(w, pp.body.id).role === 'professor', 'professor não promove ninguém (nem quem ele cadastrou)');
+  ok((await put(w, s.prof, pp.body.id, { name: 'X Y', active: 0 })).status === 403 && get(w, pp.body.id).active === 1, 'professor não desativa ninguém da equipe');
   const P2 = c.body.id;
   ok((await put(w, s.a1, P2, { name: 'Prof Dois', role: 'admin' })).status === 200 && get(w, P2).role === 'admin', 'promover a admin');
   ok((await put(w, s.a1, P2, { name: 'Prof Dois', role: 'professor' })).status === 200 && get(w, P2).role === 'professor', 'rebaixar a professor');

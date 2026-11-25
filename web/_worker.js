@@ -2748,8 +2748,10 @@ async function route(req, env, url, ctx) {
     return json({ ok: true });
   }
   if (path === '/api/staff' && method === 'POST') {
-    await admin('staff_create');
+    // Regra de negócio: professor cadastra outros PROFESSORES; criar administrador continua só do administrador. Editar, desativar e
+    // trocar senha de alguém da equipe (PUT abaixo) seguem só do administrador. O papel vem do corpo e é conferido ANTES de gravar.
     const b = await body();
+    if (oneOf(b.role, ['admin', 'professor'], 'Função', 'professor') === 'admin') await admin('staff_create');
     const email = checkEmail(b.email);
     if (await first(db, 'SELECT id FROM staff WHERE email = ?', email)) throw new HttpError(409, 'Já existe alguém da equipe com esse e-mail.');
     const { hash, salt } = await hashPassword(checkPassword(b.password, { email, name: b.name }));

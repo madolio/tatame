@@ -18,3 +18,27 @@ substituída).
   chamada (autor há menos de 7 dias, ou administrador).
 - **Onde está:** `web/_worker.js` (`checkinSlots`, `checkinWindow`, `CHECKIN_BEFORE_MIN = 30`, `checkinRequest`, rotas de
   confirmação); teste `tests/checkin_requests.mjs` (bloco "janela"). Detalhes: `docs/checkin-portal.md`.
+
+## D-002: Professor cadastra outros professores
+- **Situação:** aprovada.
+- **Data:** 24/11/2026.
+- **Origem:** regra de negócio do responsável pelo produto no pedido de consolidação (integração Check-in + CRM).
+- **Regra:**
+  1. Não existe cadastro público (inalterado: primeiro acesso só com código de ativação; Portal só por convite).
+  2. O professor cadastra alunos (já valia) e **outros professores** (`POST /api/staff` com papel `professor` ou sem papel).
+  3. Criar administrador continua só do administrador (`role: 'admin'` por um professor → 403 e `action_denied` com
+     `staff_create`/`requer_admin`, nada gravado).
+  4. Editar, desativar, promover ou trocar a senha de alguém da equipe (`PUT /api/staff/:id`) continua só do administrador.
+- **Substitui:** a regra anterior "o administrador gerencia a equipe" no item de criação (README, Perfis).
+- **Onde está:** `web/_worker.js` (`POST /api/staff`), `web/app.js` (Ajustes › Equipe e `openStaff`); testes
+  `tests/permissions.mjs` (cinco linhas de `POST /api/staff`) e `tests/admin_integrity.mjs` (bloco "regressão").
+
+## D-003: Integração Check-in + CRM (branch `integracao-final`)
+- **Situação:** aprovada (técnica).
+- **Data:** 24/11/2026.
+- **Regra:**
+  1. Migrações: `007_checkin_solicitacoes` (casa) e **`008_crm`** (renumerada da 007 provisória; nunca aplicada como 007).
+  2. Barra inferior da equipe com 7 itens (o Check-in entra; o CRM fica nas subabas de Alunos, decisão D2 do CRM).
+  3. Cache da PWA da equipe `tatame-pwa-9` (SHELL com `checkin.*` e `crm.*`); Portal segue no cache próprio (`tatame-aluno-*`).
+  4. "Isolamento entre academias" = uma instalação (Worker + banco D1) por academia. O código não é multi-inquilino (não há
+     `academy_id`); o isolamento dentro da academia (aluno x aluno, família x família no Portal) é o de `tests/portal_isolation.mjs`.
