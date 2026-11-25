@@ -99,6 +99,67 @@ hash fica em `portal_invites`), e-mail ou nome.
 Negações (`action_denied`, motivo `autoria_ou_prazo`): `portal_link_revoke` e `portal_account_revoke` (professor tentando
 revogar o que outra pessoa criou, ou o que ele criou há 7 dias ou mais).
 
+### CRM: interessados (CRM-02, migração 007 provisória)
+
+O interessado não é um tipo de alvo do `audit_log`: o `CHECK` de `target_type` (migração 003) é fechado e só se amplia
+reconstruindo a tabela. Por isso (decisão D1) os eventos do CRM têm **alvo nulo** e o UUID do interessado vai em `lead`,
+validado como UUID pelo catálogo. Nunca entram nome, telefone, e-mail, contato ou texto livre.
+
+| Evento | Alvo | `detail` |
+|---|---|---|
+| `crm_lead_created` | — | `lead`, `origem` (lista fechada), `duplicatas` (quantas possíveis duplicatas foram apontadas, até 100) |
+| `crm_lead_updated` | — | `lead`, `campos` (só os NOMES dos campos alterados, de uma lista fechada; nunca os valores) |
+| `crm_lead_archived` | — | `lead`, `arquivado` (`true` ao arquivar, `false` ao restaurar) |
+| `crm_lead_deleted` | — | `lead`, `interacoes`, `tarefas` (quantas foram apagadas junto) |
+
+Negação (`action_denied`, motivo `requer_admin`): `crm_lead_delete` (professor tentando excluir um interessado).
+
+CRM-04 (funil, perda e interações). Mesmas regras: alvo nulo, só ids e listas fechadas. O texto da interação e o detalhe
+da perda nunca entram.
+
+| Evento | Alvo | `detail` |
+|---|---|---|
+| `crm_lead_stage_moved` | — | `lead`, `de` e `para` (ids das etapas), `reaberto` (`true` quando saiu de Perdido) |
+| `crm_lead_lost` | — | `lead`, `motivo` (lista fechada), `etapa` (id da etapa de onde saiu) |
+| `crm_interaction_created` | — | `lead`, `interacao`, `tipo` (lista fechada, sem `sistema`), `aula` (se aponta para uma aula) |
+| `crm_interaction_updated` | — | `lead`, `interacao`, `campos` (só os nomes: `kind`, `body`, `occurred_at`, `lesson_id`) |
+| `crm_interaction_deleted` | — | `lead`, `interacao`, `tipo` |
+
+Negação (`action_denied`, motivo `autoria_ou_prazo`): `crm_interaction_update` e `crm_interaction_delete`. Ocorre quando o
+professor tenta mexer numa interação de outra pessoa ou registrada há 7 dias ou mais.
+
+CRM-05 (tarefas). Alvo nulo, só ids e marcadores. O título e a descrição da tarefa nunca entram.
+
+| Evento | Alvo | `detail` |
+|---|---|---|
+| `crm_task_created` | — | `tarefa`, `lead` **ou** `aluno` (a ficha), `responsavel`, `horario` (se tem horário) |
+| `crm_task_updated` | — | `tarefa`, `campos` (só os nomes: `title`, `notes`, `due_date`, `due_time`, `assignee_id`) |
+| `crm_task_done` | — | `tarefa`, `concluida` (`true` ao concluir, `false` ao reabrir) |
+| `crm_task_deleted` | — | `tarefa`, `concluida` (se estava concluída) |
+
+Negação (`action_denied`, motivo `autoria_ou_prazo`): `crm_task_update` e `crm_task_delete` (tarefa de outra pessoa ou criada
+há 7 dias ou mais) e `crm_task_done` (concluir sem ser responsável nem autor; reabrir sem ter concluído ou depois de 7 dias).
+
+CRM-06 (conversão). Alvo nulo, só ids e marcadores; nenhum dado pessoal. No modo novo, o `student_created` do aluno entra no
+mesmo batch (alvo: o aluno), com a mesma condição.
+
+| Evento | Alvo | `detail` |
+|---|---|---|
+| `crm_lead_converted` | — | `lead`, `aluno`, `modo` (`novo` ou `vincular`), `etapa` (id da etapa de onde saiu), `perdido` (se estava perdido) |
+
+CRM-07 (retenção). Contato com aluno: `crm_interaction_created`, `crm_interaction_updated` e `crm_interaction_deleted` levam `aluno`
+(no lugar de `lead`); o criado leva também `resultado` (domínio fechado) e `tarefa` (id), e a tarefa de retorno gera
+`crm_task_created` no mesmo batch. Reativação: `student_status_changed` (alvo: o aluno, `de` e `para`). Limite de risco:
+`settings_updated` com alvo `settings`/`risk_days` e `de`/`para` (números de 7 a 60); professor recebe `action_denied`
+(`settings_update`). Nenhum texto do contato entra.
+
+CRM-08 (relatórios). Ver não grava nada. Professor tentando ver ou exportar: `action_denied` (`crm_reports` ou
+`crm_reports_export`).
+
+| Evento | Alvo | `detail` |
+|---|---|---|
+| `crm_report_exported` | `export` / `crm_relatorio.csv` | `linhas`, `todo_periodo` e `filtros` (lista fechada: `responsavel`, `etapa`, `situacao`; nunca nomes ou ids escolhidos) |
+
 ## O que nunca é registrado
 
 Senha, hash, sal, token ou cookie de sessão, cookie de aparelho, código de recuperação ou de ativação; nome, apelido, e-mail,

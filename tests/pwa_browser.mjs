@@ -18,8 +18,14 @@ const SHOTS = path.join(os.tmpdir(), 'tatame-pwa-shots'); fs.rmSync(SHOTS, { rec
 const DB = makeD1(); DB.load(path.join(ROOT, 'db/schema.sql')); DB.load(path.join(ROOT, 'db/seed_tecnicas.sql'));
 const SETUP = generateCode(); DB.raw.exec(buildSetupSql(SETUP));
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
+// Atualização do app: com swVersion definido, o /sw.js sai com outra VERSION (uma "nova versão" publicada).
+const CUR = fs.readFileSync(path.join(WEB, 'sw.js'), 'utf8').match(/const VERSION = '([^']+)'/)[1];
+const NEXT = CUR.replace(/\d+$/, n => String(Number(n) + 1));
+let swVersion = null;
 const env = { DB, ASSETS: { fetch: async req => { const u = new URL(req.url); const f = path.join(WEB, u.pathname === '/' ? 'index.html' : u.pathname);
-  return fs.existsSync(f) && fs.statSync(f).isFile() && !f.endsWith('_worker.js') ? new Response(fs.readFileSync(f), { headers: { 'content-type': TYPES[path.extname(f)] || 'application/octet-stream' } }) : new Response('nf', { status: 404 }); } } };
+  if (!(fs.existsSync(f) && fs.statSync(f).isFile() && !f.endsWith('_worker.js'))) return new Response('nf', { status: 404 });
+  let body = fs.readFileSync(f); if (u.pathname === '/sw.js' && swVersion) body = body.toString().replace(CUR, swVersion);
+  return new Response(body, { headers: { 'content-type': TYPES[path.extname(f)] || 'application/octet-stream' } }); } } };
 
 let apiHits = 0;
 const server = http.createServer(async (req, res) => {
@@ -153,6 +159,30 @@ await step('celular deitado (844x390): sem rolagem lateral', async () => {
   await page.setViewportSize({ width: 844, height: 390 }); await page.click('.nav a[data-tab=painel]'); await page.waitForTimeout(300);
   await noHScroll(); await shot('deitado');
   await page.setViewportSize({ width: 390, height: 844 });
+});
+
+await step(`atualização (${CUR} → ${NEXT}): "Atualizar" recarrega uma vez, o cache antigo sai e a navegação continua, com Interessados`, async () => {
+  await page.click('.nav a[data-tab=alunos]'); await page.waitForSelector('#stu-list');
+  swVersion = NEXT;
+  await page.evaluate(() => navigator.serviceWorker.getRegistration('/').then(r => r.update()));
+  await page.waitForSelector('.pwa-update.on', { timeout: 10000 }); await page.waitForTimeout(400); await shot('aviso-atualizacao');
+  let loads = 0; const onLoad = () => { loads++; }; page.on('load', onLoad);
+  await page.click('.pwa-update button:has-text("Atualizar")'); await page.waitForSelector('#main h1'); await page.waitForTimeout(2500);
+  page.off('load', onLoad);
+  assert.equal(loads, 1, 'recargas: ' + loads);
+  const keys = await page.evaluate(() => caches.keys());
+  assert.ok(keys.includes(NEXT) && !keys.includes(CUR), 'caches depois da atualização: ' + keys.join(','));
+  const cached = await page.evaluate(async v => (await (await caches.open(v)).keys()).map(r => new URL(r.url).pathname), NEXT);
+  for (const f of ['/crm.js', '/crm.css', '/app.js', '/agenda.js']) assert.ok(cached.includes(f), f + ' fora do pré-cache da versão nova');
+  await page.click('.nav a[data-tab=alunos]'); await page.waitForSelector('#stu-list');
+  await page.click('[data-act=alunos-tab][data-id=interessados]');
+  await page.waitForSelector('#crm-results[aria-busy="false"] .card.empty b:has-text("Nenhum interessado em aberto")');
+  await noHScroll();
+  const fs_ = await page.$$eval('#main input, #main select', els => els.map(e => parseFloat(getComputedStyle(e).fontSize)));
+  assert.ok(fs_.length === 4 && fs_.every(s => s >= 16), 'busca e filtros dos interessados: ' + fs_.join(','));
+  await page.waitForTimeout(600); await shot('interessados-depois-da-atualizacao');   // depois da animação de entrada da tela
+  await page.click('[data-act=alunos-tab][data-id=acompanhamento]'); await page.waitForSelector('#crm-tk-results[aria-busy=false] .crm-tk-empty');
+  await page.click('.nav a[data-tab=aulas]'); await page.waitForSelector('#main h1:has-text("Agenda")');
 });
 
 await step('nenhum erro de JavaScript ou de CSP no console', async () => { assert.deepEqual(errors, []); });

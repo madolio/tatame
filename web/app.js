@@ -198,6 +198,12 @@ function renderReset(msg = '') {
 // =====================================================================
 const TABS = [['painel', 'Painel', 'home'], ['alunos', 'Alunos', 'users'], ['checkin', 'Check-in', 'check'], ['aulas', 'Agenda', 'calendar'], ['diario', 'Diário', 'edit'], ['tecnicas', 'Técnicas', 'book'], ['ajustes', 'Ajustes', 'gear']];
 const route = () => (location.hash.replace('#', '') || 'painel').split('/');
+// Alunos tem subabas (CRM, decisão D2 em docs/crm.md), cada uma com o próprio endereço: #alunos, #interessados e
+// #acompanhamento. As telas do CRM estão em web/crm.js; o CRM não acrescenta item à barra inferior
+// (são 7 itens desde a integração com o Check-in: grid de 7 colunas em app.css).
+const ALUNOS_TABS = [['alunos', 'Alunos'], ['interessados', 'Interessados'], ['acompanhamento', 'Acompanhamento']];
+const ALUNOS_ROUTES = ['aluno', 'interessados', 'interessado', 'acompanhamento'];
+const alunosTabs = cur => `<div class="tabs" role="tablist" aria-label="Alunos e interessados">${ALUNOS_TABS.map(([k, l]) => `<button data-act="alunos-tab" data-id="${k}" class="${cur === k ? 'on' : ''}" role="tab" aria-selected="${cur === k}">${l}</button>`).join('')}</div>`;
 // Desktop: sidebar com marca, navegação e conta. Mobile: só a navegação, como barra inferior.
 function renderShell() {
   $('#root').innerHTML = `<div class="shell"><aside class="side">
@@ -208,7 +214,7 @@ function renderShell() {
 }
 let lastRoute = '';
 function renderSide(r) {
-  $$('.nav a').forEach(a => { const on = a.dataset.tab === r || (r === 'aluno' && a.dataset.tab === 'alunos'); a.classList.toggle('on', on); if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+  $$('.nav a').forEach(a => { const on = a.dataset.tab === r || (ALUNOS_ROUTES.includes(r) && a.dataset.tab === 'alunos'); a.classList.toggle('on', on); if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
   const due = S.dashboard.todays.filter(c => !c.lesson).length;
   $('[data-count=alunos]').textContent = S.students.filter(s => s.status === 'ativo').length;
   const dc = $('[data-count=aulas]'); dc.textContent = due || ''; dc.classList.toggle('due', due > 0); dc.title = due ? `${due} chamada${due > 1 ? 's' : ''} pendente${due > 1 ? 's' : ''} hoje` : '';
@@ -324,10 +330,11 @@ VIEWS.painel = () => {
     <span><b>${n1(K.avg_per_lesson_30d)}</b> alunos por aula em 30 dias, ${K.lessons_30d} aulas</span>
     <span class="br" aria-hidden="true"></span>
     <a href="#alunos" data-act="filter-ready"><b${K.ready ? ' class="good"' : ''}>${K.ready}</b> aptos a graduar</a>
-    <a href="#alunos" data-act="filter-risk"><b${K.at_risk ? ' class="warn"' : ''}>${K.at_risk}</b> sem treinar há 14+ dias</a>
+    <a href="#alunos" data-act="filter-risk"><b${K.at_risk ? ' class="warn"' : ''}>${K.at_risk}</b> sem treinar há ${crmRiskDays()}+ dias</a>
   </p>
   <div class="dash">
     <div class="dash-col">
+      ${crmDashSection()}
       ${others.length ? `<section style="--o:1"><div class="section-title"><h2>${nx ? 'Outras aulas de hoje' : 'Aulas de hoje'}</h2><a class="link" href="#aulas">Horários</a></div><div class="list">${others.map(c => slotRow(c)).join('')}</div></section>` : ''}
       <section style="--o:3"><div class="section-title"><h2>Presenças por semana</h2><span class="muted xs">12 semanas</span></div><div id="ch-week"></div></section>
       <section style="--o:5"><div class="section-title"><h2>Horários mais cheios</h2><span class="muted xs">média de alunos · 8 semanas</span></div>
@@ -342,8 +349,8 @@ VIEWS.painel = () => {
       <section style="--o:2"><div class="section-title"><h2>Aptos para graduar</h2><span class="muted xs num">${ready.length}</span></div>
         <div class="list">${ready.map(s => stuRow(s, `pronto para <b style="color:var(--good)">${nextLabel(s.metrics.next)}</b>`)).join('') || '<div class="empty">Ninguém cumpre todos os critérios ainda.</div>'}</div>
         ${near.length ? `<div class="section-title sub"><h2>Quase lá</h2><span class="muted xs">75%+ dos critérios</span></div><div class="list">${near.map(s => stuRow(s, `${s.metrics.progress}% para ${nextLabel(s.metrics.next)}`)).join('')}</div>` : ''}
-        <div class="section-title sub"><h2>Sem treinar há 14+ dias</h2><span class="muted xs num">${risk.length}</span></div>
-        <div class="list">${risk.slice(0, 10).map(s => stuRow(s, `<span style="color:var(--warn)">${s.metrics.last_attendance ? `última aula ${ago(s.metrics.last_attendance)}` : 'ainda não treinou'}</span>`)).join('') || '<div class="empty">Todos os ativos treinaram nas últimas duas semanas.</div>'}</div></section>
+        <div class="section-title sub"><h2>Sem treinar há ${crmRiskDays()}+ dias</h2><span class="muted xs num">${risk.length}</span></div>
+        <div class="list">${risk.slice(0, 10).map(s => stuRow(s, `<span style="color:var(--warn)">${s.metrics.last_attendance ? `última aula ${ago(s.metrics.last_attendance)}` : 'ainda não treinou'}</span>`)).join('') || `<div class="empty">Todos os ativos treinaram nos últimos ${crmRiskDays()} dias.</div>`}</div></section>
       <section style="--o:4"><div class="section-title"><h2>Alunos por faixa</h2><span class="muted xs">ativos</span></div>
         ${D.belts.length ? `<div class="belt-dist" role="img" aria-label="Distribuição de alunos ativos por faixa">${D.belts.map(b => `<i style="flex:${b.count};background:${BELT_HEX[b.belt]}" title="${cap(b.belt)}: ${b.count}"></i>`).join('')}</div>
           <div class="belt-legend">${D.belts.map(b => `<div class="row">${belt(b.belt)}<span class="grow small">${cap(b.belt)}</span><span class="num small">${b.count}</span><span class="num xs muted">${Math.round(pct(b.count, beltTotal))}%</span></div>`).join('')}</div>`
@@ -352,6 +359,7 @@ VIEWS.painel = () => {
   </div>`;
   return {
     html, after() {
+      crmDashLoad();   // CRM-05: tarefas da própria pessoa (web/crm.js)
       Charts.bars($('#ch-week'), D.weekly.map(w => ({ label: sd(w.week), value: w.attendance, tip: `<b>${w.attendance} presenças</b> · ${w.unique_students} alunos · ${w.lessons} aulas<br>semana de ${sd(w.week)}` })), { empty: 'Faça a primeira chamada para ver a frequência' });
     }
   };
@@ -388,13 +396,14 @@ VIEWS.alunos = () => {
   return {
     html: `<div class="top"><div><h1>Alunos</h1><div class="sub">${counts.ativos} ativos · ${counts.todos} cadastrados</div></div>
       <div class="row">${isAdmin() ? `<a class="icon-btn" href="/api/export/alunos.csv" download aria-label="Exportar planilha" title="Exportar CSV">${I('download', 18)}</a>` : ''}<button class="btn ghost sm" data-act="student-new">${I('plus', 15)} Novo aluno</button></div></div>
+    ${alunosTabs('alunos')}<div class="tab-body">
     <div class="toolbar">
       <div class="chips">${[['ativos', 'Ativos'], ['aptos', 'Aptos a graduar'], ['risco', 'Sem treinar 14+ dias'], ['inativos', 'Trancados/inativos'], ['todos', 'Todos']].map(([k, l]) => `<button class="chip ${f === k ? 'on' : ''}" data-act="stu-filter" data-id="${k}">${l} <span class="muted">${counts[k]}</span></button>`).join('')}</div>
       <div class="toolbar-r"><label class="search">${I('search', 15)}<input class="input" id="stu-q" placeholder="Buscar por nome ou apelido" value="${esc(S.ui.q)}" aria-label="Buscar aluno"></label>
         <select class="input" id="stu-belt" aria-label="Filtrar por faixa"><option value="">Todas as faixas</option>${BELTS.map(b => `<option value="${b}" ${S.ui.stuBelt === b ? 'selected' : ''}>${cap(b)}</option>`).join('')}</select></div>
     </div>
     <div class="thead"><span>Aluno</span><span>Faixa</span><span>Frequência</span><span>Última aula</span><span>Próxima graduação</span></div>
-    <div class="list" id="stu-list">${list.map(stuTableRow).join('') || `<div class="empty"><b>${S.students.length ? 'Nenhum aluno nesse filtro' : 'Nenhum aluno cadastrado'}</b>${S.students.length ? '' : 'Cadastre os alunos com faixa, graus e data da última graduação.'}</div>`}</div>`,
+    <div class="list" id="stu-list">${list.map(stuTableRow).join('') || `<div class="empty"><b>${S.students.length ? 'Nenhum aluno nesse filtro' : 'Nenhum aluno cadastrado'}</b>${S.students.length ? '' : 'Cadastre os alunos com faixa, graus e data da última graduação.'}</div>`}</div></div>`,
     after() {
       const qi = $('#stu-q');
       qi.oninput = () => { S.ui.q = qi.value; const pos = qi.selectionStart; render(); const n = $('#stu-q'); n.focus(); n.setSelectionRange(pos, pos); };
@@ -455,6 +464,8 @@ VIEWS.aluno = id => {
       ${fav.length ? `<div class="card"><h3>Horários que mais frequenta</h3>${fav.slice(0, 4).map(([k, v]) => `<div class="macro"><span class="small">${esc(k)}</span><span class="small num">${v}</span><div class="bar thin"><i style="width:${pct(v, fav[0][1])}%"></i></div></div>`).join('')}</div>` : ''}
       <div class="section-title"><h2>Aulas</h2><span class="muted xs">${m.classes_total} no total</span></div>
       <div class="list">${lessons.map(l => `<button class="item" data-act="lesson-open" data-id="${l.id}"><div class="grow"><b class="small">${sd(l.date)} · ${l.start_time}</b><div class="muted xs">${esc(l.class_name || 'Aula avulsa')}${l.title ? ` · ${esc(l.title)}` : ''}</div></div>${I('right', 15)}</button>`).join('') || '<div class="empty">Nenhuma presença registrada.</div>'}</div>`;
+  } else if (tab === 'acompanhamento') {
+    body = crmStudentTasks(s, detail.crm_lead);   // CRM (web/crm.js): tarefas e histórico comercial, separados das presenças
   } else if (tab === 'portal') {
     body = portalPanel(s);
   } else {
@@ -472,7 +483,7 @@ VIEWS.aluno = id => {
       <div class="stat"><div class="stat-label">Frequência</div><div class="stat-value">${n1(m.weekly_avg)}<small>aulas/sem</small></div><div class="delta ${m.at_risk ? 'down' : ''}">${m.classes_last_30d} em 30 dias · última ${ago(m.last_attendance)}</div></div>
       <div class="stat"><div class="stat-label">No sistema</div><div class="stat-value">${m.classes_total}<small>aulas</small></div><div class="delta">${n1(m.mat_hours)} h de tatame${s.imported_classes_belt ? ` · +${s.imported_classes_belt} antes` : ''}</div></div>
     </div>
-    <div class="tabs" role="tablist">${[['graduacao', 'Graduação'], ['tecnicas', 'Técnicas'], ['presencas', 'Presenças'], ['dados', 'Dados'], ['portal', 'Portal']].map(([k, l]) => `<button data-act="detail-tab" data-id="${k}" class="${tab === k ? 'on' : ''}" role="tab" aria-selected="${tab === k}">${l}</button>`).join('')}</div>
+    <div class="tabs" role="tablist">${[['graduacao', 'Graduação'], ['tecnicas', 'Técnicas'], ['presencas', 'Presenças'], ['acompanhamento', 'Acompanhamento'], ['dados', 'Dados'], ['portal', 'Portal']].map(([k, l]) => `<button data-act="detail-tab" data-id="${k}" class="${tab === k ? 'on' : ''}" role="tab" aria-selected="${tab === k}">${l}</button>`).join('')}</div>
     <div class="tab-body">${body}</div>`,
     after() {
       if (tab === 'presencas') Charts.bars($('#ch-stu'), weekly.map(w => ({ label: sd(w.week), value: w.count, tip: `<b>${w.count} aula${w.count === 1 ? '' : 's'}</b> · semana de ${sd(w.week)}` })), { empty: 'Ainda sem presenças' });
@@ -790,7 +801,7 @@ VIEWS.ajustes = () => {
     <div class="section-title"><h2>Níveis calculados</h2></div>
     <div class="card small"><b>Experiência</b> (aulas registradas + meses de experiência anterior × 8): ${S.labels.experience.map(([n, l]) => `${l} ${n}+`).join(' · ')}<hr class="sep">
       <b>Aprendizado</b> (média do nível 0–5 nas técnicas do currículo até a faixa do aluno): ${S.labels.learning.map(([n, l]) => `${l} ${n}%+`).join(' · ')}<hr class="sep">
-      <b>Dificuldade do aluno</b>: técnica vista em 2 ou mais aulas e ainda com nível 2 ou menos. <b>Sem treinar</b>: aluno ativo sem presença há 14 dias ou mais.</div>
+      <b>Dificuldade do aluno</b>: técnica vista em 2 ou mais aulas e ainda com nível 2 ou menos. <b>Sem treinar</b>: aluno ativo sem presença há ${crmRiskDays()} dias ou mais (limite em Alunos › Acompanhamento › Retenção).</div>
     ${adm ? `<div class="section-title"><h2>Equipe</h2><button class="link" data-act="staff-edit">+ Adicionar</button></div>
       <div class="list">${S.staff.map(p => `<button class="item" data-act="staff-edit" data-id="${p.id}" style="${p.active ? '' : 'opacity:.5'}"><div class="avatar">${esc(initials(p.name))}</div><div class="grow"><b class="small">${esc(p.name)}</b><div class="muted xs">${esc(p.email || '')} · ${p.role === 'admin' ? 'Administrador' : 'Professor'}${p.active ? '' : ' · sem acesso'}</div></div>${p.belt ? belt(p.belt) : ''}</button>`).join('')}</div>` : ''}
     <div class="section-title"><h2>Minha conta</h2></div>
@@ -1017,6 +1028,7 @@ const ACT = {
   'filter-ready': () => { S.ui.stuFilter = 'aptos'; },
   'filter-risk': () => { S.ui.stuFilter = 'risco'; },
   'stu-filter': el => { S.ui.stuFilter = el.dataset.id; render(); },
+  'alunos-tab': el => { location.hash = el.dataset.id; },
   'student-new': () => { const w = sheet(`${sheetHead('Novo aluno')}${studentForm(null)}`); w.querySelector('#stu-form').classList.remove('card'); bindStudentForm(null); },
   'student-delete': async el => {
     const id = el.dataset.id;
@@ -1103,6 +1115,7 @@ document.addEventListener('click', e => {
 });
 window.addEventListener('hashchange', () => {
   closeSheet();
+  crmOnNav();   // CRM-05: tarefas voltam do servidor ao trocar de tela (web/crm.js)
   const [r, id] = route();
   if (r === 'aluno' && (!detail || detail.student.id !== id)) { S.ui.detailTab = 'graduacao'; detail = null; }
   if (r === 'aulas') lessonsCache = null;

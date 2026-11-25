@@ -38,6 +38,28 @@ DB.raw.prepare("UPDATE lessons SET created_at = ? WHERE id = ?").run(new Date(Da
 const promoByAdmin = (await call(admin, 'POST', `/api/students/${stu.id}/promote`, { kind: 'grau', override: true })).body.promotions[0];
 const promoByProf = (await call(prof, 'POST', `/api/students/${stuProf.id}/promote`, { kind: 'grau', override: true })).body.promotions[0];
 const tech = (await call(admin, 'POST', '/api/techniques', { name: 'Técnica da matriz', category: 'Guarda' })).body;
+const lead = (await call(admin, 'POST', '/api/crm/leads', { name: 'Lead Base', phone: '11 97777-0000', source: 'whatsapp' })).body.lead;   // CRM-02
+const leadDel = (await call(admin, 'POST', '/api/crm/leads', { name: 'Lead Para Excluir', email: 'excluir@x.com', source: 'site' })).body.lead;
+// CRM-04: funil e interações. NOW = data e hora locais da academia (como o campo datetime-local da tela).
+const NOW = (p => `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}`)(Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', hourCycle: 'h23',
+  year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }).formatToParts(new Date(Date.now() - 60e3)).map(x => [x.type, x.value])));
+const STG = n => `0c7a0000-0000-4000-8000-00000000000${n}`;
+const leadMove = (await call(admin, 'POST', '/api/crm/leads', { name: 'Lead Funil', phone: '11 97777-1111', source: 'site' })).body.lead;
+const leadLose = (await call(admin, 'POST', '/api/crm/leads', { name: 'Lead Perda', phone: '11 97777-2222', source: 'site' })).body.lead;
+const noteByAdmin = n => call(admin, 'POST', `/api/crm/leads/${leadMove.id}/interactions`, { kind: 'nota', body: `nota da matriz ${n}`, occurred_at: NOW }).then(r => r.body.interaction);
+const intAdmin = await noteByAdmin(1), intAdmin2 = await noteByAdmin(2);
+// CRM-05: tarefas. Do administrador para a Professora Dois (o professor da matriz não é autor nem responsável) e uma para o professor.
+const TODAY = NOW.slice(0, 10), profId = (await call(admin, 'GET', '/api/state')).body.staff.find(s => s.email === 'prof@x.com').id;
+const taskBy = (assignee, n) => call(admin, 'POST', '/api/crm/tasks', { student_id: stu.id, title: `tarefa da matriz ${n}`, due_date: TODAY, assignee_id: assignee }).then(r => r.body.task);
+const taskAdmin = await taskBy(staffId, 1), taskAdmin2 = await taskBy(staffId, 2), taskProf = await taskBy(profId, 3);
+// CRM-06: conversão. Um interessado para o professor converter (aluno novo) e outro para o admin vincular a um aluno existente.
+const leadConvP = (await call(admin, 'POST', '/api/crm/leads', { name: 'Lead Conversao Prof', phone: '11 97777-3333', source: 'site' })).body.lead;
+const leadConvA = (await call(admin, 'POST', '/api/crm/leads', { name: 'Lead Conversao Admin', phone: '11 97777-4444', source: 'site' })).body.lead;
+const stuConv = (await call(admin, 'POST', '/api/students', { name: 'Aluno Para Vincular', start_date: ago(10) })).body.student;
+// CRM-07: retenção. Um contato do administrador com um aluno (o professor não é autor) e um aluno inativo para reativar.
+const stuRet = (await call(admin, 'POST', '/api/students', { name: 'Aluno Retencao', start_date: ago(30) })).body.student;
+const stuOff = (await call(admin, 'POST', '/api/students', { name: 'Aluno Inativo', start_date: ago(60), status: 'inativo' })).body.student;
+const retAdmin = (await call(admin, 'POST', `/api/students/${stuRet.id}/interactions`, { kind: 'ligacao', body: 'ligação da matriz', occurred_at: NOW, outcome: 'sem_resposta' })).body.interaction;
 
 // ---------- tabela ----------
 // esperado: 'ok' = 2xx; número = status exato. Ordem: anônimo, professor, administrador.
@@ -113,6 +135,65 @@ const T = [
   ['POST', `/api/students/${stu.id}/portal/invite`, { kind: 'outro' }, [401, 400, 400]],
   ['POST', '/api/portal/links/00000000-0000-4000-8000-000000000000/revoke', null, [401, 404, 404]],
   ['POST', '/api/portal/accounts/00000000-0000-4000-8000-000000000000/revoke', null, [401, 404, 404]],
+  // CRM (CRM-02): professor e administrador no dia a dia; exclusão definitiva só do administrador (e só sem conversão).
+  ['GET', '/api/crm/leads', null, [401, 'ok', 'ok']],
+  ['GET', '/api/crm/leads?limit=101', null, [401, 400, 400]],
+  ['POST', '/api/crm/leads', { name: 'Interessado Matriz', phone: '11 98888-1111', source: 'site' }, [401, 'ok', 'ok']],
+  ['POST', '/api/crm/leads', { name: 'Sem Contato', source: 'site' }, [401, 400, 400]],
+  ['GET', '/api/crm/duplicates', null, [401, 'ok', 'ok']],
+  ['GET', `/api/crm/leads/${lead.id}`, null, [401, 'ok', 'ok']],
+  ['PUT', `/api/crm/leads/${lead.id}`, { name: 'Lead Base', phone: '11 97777-0000', source: 'instagram' }, [401, 'ok', 'ok']],
+  ['POST', `/api/crm/leads/${lead.id}/archive`, null, [401, 'ok', 'skip']],
+  ['POST', `/api/crm/leads/${lead.id}/archive`, { archived: false }, [401, 'skip', 'ok']],
+  ['DELETE', '/api/crm/leads/00000000-0000-4000-8000-000000000000', null, [401, 403, 404]],
+  ['DELETE', `/api/crm/leads/${leadDel.id}`, null, [401, 403, 'ok']],
+  // CRM-04: funil, perda e interações no dia a dia dos dois perfis. Interação de outra pessoa: o professor recebe 403 (autoria
+  // e prazo de 7 dias), o administrador altera. Movimentações automáticas ('sistema') não têm rota de edição.
+  ['GET', '/api/crm/funnel', null, [401, 'ok', 'ok']],
+  ['GET', '/api/crm/funnel?owner=x', null, [401, 400, 400]],
+  ['POST', `/api/crm/leads/${leadMove.id}/stage`, { stage_id: STG(2) }, [401, 'ok', 'skip']],
+  ['POST', `/api/crm/leads/${leadMove.id}/stage`, { stage_id: STG(3) }, [401, 'skip', 'ok']],
+  ['POST', `/api/crm/leads/${leadMove.id}/stage`, { stage_id: STG(6) }, [401, 400, 400]],
+  ['POST', `/api/crm/leads/${leadLose.id}/lose`, { category: 'preco' }, [401, 'ok', 'skip']],
+  ['POST', `/api/crm/leads/${leadLose.id}/lose`, { category: 'preco' }, [401, 'skip', 409]],
+  ['GET', `/api/crm/leads/${leadMove.id}/interactions`, null, [401, 'ok', 'ok']],
+  ['POST', `/api/crm/leads/${leadMove.id}/interactions`, { kind: 'ligacao', body: 'ligação da matriz', occurred_at: NOW }, [401, 'ok', 'ok']],
+  ['POST', `/api/crm/leads/${leadMove.id}/interactions`, { kind: 'sistema', body: 'x', occurred_at: NOW }, [401, 400, 400]],
+  ['PUT', `/api/crm/interactions/${intAdmin.id}`, { kind: 'nota', body: 'editada na matriz', occurred_at: NOW }, [401, 403, 'ok']],
+  ['DELETE', `/api/crm/interactions/${intAdmin2.id}`, null, [401, 403, 'ok']],
+  ['DELETE', '/api/crm/interactions/00000000-0000-4000-8000-000000000000', null, [401, 404, 404]],
+  // CRM-05: tarefas. Os dois perfis listam e criam; editar e excluir: autor em até 7 dias ou admin; concluir: responsável, autor ou admin.
+  ['GET', '/api/crm/tasks', null, [401, 'ok', 'ok']],
+  ['GET', '/api/crm/tasks?status=velhas', null, [401, 400, 400]],
+  ['POST', '/api/crm/tasks', { lead_id: lead.id, title: 'Tarefa da matriz', due_date: TODAY, assignee_id: staffId }, [401, 'ok', 'ok']],
+  ['POST', '/api/crm/tasks', { lead_id: lead.id, student_id: stu.id, title: 'Duas fichas', due_date: TODAY, assignee_id: staffId }, [401, 400, 400]],
+  ['GET', `/api/crm/tasks/${taskAdmin.id}`, null, [401, 'ok', 'ok']],
+  ['PUT', `/api/crm/tasks/${taskAdmin.id}`, { title: 'tarefa editada na matriz', due_date: TODAY, assignee_id: staffId }, [401, 403, 'ok']],
+  ['POST', `/api/crm/tasks/${taskAdmin.id}/done`, {}, [401, 403, 'ok']],
+  ['POST', `/api/crm/tasks/${taskProf.id}/done`, {}, [401, 'ok', 'skip']],
+  ['POST', `/api/crm/tasks/${taskProf.id}/done`, { done: false }, [401, 'ok', 'skip']],
+  ['DELETE', `/api/crm/tasks/${taskAdmin2.id}`, null, [401, 403, 'ok']],
+  ['DELETE', '/api/crm/tasks/00000000-0000-4000-8000-000000000000', null, [401, 404, 404]],
+  // CRM-06: os dois perfis convertem (aluno novo ou vínculo); a conversão é definitiva.
+  ['POST', `/api/crm/leads/${leadConvP.id}/convert`, { mode: 'novo', student: { name: 'Lead Conversao Prof' } }, [401, 'ok', 'skip']],
+  ['POST', `/api/crm/leads/${leadConvA.id}/convert`, { mode: 'vincular', student_id: stuConv.id }, [401, 'skip', 'ok']],
+  ['POST', `/api/crm/leads/${leadConvA.id}/convert`, { mode: 'novo', student: { name: 'De Novo' } }, [401, 409, 409]],
+  ['POST', `/api/crm/leads/${lead.id}/convert`, { mode: 'copiar' }, [401, 400, 400]],
+  // CRM-07: os dois perfis veem a retenção, registram contatos e reativam; o limite de risco é do administrador.
+  ['GET', '/api/crm/retention', null, [401, 'ok', 'ok']],
+  ['GET', '/api/crm/retention?bucket=99', null, [401, 400, 400]],
+  ['PUT', '/api/settings/retention', { risk_days: 14 }, [401, 403, 'ok']],
+  ['PUT', '/api/settings/retention', { risk_days: 3 }, [401, 403, 400]],
+  ['GET', `/api/students/${stuRet.id}/interactions`, null, [401, 'ok', 'ok']],
+  ['POST', `/api/students/${stuRet.id}/interactions`, { kind: 'whatsapp', body: 'contato da matriz', occurred_at: NOW, outcome: 'quer_voltar' }, [401, 'ok', 'ok']],
+  ['POST', `/api/students/${stuRet.id}/interactions`, { kind: 'aula_experimental', body: 'x', occurred_at: NOW }, [401, 400, 400]],
+  ['PUT', `/api/crm/interactions/${retAdmin.id}`, { kind: 'ligacao', body: 'editada na matriz', occurred_at: NOW, outcome: 'conversou' }, [401, 403, 'ok']],
+  ['POST', `/api/students/${stuOff.id}/reactivate`, null, [401, 'ok', 'skip']],
+  ['POST', `/api/students/${stuOff.id}/reactivate`, null, [401, 409, 409]],
+  // CRM-08: relatórios e exportação só do administrador.
+  ['GET', '/api/crm/reports', null, [401, 403, 'ok']],
+  ['GET', '/api/crm/reports?status=x', null, [401, 403, 400]],
+  ['GET', '/api/crm/reports.csv', null, [401, 403, 'ok']],
   ['GET', '/api/nao-existe', null, [401, 404, 404]]
 ];
 const who = [['anônimo', ''], ['professor', prof], ['administrador', admin]];

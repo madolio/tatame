@@ -380,6 +380,55 @@ const AFTER_KEYS = 'class_id,date,start_time,end_time,modality,instructor_id,rol
     && throws(() => V('lesson_deleted', { actor: id, target: ['lesson', id2], detail: { lesson_id: id2, before: { ...okSnap, [k]: null } } }), /before/)), 'catálogo recusa title e notes em lesson_updated (before e after) e lesson_deleted, mesmo vazios');
   ok(throws(() => V('students_exported', { actor: id, target: ['export', 'alunos.csv'], detail: { linhas: 1, baixado: true } }), /baixado/), 'students_exported só aceita linhas (nenhuma chave que afirme download)');
   ok(throws(() => V('action_denied', { actor: id, outcome: 'denied', detail: { acao: 'apagar_tudo', motivo: 'requer_admin' } }), /acao/), 'action_denied só com ações da lista');
+  // CRM (CRM-02): interessado sem tipo de alvo próprio (D1): alvo nulo, UUID em `lead`; nada de nome, telefone ou e-mail.
+  ok(eq(V('crm_lead_created', { actor: id, detail: { lead: id2, origem: 'site', duplicatas: 2 } }), ['crm_lead_created', null, `{"lead":"${id2}","origem":"site","duplicatas":2}`, id, null, null, 'ok']),
+    'crm_lead_created: alvo nulo e o interessado no detail');
+  ok(throws(() => V('crm_lead_created', { actor: id, target: ['student', id2], detail: { lead: id2, origem: 'site', duplicatas: 0 } }), /alvo/), 'crm_lead_created: alvo de aluno recusado');
+  ok(throws(() => V('crm_lead_created', { actor: id, detail: { lead: id2, origem: 'site', duplicatas: 0, nome: 'Fulano' } }), /nome/), 'crm_lead_created: nome recusado');
+  ok(throws(() => V('crm_lead_updated', { actor: id, detail: { lead: id2, campos: ['phone', 'telefone_novo'] } }), /campos/), 'crm_lead_updated: só nomes de campo conhecidos');
+  ok(throws(() => V('crm_lead_deleted', { detail: { lead: id2, interacoes: 0, tarefas: 0 } }), /ator/), 'crm_lead_deleted: exige ator');
+  ok(!throws(() => V('action_denied', { actor: id, outcome: 'denied', detail: { acao: 'crm_lead_delete', motivo: 'requer_admin' } }), /./), 'action_denied aceita crm_lead_delete');
+  // CRM-04: funil, perda e interações (ids e domínios fechados; nunca o texto da interação nem o detalhe da perda)
+  ok(!throws(() => V('crm_lead_stage_moved', { actor: id, detail: { lead: id2, de: id, para: id2, reaberto: false } }), /./), 'crm_lead_stage_moved: lead, de, para e reaberto');
+  ok(throws(() => V('crm_lead_stage_moved', { actor: id, detail: { lead: id2, de: 'Novo', para: id2, reaberto: false } }), /de/), 'crm_lead_stage_moved: etapa só por id');
+  ok(!throws(() => V('crm_lead_lost', { actor: id, detail: { lead: id2, motivo: 'horario', etapa: id } }), /./), 'crm_lead_lost: motivo da lista e etapa anterior');
+  ok(throws(() => V('crm_lead_lost', { actor: id, detail: { lead: id2, motivo: 'mudou de cidade', etapa: id } }), /motivo/), 'crm_lead_lost: motivo livre recusado');
+  ok(throws(() => V('crm_lead_lost', { actor: id, detail: { lead: id2, motivo: 'preco', etapa: id, detalhe: 'caro' } }), /detalhe/), 'crm_lead_lost: detalhe livre recusado');
+  ok(!throws(() => V('crm_interaction_created', { actor: id, detail: { lead: id2, interacao: id, tipo: 'aula_experimental', aula: true } }), /./), 'crm_interaction_created: tipo e se tem aula');
+  ok(throws(() => V('crm_interaction_created', { actor: id, detail: { lead: id2, interacao: id, tipo: 'sistema', aula: false } }), /tipo/), 'crm_interaction_created: "sistema" não é tipo registrado pela equipe');
+  ok(throws(() => V('crm_interaction_created', { actor: id, detail: { lead: id2, interacao: id, tipo: 'nota', aula: false, texto: 'oi' } }), /texto/), 'crm_interaction_created: texto recusado');
+  ok(throws(() => V('crm_interaction_updated', { actor: id, detail: { lead: id2, interacao: id, campos: ['body', 'staff_id'] } }), /campos/), 'crm_interaction_updated: só campos editáveis');
+  ok(throws(() => V('crm_interaction_deleted', { detail: { lead: id2, interacao: id, tipo: 'nota' } }), /ator/), 'crm_interaction_deleted: exige ator');
+  ok(!throws(() => V('action_denied', { actor: id, outcome: 'denied', detail: { acao: 'crm_interaction_update', motivo: 'autoria_ou_prazo' } }), /./)
+    && !throws(() => V('action_denied', { actor: id, outcome: 'denied', detail: { acao: 'crm_interaction_delete', motivo: 'autoria_ou_prazo' } }), /./), 'action_denied aceita a edição e a exclusão de interação');
+  // CRM-05: tarefas (ids, a ficha, o responsável e marcadores; nunca o título nem a descrição)
+  ok(!throws(() => V('crm_task_created', { actor: id, detail: { tarefa: id, lead: id2, responsavel: id, horario: true } }), /./)
+    && !throws(() => V('crm_task_created', { actor: id, detail: { tarefa: id, aluno: id2, responsavel: id, horario: false } }), /./), 'crm_task_created: tarefa, interessado ou aluno, responsável e horário');
+  ok(throws(() => V('crm_task_created', { actor: id, detail: { tarefa: id, lead: id2, responsavel: id, horario: false, titulo: 'Ligar' } }), /titulo/), 'crm_task_created: título recusado');
+  ok(throws(() => V('crm_task_created', { actor: id, detail: { tarefa: id, aluno: 'Henrique', responsavel: id, horario: false } }), /aluno/), 'crm_task_created: aluno só por id');
+  ok(!throws(() => V('crm_task_updated', { actor: id, detail: { tarefa: id, campos: ['due_date', 'assignee_id'] } }), /./)
+    && throws(() => V('crm_task_updated', { actor: id, detail: { tarefa: id, campos: ['done_at'] } }), /campos/), 'crm_task_updated: só campos editáveis');
+  ok(!throws(() => V('crm_task_done', { actor: id, detail: { tarefa: id, concluida: false } }), /./) && throws(() => V('crm_task_done', { actor: id, detail: { tarefa: id, concluida: 'sim' } }), /concluida/), 'crm_task_done: concluída ou reaberta (booleano)');
+  ok(throws(() => V('crm_task_deleted', { detail: { tarefa: id, concluida: true } }), /ator/), 'crm_task_deleted: exige ator');
+  // CRM-08: exportação do relatório (linhas e QUAIS filtros; nada de nomes ou valores)
+  ok(!throws(() => V('crm_report_exported', { actor: id, target: ['export', 'crm_relatorio.csv'], detail: { linhas: 120, todo_periodo: false, filtros: ['responsavel', 'etapa'] } }), /./), 'crm_report_exported: linhas e filtros');
+  ok(throws(() => V('crm_report_exported', { actor: id, target: ['export', 'crm_relatorio.csv'], detail: { linhas: 1, todo_periodo: true, filtros: ['Ana'] } }), /filtros/)
+    && throws(() => V('crm_report_exported', { actor: id, target: ['export', 'outro.csv'], detail: { linhas: 1 } }), /alvo/), 'crm_report_exported: filtros fechados e arquivo fixo');
+  // CRM-07: contato com aluno (resultado e tarefa de retorno por id) e limite de risco (de/para, só números)
+  ok(!throws(() => V('crm_interaction_created', { actor: id, detail: { aluno: id2, interacao: id, tipo: 'ligacao', aula: false, resultado: 'quer_voltar', tarefa: id } }), /./), 'crm_interaction_created: contato com aluno, resultado e tarefa');
+  ok(throws(() => V('crm_interaction_created', { actor: id, detail: { aluno: id2, interacao: id, tipo: 'ligacao', aula: false, resultado: 'voltou' } }), /resultado/)
+    && throws(() => V('crm_interaction_created', { actor: id, detail: { aluno: 'Henrique', interacao: id, tipo: 'ligacao', aula: false } }), /aluno/), 'crm_interaction_created: resultado fechado e aluno só por id');
+  ok(!throws(() => V('settings_updated', { actor: id, target: ['settings', 'risk_days'], detail: { de: 14, para: 21 } }), /./)
+    && throws(() => V('settings_updated', { actor: id, target: ['settings', 'risk_days'], detail: { de: 14, para: 400 } }), /para/)
+    && throws(() => V('settings_updated', { actor: id, target: ['settings', 'outra'] }), /alvo/), 'settings_updated: risk_days com de/para no intervalo; chave fechada');
+  // CRM-06: conversão (ids, modo, etapa de origem, se estava perdido; nenhum dado pessoal)
+  ok(!throws(() => V('crm_lead_converted', { actor: id, detail: { lead: id2, aluno: id, modo: 'novo', etapa: id, perdido: false } }), /./)
+    && !throws(() => V('crm_lead_converted', { actor: id, detail: { lead: id2, aluno: id, modo: 'vincular', etapa: id, perdido: true } }), /./), 'crm_lead_converted: lead, aluno, modo, etapa e perdido');
+  ok(throws(() => V('crm_lead_converted', { actor: id, detail: { lead: id2, aluno: 'Julia', modo: 'novo', etapa: id, perdido: false } }), /aluno/)
+    && throws(() => V('crm_lead_converted', { actor: id, detail: { lead: id2, aluno: id, modo: 'copiar', etapa: id, perdido: false } }), /modo/)
+    && throws(() => V('crm_lead_converted', { actor: id, detail: { lead: id2, aluno: id, modo: 'novo', etapa: id, perdido: false, nome: 'Julia' } }), /nome/), 'crm_lead_converted: aluno só por id, modo fechado, sem nome');
+  ok(throws(() => V('crm_lead_converted', { detail: { lead: id2, aluno: id, modo: 'novo', etapa: id, perdido: false } }), /ator/), 'crm_lead_converted: exige ator');
+  ok(['crm_task_update', 'crm_task_delete', 'crm_task_done'].every(acao => !throws(() => V('action_denied', { actor: id, outcome: 'denied', detail: { acao, motivo: 'autoria_ou_prazo' } }), /./)), 'action_denied aceita editar, excluir e concluir/reabrir tarefa');
   const used = [...readFileSync(WORKER, 'utf8').matchAll(/audit\(db, '([a-z_]+)'/g)].map(m => m[1]);
   ok(used.length >= 30 && used.every(e => e in H.__EVENTS), `todo evento gravado pelo Worker está no catálogo (${new Set(used).size} eventos distintos nas chamadas)`);
   ok(!/INSERT INTO audit_log/.test(readFileSync(WORKER, 'utf8').replace(/const cols = 'INSERT INTO audit_log[^']*'/, '')), 'nenhum INSERT em audit_log fora do helper'); }
