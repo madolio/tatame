@@ -533,15 +533,21 @@ const activatePortal = async (w, admin, sid, kind, email, name, pw = 'portal-sen
     && w.row('SELECT count(*) n FROM students WHERE id = ?', sB).n === 1 && !w.deleted(sB).length,
     'troca de senha invalida preview_token anterior: 400 preview_invalid, nada excluído');
 
-  // 6g. Token aceito via cabeçalho x-delete-preview e via query ?preview_token=
+  // 6g. preview_token SÓ no corpo JSON: cabeçalho x-delete-preview e query ?preview_token= são recusados (400
+  // preview_token_location), sem fallback, mesmo com um token válido também no corpo. Nada excluído, nenhum evento.
   const pvHdr = await previewOf(w, admin, sA);
+  const intactA = () => !!w.row('SELECT 1 x FROM students WHERE id = ?', sA) && !w.deleted(sA).length;
   const rHdr = await delRaw(w, admin, sA, undefined, { headers: { 'x-delete-preview': pvHdr.body.preview_token } });
-  ok(rHdr.status === 200 && !w.row('SELECT 1 x FROM students WHERE id = ?', sA) && w.deleted(sA).length === 1,
-    'preview_token via cabeçalho x-delete-preview: 200 e aluno excluído');
-  const pvQry = await previewOf(w, admin, sB);
-  const rQry = await w.call('DELETE', `/api/students/${sB}?preview_token=${encodeURIComponent(pvQry.body.preview_token)}`, undefined, { cookie: admin });
-  ok(rQry.status === 200 && !w.row('SELECT 1 x FROM students WHERE id = ?', sB) && w.deleted(sB).length === 1,
-    'preview_token via query ?preview_token=: 200 e aluno excluído');
+  ok(rHdr.status === 400 && rHdr.body.code === 'preview_token_location' && intactA(), 'preview_token só no cabeçalho x-delete-preview: 400 preview_token_location, nada excluído');
+  const rQry = await w.call('DELETE', `/api/students/${sA}?preview_token=${encodeURIComponent(pvHdr.body.preview_token)}`, undefined, { cookie: admin });
+  ok(rQry.status === 400 && rQry.body.code === 'preview_token_location' && intactA(), 'preview_token só na URL (?preview_token=): 400 preview_token_location, nada excluído');
+  const rBothH = await delRaw(w, admin, sA, { preview_token: pvHdr.body.preview_token }, { headers: { 'x-delete-preview': pvHdr.body.preview_token } });
+  const rBothQ = await w.call('DELETE', `/api/students/${sA}?preview_token=`, { preview_token: pvHdr.body.preview_token }, { cookie: admin });
+  ok(rBothH.status === 400 && rBothH.body.code === 'preview_token_location' && rBothQ.status === 400 && rBothQ.body.code === 'preview_token_location' && intactA(),
+    'token válido no corpo + cabeçalho ou parâmetro na URL (mesmo vazio): 400, sem fallback');
+  ok(!JSON.stringify([rHdr.body, rQry.body, rBothH.body]).includes(pvHdr.body.preview_token), 'a resposta de recusa não ecoa o token');
+  const rBody = await delWith(w, admin, sA, pvHdr.body.preview_token);
+  ok(rBody.status === 200 && !w.row('SELECT 1 x FROM students WHERE id = ?', sA) && w.deleted(sA).length === 1, 'o mesmo token no corpo JSON: 200 e aluno excluído');
 
   // 6h. Ordem de autorização em GET /api/students/:id/delete-preview: 403 ANTES de 404 (sem enumeração de IDs)
   const sEnum = await mk(w, admin, 'Aluno Anti Enum');
@@ -560,6 +566,10 @@ const activatePortal = async (w, admin, sid, kind, email, name, pw = 'portal-sen
     'DELETE anônimo: 401, aluno intacto');
   ok((await delRaw(w, prof, sEnum)).status === 403 && w.row('SELECT count(*) n FROM students WHERE id = ?', sEnum).n === 1,
     'DELETE por professor (sem token): 403 antes da conferência de token, aluno intacto');
+  ok((await w.call('DELETE', `/api/students/${sEnum}?preview_token=x`, undefined, { cookie: prof })).status === 403
+    && (await delRaw(w, prof, sEnum, undefined, { headers: { 'x-delete-preview': 'x' } })).status === 403
+    && w.row('SELECT count(*) n FROM students WHERE id = ?', sEnum).n === 1,
+    'professor com token na URL ou no cabeçalho: 403 (a autorização vem antes da recusa de local do token)');
 }
 
 console.log('\nEXCLUSÃO DE ALUNOS (V12 + POLÍTICA A+) OK');

@@ -71,21 +71,26 @@ Códigos de bloqueio: `attendance`, `promotions`, `skills`, `skill_history`, `gr
 `grad_evaluations`, `stock_movements`, `crm_converted`, `checkin_confirmed`. A tela usa `message` e `count`, nunca o código para
 montar texto, então códigos novos aparecem sem mudança na interface.
 
-`DELETE /api/students/:id` com corpo `{ "preview_token": "..." }`; **o token é obrigatório**. Ordem das verificações e respostas:
+`DELETE /api/students/:id` com corpo JSON `{ "preview_token": "..." }`; **o token é obrigatório e só vale no corpo**. Parâmetro
+`?preview_token=` na URL ou cabeçalho `x-delete-preview` (mesmo vazios, mesmo com um token válido também no corpo) são
+**recusados**, sem fallback: na URL o token iria para logs de acesso e histórico, no cabeçalho para logs de proxy. Ordem das
+verificações e respostas:
 
 | Ordem | Situação | Resposta |
 |---|---|---|
 | 1 | não é administrador | 403 (`action_denied`) |
-| 2 | corpo maior que o limite | 413 |
-| 3 | sem token | 400 `preview_required` |
-| 4 | formato inválido, outro aluno ou assinatura que não confere | 400 `preview_invalid` |
-| 5 | emitido há mais de 10 min | 409 `preview_expired` |
-| 6 | histórico oficial (bloqueio) | 409 com a mensagem do bloqueio (sem `code`) |
-| 7 | estado diferente do da prévia | 409 `preview_stale` |
-| 8 | batch não apagou (corrida): ator sem acesso / aluno sumiu / histórico novo / outro | 401 / 403 / 404 / 409 / 409 `preview_stale` |
+| 2 | token (ou o parâmetro/cabeçalho) na URL ou em `x-delete-preview` | 400 `preview_token_location` (não ecoa o token) |
+| 3 | corpo maior que o limite | 413 |
+| 4 | sem token no corpo | 400 `preview_required` |
+| 5 | formato inválido, outro aluno ou assinatura que não confere | 400 `preview_invalid` |
+| 6 | emitido há mais de 10 min | 409 `preview_expired` |
+| 7 | histórico oficial (bloqueio) | 409 com a mensagem do bloqueio (sem `code`) |
+| 8 | estado diferente do da prévia | 409 `preview_stale` |
+| 9 | batch não apagou (corrida): ator sem acesso / aluno sumiu / histórico novo / outro | 401 / 403 / 404 / 409 / 409 `preview_stale` |
 | — | sucesso | 200 `{ "ok": true }` |
 
-Todas as respostas `preview_*` trazem `requires_preview: true`. A exclusão (auditoria com contagens reais, limpeza explícita
+As respostas `preview_required`, `preview_invalid`, `preview_expired` e `preview_stale` trazem `requires_preview: true`
+(`preview_token_location` é erro do cliente: a tela nunca envia o token fora do corpo). A exclusão (auditoria com contagens reais, limpeza explícita
 dos registros auxiliares, contas órfãs do Portal, vínculos e o aluno) é **um batch só**, condicionado ao administrador ativo, à
 ausência de histórico oficial e às contagens da prévia.
 
@@ -94,18 +99,16 @@ Para ler o `code`, o `ApiError` do app passou a guardar o corpo da resposta de e
 ## 3. Pendências (registradas na integração)
 
 Resolvidos no backend `7cb656b`: o token passou a ser obrigatório, a prévia verifica a autorização antes da existência e o
-token ficou vinculado ao aluno (e ao administrador) por assinatura.
+token ficou vinculado ao aluno (e ao administrador) por assinatura. Resolvido na integração: o token só é aceito no corpo JSON
+(URL e cabeçalho são recusados com `preview_token_location`).
 
-1. **Token também aceito na URL** (`?preview_token=`) e no cabeçalho `x-delete-preview`. A tela usa só o corpo. Token em URL
-   pode ir para logs de acesso e histórico; o risco é baixo (sem dado pessoal, 10 min, vale só com a sessão e o cabeçalho CSRF
-   do mesmo administrador), mas a sugestão é aceitar **só o corpo**.
-2. **Janela entre o `state_hash` e o batch:** o hash completo é conferido antes do batch; dentro dele, só as 10 contagens.
+1. **Janela entre o `state_hash` e o batch:** o hash completo é conferido antes do batch; dentro dele, só as 10 contagens.
    Uma troca que mantenha as contagens (um check-in apagado e outro criado no mesmo instante) passaria. Impacto baixo: são
    registros auxiliares que a exclusão removeria de qualquer forma.
-3. **Exclusão dupla na tela:** se outro administrador excluir o mesmo aluno (com registros auxiliares) entre a prévia e a
+2. **Exclusão dupla na tela:** se outro administrador excluir o mesmo aluno (com registros auxiliares) entre a prévia e a
    confirmação, a resposta é `preview_stale` e a prévia nova dá 404; a folha mostra a mensagem com "tente de novo" em vez de
    voltar à lista. Correção pequena no frontend (tratar o 404 da prévia nova como "aluno não encontrado").
-4. A chave do HMAC deriva do `pass_hash`: quem tem leitura do banco consegue forjar um token, mas ainda precisaria da sessão do
+3. A chave do HMAC deriva do `pass_hash`: quem tem leitura do banco consegue forjar um token, mas ainda precisaria da sessão do
    administrador e do cabeçalho CSRF para usá-lo.
 
 ## 4. Testes

@@ -2691,6 +2691,11 @@ async function route(req, env, url, ctx) {
     }
     if (method === 'DELETE') {
       await admin('student_delete', T);
+      // O preview_token só vale no corpo JSON. Na URL ele iria para logs de acesso e histórico; no cabeçalho, para logs de
+      // proxy. Token (ou o parâmetro/cabeçalho, mesmo vazio) fora do corpo: recusa explícita, sem fallback, mesmo com outro no corpo.
+      if (url.searchParams.has('preview_token') || req.headers.has('x-delete-preview')) {
+        return json({ error: 'Envie o preview_token somente no corpo JSON da requisição (nunca na URL ou em cabeçalho). Gere uma nova prévia.', code: 'preview_token_location' }, 400);
+      }
       const declared = Number(req.headers.get('content-length'));
       if (Number.isFinite(declared) && declared > BODY_MAX) throw new HttpError(413, 'Requisição grande demais.');
       let reqBody = null;
@@ -2700,8 +2705,7 @@ async function route(req, env, url, ctx) {
         try { reqBody = JSON.parse(rawText); } catch { bad('Corpo da requisição inválido.'); }
         if (!reqBody || typeof reqBody !== 'object' || Array.isArray(reqBody)) bad('Corpo da requisição inválido.');
       }
-      const tokenIn = (reqBody && reqBody.preview_token !== undefined ? reqBody.preview_token : null)
-        ?? req.headers.get('x-delete-preview') ?? url.searchParams.get('preview_token');
+      const tokenIn = reqBody && reqBody.preview_token !== undefined ? reqBody.preview_token : null;
       if (tokenIn === null || tokenIn === undefined || tokenIn === '') {
         return json({ error: 'Prévia de exclusão obrigatória. Gere uma prévia antes de confirmar a exclusão.', code: 'preview_required', requires_preview: true }, 400);
       }
