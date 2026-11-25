@@ -31,5 +31,17 @@ try {
 ok(!existsSync(b.dir), 'pasta temporária apagada');
 const dry = spawnSync(process.execPath, [ROOT + 'tools/preview-deploy.mjs', '--dry-run'], { encoding: 'utf8' });
 ok(dry.status === 0 && /simulação: wrangler pages deploy .* --project-name tatame-preview --branch main/.test(dry.stdout), '--dry-run mostra o comando e não chama o wrangler');
+// Ambiente "preview" do wrapper (db/environments.json + db/wrangler.migrations.jsonc): banco próprio, nunca o da produção,
+// descartável; setup-code/reset-code/migrate/check aceitam, import/restore-test/sql (dados de backup) nunca.
+const { loadEnvironments, resolveTarget } = await import('../tools/db/cli.mjs');
+const envs = loadEnvironments(), pv = envs.preview, prod = envs.production;
+ok(pv && pv.kind === 'remote' && pv.database_name === 'tatame-preview' && pv.disposable === true && pv.app_url === 'https://preview.tatame.com.br' && !pv.protected,
+  'ambiente preview declarado: tatame-preview, descartável, https://preview.tatame.com.br');
+ok(pv.database_name !== prod.database_name && pv.database_id !== prod.database_id && pv.database_id !== envs.staging.database_id, 'preview nunca é o banco da produção nem o do staging');
+const refuses = (op, extra = {}) => { try { resolveTarget(op, { env: 'preview', ...extra }, envs); return false; } catch (e) { return e.name === 'GuardError'; } };
+ok(['import', 'restore-test', 'sql', 'timetravel-restore', 'staging-check'].every(op => refuses(op, { 'confirm-destination': 'tatame-preview' })),
+  'preview nunca recebe import, restore-test, sql, timetravel-restore nem staging-check (backup algum entra lá)');
+if (/^[0-9a-f-]{36}$/.test(pv.database_id)) ok(['check', 'migrate', 'setup-code', 'reset-code'].every(op => !refuses(op)), 'com o ID real: check, migrate, setup-code e reset-code aceitos');
+else ok(['check', 'migrate', 'setup-code', 'reset-code', 'identify'].every(op => refuses(op)), 'ID ainda PENDENTE: tudo recusado no preview (nenhuma chamada remota)');
 console.log(fails ? `\n${fails} FALHA(S) NA PUBLICAÇÃO DO PREVIEW` : '\nPUBLICAÇÃO DO PREVIEW (SIMULADA) OK');
 process.exit(fails ? 1 : 0);
