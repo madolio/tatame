@@ -59,6 +59,9 @@ async function context(viewport, cookie) {
 }
 const shot = (page, name) => page.screenshot({ path: `${SHOTS}/${String(++n).padStart(2, '0')}-${name}.png`, fullPage: false, animations: 'disabled' });
 const step = async (name, fn) => { try { await fn(); console.log('ok  ', name); } catch (e) { console.log('FAIL', name, '\n    ', e.message.split('\n').slice(0, 4).join(' | ')); if (cur) await cur.screenshot({ path: SHOTS + '/falha.png' }).catch(() => {}); await browser.close(); process.exit(1); } };
+// Depois de excluir, o app recarrega os dados e só então volta para a lista: o passo seguinte espera essa volta (senão a
+// navegação dele pode ser sobrescrita pelo location.hash = 'alunos' do fim da exclusão).
+const deleted = async page => { await toast(page, /Aluno excluído/); await page.waitForFunction(() => location.hash === '#alunos'); };
 const toast = (page, re) => page.waitForFunction(r => [...document.querySelectorAll('.toast')].some(t => new RegExp(r).test(t.textContent)), re.source);
 const openDados = async (page, id) => {
   await page.goto(`https://tatame.test/#aluno/${id}`); await page.waitForSelector('[data-act=detail-tab][data-id=dados]');
@@ -86,7 +89,7 @@ await step('prévia sem histórico, nome incorreto, cancelamento e exclusão con
   await d.click('[data-act=student-delete]'); await d.waitForSelector('#del-form');
   await d.fill('#del-form [name=confirm_name]', '  cadastro   engano ');   // espaços e maiúsculas não importam
   assert.equal(await d.isDisabled('#del-ok'), false);
-  await d.click('#del-ok'); await toast(d, /Aluno excluído/);
+  await d.click('#del-ok'); await deleted(d);
   await d.waitForFunction(() => location.hash === '#alunos');
   assert.equal(cnt('students', 'id = ?', S), 0);
   const ev = JSON.parse(one("SELECT detail FROM audit_log WHERE event = 'student_deleted' AND target_id = ?", S).detail);
@@ -128,7 +131,7 @@ await step('estado alterado depois da prévia: preview_stale, nova prévia e nov
   assert.equal(await d.inputValue('#del-form [name=confirm_name]'), '', 'precisa redigitar o nome');
   assert.equal(await d.isDisabled('#del-ok'), true);
   await shot(d, 'previa-desatualizada-desktop');
-  await d.fill('#del-form [name=confirm_name]', 'Bruna Teixeira'); await d.click('#del-ok'); await toast(d, /Aluno excluído/);
+  await d.fill('#del-form [name=confirm_name]', 'Bruna Teixeira'); await d.click('#del-ok'); await deleted(d);
   assert.equal(cnt('students', 'id = ?', B), 0); assert.equal(cnt('portal_accounts', "email = 'bruna@x.test'"), 0, 'conta órfã do Portal excluída');
   assert.equal(cnt('crm_leads', "name = 'Indicado pela Bruna' AND referred_student_id IS NULL"), 1, 'o interessado fica, sem o indicador');
 });
@@ -153,7 +156,7 @@ await step('falha de rede: a mensagem fica na folha, nada é repetido; nova tent
   await d.waitForFunction(() => /Sem conexão/.test(document.querySelector('#del-err')?.textContent || ''));
   assert.equal(cnt('students', 'id = ?', E), 1); assert.equal(await d.isDisabled('#del-ok'), false, 'botão liberado para tentar de novo');
   await shot(d, 'falha-de-rede-desktop');
-  await d.click('#del-ok'); await toast(d, /Aluno excluído/); assert.equal(cnt('students', 'id = ?', E), 0);
+  await d.click('#del-ok'); await deleted(d); assert.equal(cnt('students', 'id = ?', E), 0);
 });
 await A.ctx.close();
 
@@ -192,7 +195,7 @@ await step('celular: aluno bloqueado desde o início mostra os motivos e oferece
   const J = await mkStu('Joana Ribeiro'); addCheckin(J);
   await openDelete(m, J); assert.ok(await noHScroll(m)); await shot(m, 'previa-celular');
   await m.fill('#del-form [name=confirm_name]', 'Joana Ribeiro'); await shot(m, 'confirmacao-celular');
-  const d1 = dels; await m.dblclick('#del-ok'); await toast(m, /Aluno excluído/); assert.equal(cnt('students', 'id = ?', J), 0);
+  const d1 = dels; await m.dblclick('#del-ok'); await deleted(m); assert.equal(cnt('students', 'id = ?', J), 0);
   await m.waitForTimeout(300); assert.equal(dels, d1 + 1, 'duplo toque: um único DELETE');
 });
 await M.ctx.close();
