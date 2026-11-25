@@ -6,7 +6,8 @@ const require = createRequire(import.meta.url);
 // Navegador: TATAME_CHROME aponta para um Chrome/Chromium local (usa playwright-core); sem ele, usa o pacote playwright.
 const { chromium } = require(process.env.TATAME_CHROME ? 'playwright-core' : 'playwright');
 const launch = () => chromium.launch(process.env.TATAME_CHROME ? { executablePath: process.env.TATAME_CHROME } : {});
-const W = (await import('../web/_worker.js')).default;
+// Worker com a prévia de exclusão (P3-3): o local, ou o do backend de referência antes da integração (tests/worker_ref.mjs).
+const W = (await (await import('./worker_ref.mjs')).loadWorker()).W;
 const ROOT = fileURLToPath(new URL('..', import.meta.url)), WEB = path.join(ROOT, 'web'), SHOTS = path.join(os.tmpdir(), 'tatame-shots');
 fs.rmSync(SHOTS, { recursive: true, force: true }); fs.mkdirSync(SHOTS, { recursive: true });
 const DB = makeD1(); DB.load(path.join(ROOT, 'db/schema.sql')); DB.load(path.join(ROOT, 'db/seed_tecnicas.sql')); const SETUP = generateCode(); DB.raw.exec(buildSetupSql(SETUP));
@@ -202,7 +203,9 @@ await step('aluno: excluir só sem histórico; com histórico, inativar sem perd
   const novo = (await api('POST', '/api/students', { name: 'Cadastro Engano', start_date: today })).student.id;
   await open(novo);
   assert.equal(await page.locator('[data-act=student-inactivate]').count(), 0, 'sem histórico: sem Inativar');
-  await page.click('[data-act=student-delete]'); await clear(); await page.click('#sheet [data-x=ok]');
+  // P3-3: prévia e nome redigitado (o fluxo completo está em tests/e2e_student_delete.mjs)
+  await page.click('[data-act=student-delete]'); await page.waitForSelector('#del-form');
+  await page.fill('#del-form [name=confirm_name]', 'Cadastro Engano'); await clear(); await page.click('#del-ok');
   assert.match(await toastText(), /Aluno excluído/);
   await page.waitForFunction(() => location.hash === '#alunos');   // a tela volta à lista depois de atualizar os dados
   assert.ok(!rowOf(novo) && DB.raw.prepare("SELECT count(*) n FROM audit_log WHERE event = 'student_deleted' AND target_id = ?").get(novo).n === 1, 'excluído no banco, com student_deleted');
@@ -227,8 +230,9 @@ await step('aluno: excluir só sem histórico; com histórico, inativar sem perd
   const corr = (await api('POST', '/api/students', { name: 'Corrida Tela', start_date: today })).student.id;
   await open(corr);
   DB.raw.prepare('INSERT INTO attendance (lesson_id, student_id) VALUES ((SELECT id FROM lessons LIMIT 1), ?)').run(corr);
-  await page.click('[data-act=student-delete]'); await page.click('#sheet [data-x=ok]');
-  await page.waitForSelector('#sheet:has-text("Exclusão não permitida")'); await clear(); await page.click('#sheet [data-x=ok]');
+  await page.click('[data-act=student-delete]'); await page.waitForSelector('#sheet:has-text("Exclusão não permitida")');   // a prévia já vê a presença
+  assert.match(await page.textContent('#del-blockers'), /Presenças registradas/);
+  await clear(); await page.click('#sheet [data-x=inactivate]');
   assert.match(await toastText(), /inativado/);
   assert.ok(rowOf(corr).status === 'inativo' && DB.raw.prepare('SELECT count(*) n FROM attendance WHERE student_id = ?').get(corr).n === 1, '409 na tela: nada apagado, aluno inativado');
   await shot('12-aluno-inativo');
