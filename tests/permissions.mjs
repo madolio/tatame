@@ -59,6 +59,19 @@ const stuConv = (await call(admin, 'POST', '/api/students', { name: 'Aluno Para 
 // CRM-07: retenção. Um contato do administrador com um aluno (o professor não é autor) e um aluno inativo para reativar.
 const stuRet = (await call(admin, 'POST', '/api/students', { name: 'Aluno Retencao', start_date: ago(30) })).body.student;
 const stuOff = (await call(admin, 'POST', '/api/students', { name: 'Aluno Inativo', start_date: ago(60), status: 'inativo' })).body.student;
+// EST-01: uma categoria, um produto com duas variações (saldo inicial) e uma compra do administrador.
+const stkCat = (await call(admin, 'POST', '/api/stock/categories', { name: 'Quimonos' })).body.category;
+const stkProd = (await call(admin, 'POST', '/api/stock/products', { name: 'Quimono Matriz', category_id: stkCat.id, variants: [{ name: 'A2', initial_qty: 50 }, { name: 'A3', initial_qty: 5 }] })).body.product_id;
+const [stkA2, stkA3] = (await call(admin, 'GET', `/api/stock/products/${stkProd}`)).body.variants;
+const stkMov = (await call(admin, 'POST', '/api/stock/movements', { request_id: 'req-matriz-0001', variant_id: stkA2.id, kind: 'compra', quantity: 2 })).body.movement;
+// GRD-01: um sistema (com uma faixa sem uso), duas trajetórias, três avaliações agendadas e uma realizada.
+const grdSys = (await call(admin, 'POST', '/api/grad/systems', { modality: 'Jiu-jitsu', name: 'Matriz', levels: [{ name: 'Branca', degrees: 4 }, { name: 'Azul', degrees: 4 }, { name: 'Sobra' }], criteria: [{ name: 'Técnica' }] })).body.system;
+const [grdB, grdA, grdS] = grdSys.levels, grdC = grdSys.criteria[0];
+const grdE1 = (await call(admin, 'POST', '/api/grad/enrollments', { request_id: 'req-grd-mat-0001', student_id: stu.id, system_id: grdSys.id, level_id: grdB.id, since: ago(100) })).body.enrollment;
+const grdE2 = (await call(admin, 'POST', '/api/grad/enrollments', { request_id: 'req-grd-mat-0002', student_id: stuOff.id, system_id: grdSys.id, level_id: grdB.id, since: ago(100) })).body.enrollment;
+const grdEv = async b => (await call(admin, 'POST', '/api/grad/evaluations', { enrollment_id: grdE1.id, ...b })).body.evaluation;
+const grdA1 = await grdEv({ request_id: 'req-grd-mat-0003', status: 'agendada', scheduled_for: ago(-5) }), grdA2 = await grdEv({ request_id: 'req-grd-mat-0004', status: 'agendada', scheduled_for: ago(-6) });
+const grdA3 = await grdEv({ request_id: 'req-grd-mat-0005', status: 'agendada', scheduled_for: ago(-7) }), grdR1 = await grdEv({ request_id: 'req-grd-mat-0006', result: 'aprovado' });
 const retAdmin = (await call(admin, 'POST', `/api/students/${stuRet.id}/interactions`, { kind: 'ligacao', body: 'ligação da matriz', occurred_at: NOW, outcome: 'sem_resposta' })).body.interaction;
 
 // ---------- tabela ----------
@@ -110,7 +123,17 @@ const T = [
   ['POST', '/api/staff', { name: 'Prof Explicito', email: 'pe@x.com', password: 'cordafina-73', role: 'professor' }, [401, 'ok', 'skip']],
   ['POST', '/api/staff', { name: 'Admin Pelo Prof', email: 'ap@x.com', password: 'cordafina-74', role: 'admin' }, [401, 403, 'skip']],
   ['POST', '/api/staff', { name: 'Admin Pelo Admin', email: 'aa@x.com', password: 'cordafina-75', role: 'admin' }, [401, 'skip', 'ok']],
+  // Equipe: professor cadastra professor (nunca administrador); administrador cadastra os dois. Editar, papel, senha e
+  // desativação (PUT) continuam só do administrador. Regras e corridas em tests/staff_create.mjs.
+  ['POST', '/api/staff', { name: 'Professor da Matriz', email: 'pm1@x.com', password: 'cordafina-71', role: 'professor' }, [401, 'ok', 'skip']],
+  ['POST', '/api/staff', { name: 'Professor da Matriz Dois', email: 'pm2@x.com', password: 'cordafina-72', role: 'professor' }, [401, 'skip', 'ok']],
+  ['POST', '/api/staff', { name: 'Sem Papel', email: 'pm3@x.com', password: 'cordafina-73' }, [401, 'ok', 'skip']],
+  ['POST', '/api/staff', { name: 'Admin da Matriz', email: 'am@x.com', password: 'cordafina-74', role: 'admin' }, [401, 403, 'ok']],
+  ['POST', '/api/staff', { name: 'Papel Inválido', email: 'pi@x.com', password: 'cordafina-75', role: 'root' }, [401, 400, 400]],
   ['PUT', `/api/staff/${staffId}`, { name: 'Professora Dois' }, [401, 403, 'ok']],
+  ['PUT', `/api/staff/${staffId}`, { role: 'admin' }, [401, 403, 'skip']],
+  ['PUT', `/api/staff/${staffId}`, { password: 'cordafina-senha-nova' }, [401, 403, 'skip']],
+  ['PUT', `/api/staff/${staffId}`, { active: false }, [401, 403, 'skip']],
   ['GET', '/api/export/alunos.csv', null, [401, 403, 'ok']],
   // Portal do Aluno (P2): sessão própria (cookie tatame_pid). O cookie da EQUIPE nunca autentica no portal: professor e admin = 401.
   ['POST', '/api/portal/activate', { email: 'nao@x.com', code: 'AAAAA-AAAAA-AAAAA-AAAAA-AAAAA-A', password: 'senhanova123' }, [400, 400, 400]],
@@ -199,6 +222,54 @@ const T = [
   ['GET', '/api/crm/reports', null, [401, 403, 'ok']],
   ['GET', '/api/crm/reports?status=x', null, [401, 403, 400]],
   ['GET', '/api/crm/reports.csv', null, [401, 403, 'ok']],
+  // EST-01: os dois perfis consultam, registram entrada, saída e entrega; catálogo, ajuste e correção só o administrador.
+  ['GET', '/api/stock/categories', null, [401, 'ok', 'ok']],
+  ['POST', '/api/stock/categories', { name: 'Faixas' }, [401, 403, 'ok']],
+  ['PUT', `/api/stock/categories/${stkCat.id}`, { name: 'Quimonos e kimonos' }, [401, 403, 'ok']],
+  ['GET', '/api/stock/products', null, [401, 'ok', 'ok']],
+  ['POST', '/api/stock/products', { name: 'Camiseta Matriz' }, [401, 403, 'ok']],
+  ['GET', `/api/stock/products/${stkProd}`, null, [401, 'ok', 'ok']],
+  ['PUT', `/api/stock/products/${stkProd}`, { name: 'Quimono Matriz', category_id: stkCat.id, description: 'Trançado' }, [401, 403, 'ok']],
+  ['POST', `/api/stock/products/${stkProd}/variants`, { name: 'A4' }, [401, 403, 'ok']],
+  ['PUT', `/api/stock/variants/${stkA3.id}`, { name: 'A3', min_qty: 2 }, [401, 403, 'ok']],
+  ['GET', '/api/stock/movements', null, [401, 'ok', 'ok']],
+  ['POST', '/api/stock/movements', { request_id: 'req-matriz-prof-1', variant_id: stkA2.id, kind: 'compra', quantity: 1 }, [401, 'ok', 'skip']],
+  ['POST', '/api/stock/movements', { request_id: 'req-matriz-adm-1', variant_id: stkA2.id, kind: 'perda', quantity: 1 }, [401, 'skip', 'ok']],
+  ['POST', '/api/stock/movements', { request_id: 'req-matriz-prof-2', variant_id: stkA2.id, kind: 'entrega', quantity: 1, student_id: stu.id }, [401, 'ok', 'skip']],
+  ['POST', '/api/stock/movements', { request_id: 'req-matriz-aj-1', variant_id: stkA2.id, kind: 'ajuste_saida', quantity: 1, note: 'contagem' }, [401, 403, 'ok']],
+  ['POST', `/api/stock/movements/${stkMov.id}/correct`, { request_id: 'req-matriz-cor-1', note: 'lançado errado' }, [401, 403, 'ok']],
+  ['GET', '/api/stock/overview', null, [401, 'ok', 'ok']],
+  ['GET', `/api/students/${stu.id}/materials`, null, [401, 'ok', 'ok']],
+  ['GET', '/api/stock/nada', null, [401, 404, 404]],
+  // GRD-01: os dois perfis consultam, incluem aluno, promovem, anotam e avaliam; configuração, correção e anulação só o administrador.
+  ['GET', '/api/grad/systems', null, [401, 'ok', 'ok']],
+  ['POST', '/api/grad/systems', { modality: 'Karatê', name: 'Matriz', levels: [{ name: 'Branca' }] }, [401, 403, 'ok']],
+  ['GET', `/api/grad/systems/${grdSys.id}`, null, [401, 'ok', 'ok']],
+  ['PUT', `/api/grad/systems/${grdSys.id}`, { modality: 'Jiu-jitsu', name: 'Matriz', description: 'Faixas da matriz' }, [401, 403, 'ok']],
+  ['PUT', `/api/grad/systems/${grdSys.id}/order`, { level_ids: [grdB.id, grdA.id, grdS.id] }, [401, 403, 'ok']],
+  ['POST', `/api/grad/systems/${grdSys.id}/levels`, { name: 'Roxa', degrees: 4 }, [401, 403, 'ok']],
+  ['PUT', `/api/grad/levels/${grdA.id}`, { name: 'Azul', degrees: 4, color: '#2050c0' }, [401, 403, 'ok']],
+  ['DELETE', `/api/grad/levels/${grdS.id}`, null, [401, 403, 'ok']],
+  ['POST', `/api/grad/systems/${grdSys.id}/criteria`, { name: 'Defesa' }, [401, 403, 'ok']],
+  ['PUT', `/api/grad/criteria/${grdC.id}`, { name: 'Técnica', description: 'Execução' }, [401, 403, 'ok']],
+  ['POST', '/api/grad/enrollments', { request_id: 'req-grd-mat-0101', student_id: stuProf.id, system_id: grdSys.id, level_id: grdB.id, since: ago(10) }, [401, 'ok', 'skip']],
+  ['POST', '/api/grad/enrollments', { request_id: 'req-grd-mat-0102', student_id: stuRet.id, system_id: grdSys.id, level_id: grdB.id, since: ago(10) }, [401, 'skip', 'ok']],
+  ['GET', `/api/grad/enrollments/${grdE1.id}`, null, [401, 'ok', 'ok']],
+  ['PUT', `/api/grad/enrollments/${grdE1.id}/notes`, { notes: 'Boa base' }, [401, 'ok', 'ok']],
+  ['POST', `/api/grad/enrollments/${grdE1.id}/promote`, { request_id: 'req-grd-mat-0103', level_id: grdB.id, degree: 1 }, [401, 'ok', 'skip']],
+  ['POST', `/api/grad/enrollments/${grdE1.id}/promote`, { request_id: 'req-grd-mat-0104', level_id: grdB.id, degree: 2 }, [401, 'skip', 'ok']],
+  ['POST', `/api/grad/records/${grdE2.record_id}/correct`, { request_id: 'req-grd-mat-0105', level_id: grdB.id, degree: 1, effective_date: ago(100), justification: 'Já tinha um grau' }, [401, 403, 'ok']],
+  ['GET', '/api/grad/records', null, [401, 'ok', 'ok']],
+  ['GET', '/api/grad/evaluations', null, [401, 'ok', 'ok']],
+  ['POST', '/api/grad/evaluations', { request_id: 'req-grd-mat-0106', enrollment_id: grdE1.id, result: 'em_desenvolvimento' }, [401, 'ok', 'skip']],
+  ['POST', '/api/grad/evaluations', { request_id: 'req-grd-mat-0107', enrollment_id: grdE1.id, result: 'aprovado' }, [401, 'skip', 'ok']],
+  ['POST', `/api/grad/evaluations/${grdA1.id}/record`, { result: 'aprovado' }, [401, 'ok', 'skip']],
+  ['POST', `/api/grad/evaluations/${grdA2.id}/record`, { result: 'aprovado' }, [401, 'skip', 'ok']],
+  ['POST', `/api/grad/evaluations/${grdA3.id}/cancel`, { reason: 'Remarcar' }, [401, 'ok', 'skip']],
+  ['POST', `/api/grad/evaluations/${grdR1.id}/cancel`, { reason: 'Aluno errado' }, [401, 403, 'ok']],
+  ['GET', '/api/grad/overview', null, [401, 'ok', 'ok']],
+  ['GET', `/api/students/${stu.id}/evolution`, null, [401, 'ok', 'ok']],
+  ['GET', '/api/grad/nada', null, [401, 404, 404]],
   ['GET', '/api/nao-existe', null, [401, 404, 404]]
 ];
 const who = [['anônimo', ''], ['professor', prof], ['administrador', admin]];

@@ -295,6 +295,25 @@ await step('recuperação de senha por código', async () => {
   await page.waitForSelector('#main h1:has-text("Academia Exemplo BJJ")');
 });
 
+await step('professor: Equipe sem e-mails e sem edição; cadastra professor, sem opção de administrador', async () => {
+  await page.click('.nav a[data-tab=ajustes]'); await page.waitForSelector('#staff-ro');
+  const txt = await page.textContent('#staff-ro');
+  assert.ok(!/@/.test(txt), 'lista da equipe sem e-mails para o professor');
+  assert.equal(await page.locator('[data-act=staff-edit][data-id]').count(), 0, 'professor não abre a edição de ninguém');
+  await page.click('[data-act=staff-edit]:not([data-id])'); await page.waitForSelector('#sf');
+  assert.equal(await page.locator('#sf select[name=role]').count(), 0, 'sem escolha de função (nada de administrador)');
+  assert.equal(await page.locator('#sf [name=active]').count(), 0);
+  assert.match(await page.textContent('#sf'), /mín\. 10/);
+  await page.fill('#sf [name=name]', 'Zuleica Professora'); await page.fill('#sf [name=email]', 'zuleica@exemplo.com'); await page.fill('#sf [name=password]', 'zuleica-2026');
+  await clear(); await page.click('#sf button'); assert.match(await toastText(), /Acesso salvo/);
+  const z = DB.raw.prepare("SELECT id, role FROM staff WHERE email = 'zuleica@exemplo.com'").get(), rafa = DB.raw.prepare("SELECT id FROM staff WHERE email = 'rafael@exemplo.com'").get().id;
+  const ev = DB.raw.prepare("SELECT actor_id, detail FROM audit_log WHERE event = 'staff_created' AND target_id = ?").get(z.id);
+  assert.equal(z.role, 'professor'); assert.equal(ev.actor_id, rafa); assert.equal(ev.detail, '{"papel":"professor","ator_papel":"professor"}');
+  await page.waitForSelector('#staff-ro :text("Zuleica Professora")');
+  assert.ok(!/@/.test(await page.textContent('#staff-ro')));
+  await shot('11b-equipe-professor');
+});
+
 await step('agenda: semana, programar aula, conflito de professor, chamada e correção', async () => {
   await page.setViewportSize({ width: 390, height: 860 });
   await page.click('.nav a[data-tab=aulas]'); await page.click('[data-act=aulas-tab][data-id=agenda]'); await page.waitForSelector('.ag-strip');

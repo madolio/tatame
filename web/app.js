@@ -214,7 +214,7 @@ function renderShell() {
 }
 let lastRoute = '';
 function renderSide(r) {
-  $$('.nav a').forEach(a => { const on = a.dataset.tab === r || (ALUNOS_ROUTES.includes(r) && a.dataset.tab === 'alunos'); a.classList.toggle('on', on); if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+  $$('.nav a').forEach(a => { const on = a.dataset.tab === r || (ALUNOS_ROUTES.includes(r) && a.dataset.tab === 'alunos') || (['estoque', 'produto', 'graduacao', 'grad-sistema'].includes(r) && a.dataset.tab === 'ajustes'); a.classList.toggle('on', on); if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
   const due = S.dashboard.todays.filter(c => !c.lesson).length;
   $('[data-count=alunos]').textContent = S.students.filter(s => s.status === 'ativo').length;
   const dc = $('[data-count=aulas]'); dc.textContent = due || ''; dc.classList.toggle('due', due > 0); dc.title = due ? `${due} chamada${due > 1 ? 's' : ''} pendente${due > 1 ? 's' : ''} hoje` : '';
@@ -466,6 +466,10 @@ VIEWS.aluno = id => {
       <div class="list">${lessons.map(l => `<button class="item" data-act="lesson-open" data-id="${l.id}"><div class="grow"><b class="small">${sd(l.date)} · ${l.start_time}</b><div class="muted xs">${esc(l.class_name || 'Aula avulsa')}${l.title ? ` · ${esc(l.title)}` : ''}</div></div>${I('right', 15)}</button>`).join('') || '<div class="empty">Nenhuma presença registrada.</div>'}</div>`;
   } else if (tab === 'acompanhamento') {
     body = crmStudentTasks(s, detail.crm_lead);   // CRM (web/crm.js): tarefas e histórico comercial, separados das presenças
+  } else if (tab === 'evolucao') {
+    body = grdStudentSection(s);   // GRD-01 (web/graduacao.js): graduação por modalidade, separada da faixa de jiu-jitsu do cadastro
+  } else if (tab === 'materiais') {
+    body = stkStudentSection(s);   // EST-01 (web/estoque.js): materiais recebidos, separados de presença, tarefas e CRM
   } else if (tab === 'portal') {
     body = portalPanel(s);
   } else {
@@ -483,7 +487,7 @@ VIEWS.aluno = id => {
       <div class="stat"><div class="stat-label">Frequência</div><div class="stat-value">${n1(m.weekly_avg)}<small>aulas/sem</small></div><div class="delta ${m.at_risk ? 'down' : ''}">${m.classes_last_30d} em 30 dias · última ${ago(m.last_attendance)}</div></div>
       <div class="stat"><div class="stat-label">No sistema</div><div class="stat-value">${m.classes_total}<small>aulas</small></div><div class="delta">${n1(m.mat_hours)} h de tatame${s.imported_classes_belt ? ` · +${s.imported_classes_belt} antes` : ''}</div></div>
     </div>
-    <div class="tabs" role="tablist">${[['graduacao', 'Graduação'], ['tecnicas', 'Técnicas'], ['presencas', 'Presenças'], ['acompanhamento', 'Acompanhamento'], ['dados', 'Dados'], ['portal', 'Portal']].map(([k, l]) => `<button data-act="detail-tab" data-id="${k}" class="${tab === k ? 'on' : ''}" role="tab" aria-selected="${tab === k}">${l}</button>`).join('')}</div>
+    <div class="tabs" role="tablist">${[['graduacao', 'Graduação'], ['evolucao', 'Evolução'], ['tecnicas', 'Técnicas'], ['presencas', 'Presenças'], ['acompanhamento', 'Acompanhamento'], ['materiais', 'Materiais'], ['dados', 'Dados'], ['portal', 'Portal']].map(([k, l]) => `<button data-act="detail-tab" data-id="${k}" class="${tab === k ? 'on' : ''}" role="tab" aria-selected="${tab === k}">${l}</button>`).join('')}</div>
     <div class="tab-body">${body}</div>`,
     after() {
       if (tab === 'presencas') Charts.bars($('#ch-stu'), weekly.map(w => ({ label: sd(w.week), value: w.count, tip: `<b>${w.count} aula${w.count === 1 ? '' : 's'}</b> · semana de ${sd(w.week)}` })), { empty: 'Ainda sem presenças' });
@@ -792,6 +796,8 @@ VIEWS.ajustes = () => {
   return {
     html: `<div class="top"><div><h1>Ajustes</h1><div class="sub">${esc(S.me.name)} · ${S.me.role === 'admin' ? 'Administrador' : 'Professor'}</div></div><button class="icon-btn" data-act="logout" aria-label="Sair">${I('logout', 18)}</button></div>
     ${adm ? `<form id="acad" class="card row" novalidate><label class="field grow"><span>Nome da academia</span><input class="input" name="academy_name" maxlength="80" value="${esc(S.settings.academy_name || '')}"></label><button class="btn" style="align-self:flex-end">Salvar</button></form>` : ''}
+    <a class="card row stk-entry" href="#estoque">${I('book', 20)}<span class="grow"><b>Produtos e estoque</b><span class="muted xs" style="display:block">Quimonos, faixas e materiais: saldos, entradas, saídas e entregas aos alunos</span></span>${I('right', 16)}</a>
+    <a class="card row stk-entry grd-entry" href="#graduacao">${I('medal', 20)}<span class="grow"><b>Graduação por modalidade</b><span class="muted xs" style="display:block">Sistemas de faixas de cada modalidade, promoções, avaliações técnicas e indicadores</span></span>${I('right', 16)}</a>
     <div class="section-title"><h2>Critérios de graduação</h2>${adm ? '' : '<span class="muted xs">só o administrador edita</span>'}</div>
     <form id="rules" class="card" novalidate><div class="table-wrap"><table class="rules"><thead><tr><th>Faixa</th><th>Meses entre graus</th><th>Aulas entre graus</th><th>Meses na faixa</th><th>Aulas na faixa</th><th>Currículo %</th><th>Idade p/ próxima</th></tr></thead>
       <tbody>${BELTS.map(b => { const r = S.rules.find(x => x.belt === b); const black = b === 'preta'; const inp = (k, v) => `<td><input class="input" name="${b}.${k}" inputmode="decimal" value="${v ?? ''}" ${adm && !(black && k !== 'degree_months' && k !== 'degree_classes') ? '' : 'disabled'} aria-label="${k} ${b}"></td>`;
@@ -802,10 +808,11 @@ VIEWS.ajustes = () => {
     <div class="card small"><b>Experiência</b> (aulas registradas + meses de experiência anterior × 8): ${S.labels.experience.map(([n, l]) => `${l} ${n}+`).join(' · ')}<hr class="sep">
       <b>Aprendizado</b> (média do nível 0–5 nas técnicas do currículo até a faixa do aluno): ${S.labels.learning.map(([n, l]) => `${l} ${n}%+`).join(' · ')}<hr class="sep">
       <b>Dificuldade do aluno</b>: técnica vista em 2 ou mais aulas e ainda com nível 2 ou menos. <b>Sem treinar</b>: aluno ativo sem presença há ${crmRiskDays()} dias ou mais (limite em Alunos › Acompanhamento › Retenção).</div>
-    <div class="section-title"><h2>Equipe</h2><button class="link" data-act="staff-edit">${adm ? '+ Adicionar' : '+ Adicionar professor'}</button></div>
-      <div class="list">${S.staff.map(p => { const inner = `<div class="avatar">${esc(initials(p.name))}</div><div class="grow"><b class="small">${esc(p.name)}</b><div class="muted xs">${p.email ? esc(p.email) + ' · ' : ''}${p.role === 'admin' ? 'Administrador' : 'Professor'}${p.active ? '' : ' · sem acesso'}</div></div>${p.belt ? belt(p.belt) : ''}`;
-        // Professor vê a equipe e cadastra professores; editar, desativar e trocar senha continuam só do administrador.
-        return adm ? `<button class="item" data-act="staff-edit" data-id="${p.id}" style="${p.active ? '' : 'opacity:.5'}">${inner}</button>` : `<div class="item" style="${p.active ? '' : 'opacity:.5'}">${inner}</div>`; }).join('')}</div>
+    ${adm ? `<div class="section-title"><h2>Equipe</h2><button class="link" data-act="staff-edit">+ Adicionar</button></div>
+      <div class="list">${S.staff.map(p => `<button class="item" data-act="staff-edit" data-id="${p.id}" style="${p.active ? '' : 'opacity:.5'}"><div class="avatar">${esc(initials(p.name))}</div><div class="grow"><b class="small">${esc(p.name)}</b><div class="muted xs">${esc(p.email || '')} · ${p.role === 'admin' ? 'Administrador' : 'Professor'}${p.active ? '' : ' · sem acesso'}</div></div>${p.belt ? belt(p.belt) : ''}</button>`).join('')}</div>`
+      : `<div class="section-title"><h2>Equipe</h2><button class="link" data-act="staff-edit">+ Adicionar professor</button></div>
+      <div class="list" id="staff-ro">${S.staff.map(p => `<div class="item" style="${p.active ? '' : 'opacity:.5'}"><div class="avatar">${esc(initials(p.name))}</div><div class="grow"><b class="small">${esc(p.name)}</b><div class="muted xs">${p.role === 'admin' ? 'Administrador' : 'Professor'}${p.active ? '' : ' · sem acesso'}</div></div>${p.belt ? belt(p.belt) : ''}</div>`).join('')}</div>
+      <p class="muted xs">Você pode cadastrar professores. Cadastrar administradores, editar, trocar função ou senha e desativar acessos é com o administrador.</p>`}
     <div class="section-title"><h2>Minha conta</h2></div>
     <form id="pw" class="card form-grid" novalidate><label class="field"><span>Senha atual</span><input class="input" type="password" name="current" autocomplete="current-password"></label>
       <label class="field"><span>Nova senha</span><input class="input" type="password" name="password" autocomplete="new-password" minlength="10"></label><button class="btn ghost full">Trocar senha</button></form>
@@ -829,13 +836,17 @@ VIEWS.ajustes = () => {
   };
 };
 
+// Administrador: cadastra e edita (função, senha, acesso). Professor: só cadastra professor; não edita ninguém (a API também
+// recusa: POST com função administrador e qualquer PUT são 403) e não vê e-mails da equipe.
 function openStaff(id) {
-  if (id && !isAdmin()) return;   // só o administrador edita alguém da equipe (o servidor também recusa)
+  const adm = isAdmin();
+  if (id && !adm) return;
   const p = id ? S.staff.find(x => x.id === id) : { role: 'professor', active: 1 };
   const w = sheet(`${sheetHead(id ? 'Editar acesso' : 'Novo professor')}<form id="sf" class="form-grid" novalidate>
     <label class="field full"><span>Nome</span><input class="input" name="name" maxlength="80" value="${esc(p.name || '')}" autofocus required></label>
     ${id ? '' : '<label class="field full"><span>E-mail (login)</span><input class="input" type="email" name="email" required></label>'}
-    ${isAdmin() ? `<label class="field"><span>Função</span><select class="input" name="role"><option value="professor" ${p.role === 'professor' ? 'selected' : ''}>Professor</option><option value="admin" ${p.role === 'admin' ? 'selected' : ''}>Administrador</option></select></label>` : '<input type="hidden" name="role" value="professor">'}
+    ${adm ? `<label class="field"><span>Função</span><select class="input" name="role"><option value="professor" ${p.role === 'professor' ? 'selected' : ''}>Professor</option><option value="admin" ${p.role === 'admin' ? 'selected' : ''}>Administrador</option></select></label>`
+      : '<input type="hidden" name="role" value="professor"><div class="field"><span>Função</span><div class="input" aria-readonly="true">Professor</div></div>'}
     <label class="field"><span>Faixa</span><select class="input" name="belt"><option value="">–</option>${BELTS.map(b => `<option value="${b}" ${p.belt === b ? 'selected' : ''}>${cap(b)}</option>`).join('')}</select></label>
     <label class="field full"><span>${id ? 'Nova senha (deixe em branco para manter)' : 'Senha inicial (mín. 10)'}</span><input class="input" type="text" name="password" autocomplete="new-password"></label>
     ${id ? `<label class="field full row" style="gap:8px"><input type="checkbox" name="active" ${p.active ? 'checked' : ''}> <span style="margin:0">Pode acessar o sistema</span></label>` : ''}
@@ -1119,6 +1130,8 @@ document.addEventListener('click', e => {
 window.addEventListener('hashchange', () => {
   closeSheet();
   crmOnNav();   // CRM-05: tarefas voltam do servidor ao trocar de tela (web/crm.js)
+  stkOnNav();   // EST-01: produto e materiais voltam do servidor (web/estoque.js)
+  grdOnNav();   // GRD-01: a evolução do aluno volta do servidor (web/graduacao.js)
   const [r, id] = route();
   if (r === 'aluno' && (!detail || detail.student.id !== id)) { S.ui.detailTab = 'graduacao'; detail = null; }
   if (r === 'aulas') lessonsCache = null;

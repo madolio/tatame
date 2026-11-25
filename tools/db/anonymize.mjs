@@ -33,7 +33,7 @@ export const RULES = {
   password_resets: { drop: true },
   audit_log: { columns: { id: 'keep', at: 'keep', event: 'keep', staff_id: 'keep', detail: 'NULL', actor_id: 'keep', target_type: 'keep', target_id: 'keep', outcome: 'keep' } },   // 003: ids e domínios fechados, sem dado pessoal
   settings: { columns: { key: 'keep', value: "CASE key WHEN 'academy_name' THEN 'Academia de Teste (anonimizada)' ELSE value END" },
-    deleteWhere: "key IN ('setup_token', 'setup_token_hash', 'setup_token_expires')", allowedKeys: ['academy_name', 'setup_done', 'setup_token', 'setup_token_hash', 'setup_token_expires'] },
+    deleteWhere: "key IN ('setup_token', 'setup_token_hash', 'setup_token_expires')", allowedKeys: ['academy_name', 'setup_done', 'setup_token', 'setup_token_hash', 'setup_token_expires', 'risk_days'] },
   students: { columns: {
     id: 'keep', name: `'Aluno ' || ${ord('students')}`, nickname: 'NULL', birth_date: "CASE WHEN birth_date IS NULL THEN NULL ELSE substr(birth_date, 1, 4) || '-07-01' END",
     sex: 'NULL', phone: 'NULL', email: 'NULL', start_date: 'keep', prior_months: 'keep', belt: 'keep', degrees: 'keep', belt_since: 'keep', degree_since: 'keep',
@@ -71,6 +71,29 @@ export const RULES = {
   crm_interactions: { columns: { id: 'keep', lead_id: 'keep', student_id: 'keep', kind: 'keep', body: REDACTED, occurred_at: 'keep', staff_id: 'keep', lesson_id: 'keep',
     from_stage_id: 'keep', to_stage_id: 'keep', created_at: 'keep', updated_at: 'keep', outcome: 'keep' } },
   crm_tasks: { columns: { id: 'keep', lead_id: 'keep', student_id: 'keep', title: REDACTED, notes: ifSet('notes', REDACTED), due_date: 'keep', due_time: 'keep', assignee_id: 'keep', done_at: 'keep', done_by: 'keep', created_by: 'keep', created_at: 'keep', updated_at: 'keep' } },
+  // EST-01 (009): catálogo é configuração (scan); a observação da movimentação é texto livre (substituída). Quantidades,
+  // saldos, motivos, datas, aluno da entrega (id) e quem registrou (id) ficam: são o histórico do estoque.
+  stock_categories: { columns: { id: 'keep', name: 'scan', active: 'keep', created_at: 'keep', updated_at: 'keep' } },
+  stock_products: { columns: { id: 'keep', name: 'scan', description: ifSet('description', REDACTED), category_id: 'keep', active: 'keep', created_by: 'keep', created_at: 'keep', updated_at: 'keep' } },
+  stock_variants: { columns: { id: 'keep', product_id: 'keep', name: 'scan', size: 'scan', color: 'scan', sku: 'scan', min_qty: 'keep', qty: 'keep', active: 'keep', created_at: 'keep', updated_at: 'keep' } },
+  stock_movements: { columns: { id: 'keep', variant_id: 'keep', direction: 'keep', kind: 'keep', quantity: 'keep', qty_before: 'keep', qty_after: 'keep', note: ifSet('note', REDACTED),
+    student_id: 'keep', corrects_id: 'keep', request_id: 'keep', staff_id: 'keep', occurred_at: 'keep' } },
+  // GRD-01 (010): sistemas, faixas e critérios são configuração (scan; descrições substituídas). Trajetória, registros e
+  // avaliações ficam (ids, faixas, graus, datas, resultados, notas de 1 a 5): são o histórico de graduação. Observações,
+  // justificativas, próximos passos, motivos e comentários são texto livre: substituídos ('[anonimizado]', o único valor que
+  // os gatilhos de imutabilidade aceitam numa linha já gravada).
+  grad_systems: { columns: { id: 'keep', modality: 'scan', name: 'scan', description: ifSet('description', REDACTED), active: 'keep', created_by: 'keep', created_at: 'keep', updated_at: 'keep' } },
+  grad_levels: { columns: { id: 'keep', system_id: 'keep', name: 'scan', position: 'keep', degrees: 'keep', color: 'keep', color2: 'keep', active: 'keep', created_at: 'keep', updated_at: 'keep' } },
+  grad_criteria: { columns: { id: 'keep', system_id: 'keep', name: 'scan', description: ifSet('description', REDACTED), position: 'keep', active: 'keep', created_at: 'keep', updated_at: 'keep' } },
+  grad_enrollments: { columns: { id: 'keep', student_id: 'keep', system_id: 'keep', level_id: 'keep', degree: 'keep', since: 'keep', record_id: 'keep', version: 'keep',
+    notes: ifSet('notes', REDACTED), created_by: 'keep', created_at: 'keep', updated_at: 'keep' } },
+  grad_records: { columns: { id: 'keep', enrollment_id: 'keep', student_id: 'keep', system_id: 'keep', kind: 'keep', from_level_id: 'keep', from_degree: 'keep', from_label: 'scan',
+    from_position: 'keep', to_level_id: 'keep', to_degree: 'keep', to_label: 'scan', to_position: 'keep', skipped: 'keep', justification: ifSet('justification', REDACTED),
+    note: ifSet('note', REDACTED), effective_date: 'keep', prev_id: 'keep', corrects_id: 'keep', request_id: 'keep', staff_id: 'keep', created_at: 'keep' } },
+  grad_evaluations: { columns: { id: 'keep', enrollment_id: 'keep', student_id: 'keep', system_id: 'keep', status: 'keep', scheduled_for: 'keep', date: 'keep', evaluator_id: 'keep',
+    level_id: 'keep', degree: 'keep', level_label: 'scan', result: 'keep', notes: ifSet('notes', REDACTED), next_steps: ifSet('next_steps', REDACTED), criteria_count: 'keep',
+    cancel_reason: ifSet('cancel_reason', REDACTED), request_id: 'keep', created_by: 'keep', created_at: 'keep', recorded_by: 'keep', recorded_at: 'keep', cancelled_by: 'keep', cancelled_at: 'keep' } },
+  grad_evaluation_scores: { columns: { evaluation_id: 'keep', criterion_id: 'keep', criterion_name: 'scan', score: 'keep', comment: ifSet('comment', REDACTED) } },
   student_instructors: { columns: { id: 'keep', student_id: 'keep', staff_id: 'keep', since: 'keep', ended_at: 'keep', created_by: 'keep', created_at: 'keep' } },
   attendance: { columns: { lesson_id: 'keep', student_id: 'keep' } },
   techniques: { columns: { id: 'keep', name: 'scan', category: 'keep', min_belt: 'keep', difficulty: 'keep', description: 'scan', active: 'keep' } },
@@ -100,7 +123,9 @@ function sensitiveValues(db, tables) {
   grab('staff', ['name', 'email', 'pass_hash', 'pass_salt'], ['name']);
   grab('students', ['name', 'nickname', 'phone', 'email', 'goals', 'notes'], ['name', 'nickname']);
   grab('crm_leads', ['name', 'contact_name', 'phone', 'email', 'interest', 'source_detail', 'lost_reason'], ['name', 'contact_name']);
-  grab('crm_interactions', ['body']); grab('crm_tasks', ['title', 'notes']);
+  grab('crm_interactions', ['body']); grab('crm_tasks', ['title', 'notes']); grab('stock_movements', ['note']); grab('stock_products', ['description']);
+  grab('grad_systems', ['description']); grab('grad_criteria', ['description']); grab('grad_enrollments', ['notes']); grab('grad_records', ['justification', 'note']);
+  grab('grad_evaluations', ['notes', 'next_steps', 'cancel_reason']); grab('grad_evaluation_scores', ['comment']);
   grab('lessons', ['title', 'notes']); grab('agenda_exceptions', ['reason']); grab('promotions', ['notes']); grab('skills', ['note']); grab('audit_log', ['detail']);
   grab('auth_sessions', ['token_hash']); grab('password_resets', ['code_hash']); grab('login_attempts', ['key']);
   if (tables.includes('settings')) for (const r of db.prepare("SELECT value FROM settings WHERE key IN ('academy_name', 'setup_token')").all()) add(r.value, false);

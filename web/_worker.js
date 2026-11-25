@@ -321,7 +321,8 @@ const CRM_LOST = { preco: 'Preço', horario: 'Horário das aulas', distancia: 'D
 const DENY_ACTIONS = ['student_delete', 'student_graduation_fix', 'promotion_undo', 'lesson_update', 'lesson_delete', 'class_delete',
   'technique_create', 'technique_update', 'technique_delete', 'rules_update', 'settings_update', 'staff_create', 'staff_update', 'students_export',
   'lesson_cancel', 'agenda_holiday', 'portal_link_revoke', 'portal_account_revoke', 'journal_save', 'checkin_decide', 'crm_lead_delete', 'crm_interaction_update', 'crm_interaction_delete',
-  'crm_task_update', 'crm_task_delete', 'crm_task_done', 'crm_reports', 'crm_reports_export'];
+  'crm_task_update', 'crm_task_delete', 'crm_task_done', 'crm_reports', 'crm_reports_export', 'stock_admin', 'stock_adjust',
+  'grad_admin', 'grad_correct', 'grad_evaluation_annul'];
 const TARGET_ID = { staff: AUD_ID, student: AUD_ID, lesson: AUD_ID, promotion: AUD_ID, class: AUD_ID, technique: v => typeof v === 'string' && /^\d{1,10}$/.test(v),
   rules: v => v === null, settings: AUD_ONE('academy_name', 'risk_days'), export: AUD_ONE('alunos.csv', 'crm_relatorio.csv') };
 const PROMO = { aluno: AUD_ID, tipo: AUD_ONE('grau', 'faixa'), de_faixa: AUD_ONE(...BELTS), de_graus: AUD_INT(0, 6), para_faixa: AUD_ONE(...BELTS), para_graus: AUD_INT(0, 6) };
@@ -346,7 +347,8 @@ const AUDIT_EVENTS = {
   // ----- novos (6.4-C): staff_id NULL -----
   setup_completed: { target: ['staff'], outcomes: ['ok'], detail: { papel: AUD_ONE('admin') } },
   logout: { target: ['staff'], outcomes: ['ok'] },
-  staff_created: { target: ['staff'], outcomes: ['ok'], detail: { papel: AUD_ONE(...ROLES) } },
+  // ator_papel: o papel de quem cadastrou, conferido no banco no mesmo comando do INSERT (professor cadastra professor).
+  staff_created: { target: ['staff'], outcomes: ['ok'], detail: { papel: AUD_ONE(...ROLES), ator_papel: AUD_ONE(...ROLES) } },
   staff_updated: { target: ['staff'], outcomes: ['ok'], detail: { campos: AUD_LIST(AUD_ONE('name', 'belt'), 2) } },
   staff_role_changed: { target: ['staff'], outcomes: ['ok'], detail: { de: AUD_ONE(...ROLES), para: AUD_ONE(...ROLES) } },
   staff_deactivated: { target: ['staff'], outcomes: ['ok'], detail: { sessoes_encerradas: AUD_BOOL, codigos_de_recuperacao_invalidados: AUD_BOOL } },
@@ -417,7 +419,33 @@ const AUDIT_EVENTS = {
   // CRM-06: conversão. Ids, o modo (aluno novo ou já cadastrado), a etapa de onde saiu e se estava perdido; nenhum dado pessoal.
   crm_lead_converted: { target: [null], outcomes: ['ok'], detail: { lead: AUD_ID, aluno: AUD_ID, modo: AUD_ONE('novo', 'vincular'), etapa: AUD_ID, perdido: AUD_BOOL } },
   // CRM-08: exportação do relatório do CRM. Só o número de linhas e QUAIS filtros (nunca nomes, ids escolhidos ou valores).
-  crm_report_exported: { target: ['export'], outcomes: ['ok'], detail: { linhas: AUD_INT(0, 100000), todo_periodo: AUD_BOOL, filtros: AUD_LIST(AUD_ONE('responsavel', 'etapa', 'situacao'), 3) } }
+  crm_report_exported: { target: ['export'], outcomes: ['ok'], detail: { linhas: AUD_INT(0, 100000), todo_periodo: AUD_BOOL, filtros: AUD_LIST(AUD_ONE('responsavel', 'etapa', 'situacao'), 3) } },
+  // EST-01 (migração 009): catálogo, ajustes e correções. Alvo nulo (o CHECK de target_type é fechado), ids e campos; nunca nomes
+  // de produto, observações ou dados do aluno. Entradas, saídas e entregas comuns já ficam registradas em stock_movements (imutável).
+  stock_category_created: { target: [null], outcomes: ['ok'], detail: { categoria: AUD_ID } },
+  stock_category_updated: { target: [null], outcomes: ['ok'], detail: { categoria: AUD_ID, campos: AUD_LIST(AUD_ONE('name', 'active'), 2) } },
+  stock_product_created: { target: [null], outcomes: ['ok'], detail: { produto: AUD_ID, variacoes: AUD_INT(1, 60), categoria: AUD_NULL(AUD_ID) } },
+  stock_product_updated: { target: [null], outcomes: ['ok'], detail: { produto: AUD_ID, campos: AUD_LIST(AUD_ONE('name', 'description', 'category_id', 'active'), 4) } },
+  stock_variant_created: { target: [null], outcomes: ['ok'], detail: { produto: AUD_ID, variacao: AUD_ID, saldo_inicial: AUD_INT(0, 1000000) } },
+  stock_variant_updated: { target: [null], outcomes: ['ok'], detail: { produto: AUD_ID, variacao: AUD_ID, campos: AUD_LIST(AUD_ONE('name', 'size', 'color', 'sku', 'min_qty', 'active'), 6) } },
+  stock_adjusted: { target: [null], outcomes: ['ok'], detail: { movimento: AUD_ID, variacao: AUD_ID, motivo: AUD_ONE('ajuste_entrada', 'ajuste_saida', 'correcao'), quantidade: AUD_INT(1, 100000), corrige: AUD_ID } },
+  // GRD-01 (docs/graduacao.md): ids, quantidades, campos alterados, número de etapas, resultado. Nunca nomes de faixa, de
+  // sistema ou de aluno, observações, justificativas ou comentários. Registros e avaliações ficam nas próprias tabelas (imutáveis).
+  grad_system_created: { target: [null], outcomes: ['ok'], detail: { sistema: AUD_ID, faixas: AUD_INT(1, 60), criterios: AUD_INT(0, 30) } },
+  grad_system_updated: { target: [null], outcomes: ['ok'], detail: { sistema: AUD_ID, campos: AUD_LIST(AUD_ONE('modality', 'name', 'description', 'active'), 4) } },
+  grad_level_created: { target: [null], outcomes: ['ok'], detail: { sistema: AUD_ID, faixa: AUD_ID } },
+  grad_level_updated: { target: [null], outcomes: ['ok'], detail: { sistema: AUD_ID, faixa: AUD_ID, campos: AUD_LIST(AUD_ONE('name', 'degrees', 'color', 'color2', 'active'), 5) } },
+  grad_level_deleted: { target: [null], outcomes: ['ok'], detail: { sistema: AUD_ID, faixa: AUD_ID } },
+  grad_levels_reordered: { target: [null], outcomes: ['ok'], detail: { sistema: AUD_ID, faixas: AUD_INT(1, 60) } },
+  grad_criterion_created: { target: [null], outcomes: ['ok'], detail: { sistema: AUD_ID, criterio: AUD_ID } },
+  grad_criterion_updated: { target: [null], outcomes: ['ok'], detail: { sistema: AUD_ID, criterio: AUD_ID, campos: AUD_LIST(AUD_ONE('name', 'description', 'active'), 3) } },
+  grad_enrolled: { target: ['student'], outcomes: ['ok'], detail: { sistema: AUD_ID, trajetoria: AUD_ID, registro: AUD_ID } },
+  grad_promoted: { target: ['student'], outcomes: ['ok'], detail: { sistema: AUD_ID, trajetoria: AUD_ID, registro: AUD_ID, etapas: AUD_INT(1, 1000), salto: AUD_BOOL } },
+  grad_corrected: { target: ['student'], outcomes: ['ok'], detail: { sistema: AUD_ID, trajetoria: AUD_ID, registro: AUD_ID, corrige: AUD_ID } },
+  grad_notes_updated: { target: ['student'], outcomes: ['ok'], detail: { sistema: AUD_ID, trajetoria: AUD_ID } },
+  grad_evaluation_saved: { target: ['student'], outcomes: ['ok'], detail: { sistema: AUD_ID, avaliacao: AUD_ID, situacao: AUD_ONE('agendada', 'realizada'),
+    resultado: AUD_NULL(AUD_ONE('aprovado', 'em_desenvolvimento', 'reprovado', 'inconclusiva')), criterios: AUD_INT(0, 60) } },
+  grad_evaluation_cancelled: { target: ['student'], outcomes: ['ok'], detail: { sistema: AUD_ID, avaliacao: AUD_ID, de: AUD_ONE('agendada', 'realizada') } }
 };
 // Valores da linha, já conferidos. target = [tipo, id] ou null. targetSql: id do alvo calculado no banco (técnica recém-criada).
 function auditValues(event, { actor = null, target = null, outcome = 'ok', detail = null } = {}, targetSql = false) {
@@ -1951,6 +1979,237 @@ const RPT_SRC = { indicacao: 'Indicação', instagram: 'Instagram', whatsapp: 'W
 const RPT_KIND = { ligacao: 'Ligação', whatsapp: 'WhatsApp', email: 'E-mail', visita: 'Visita', aula_experimental: 'Aula experimental', nota: 'Nota' };
 const RPT_OUT = { sem_resposta: 'Sem resposta', conversou: 'Conversou', quer_voltar: 'Quer voltar', nao_volta: 'Não pretende voltar', null: 'Sem resultado registrado' };
 
+// =====================================================================
+// EST-01: produtos e estoque (docs/estoque.md). Sem preço, venda, cobrança ou fornecedor: só quantidade.
+// Saldo = stock_variants.qty (>= 0 pelo CHECK). Toda mudança de saldo é uma linha de stock_movements no MESMO batch, com o saldo
+// anterior e o posterior lidos e gravados pelo próprio banco (INSERT ... SELECT v.qty), e o UPDATE do saldo só acontece se a
+// linha da movimentação foi inserida. Duas movimentações ao mesmo tempo: cada batch é uma transação; a segunda vê o saldo já
+// alterado pela primeira e, se não houver saldo, não grava nada (409).
+// =====================================================================
+const STK_IN = ['compra', 'devolucao', 'ajuste_entrada'], STK_OUT = ['entrega', 'uso_interno', 'perda', 'ajuste_saida'];
+const STK_ADJUST = ['ajuste_entrada', 'ajuste_saida'];
+const STK_PRODUCT_FIELDS = ['name', 'description', 'category_id', 'active'];
+const STK_VARIANT_FIELDS = ['name', 'size', 'color', 'sku', 'min_qty', 'active'];
+const STK_NOW = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
+// Situação do saldo: zerado (0), baixo (no mínimo ou abaixo, quando há mínimo) ou ok.
+const stkStatus = v => v.qty === 0 ? 'zerado' : v.min_qty > 0 && v.qty <= v.min_qty ? 'baixo' : 'ok';
+const stkVariantOut = v => ({ id: v.id, product_id: v.product_id, name: v.name, size: v.size, color: v.color, sku: v.sku, min_qty: v.min_qty, qty: v.qty,
+  active: !!v.active, status: stkStatus(v), created_at: v.created_at, updated_at: v.updated_at });
+function stkVariantFields(b) {
+  const o = {
+    name: str(b.name, { min: 1, max: 60, field: 'Identificação da variação', required: true }),
+    size: str(b.size, { max: 20, field: 'Tamanho' }) || null,
+    color: str(b.color, { max: 30, field: 'Cor' }) || null,
+    sku: str(b.sku, { max: 40, field: 'Código (SKU)' }) || null,
+    min_qty: int(b.min_qty ?? 0, 0, 100000, 'Estoque mínimo') ?? 0
+  };
+  return o;
+}
+async function stkProductFields(db, b) {
+  const o = {
+    name: str(b.name, { min: 2, max: 80, field: 'Nome do produto', required: true }),
+    description: str(b.description, { max: 1000, field: 'Descrição' }) || null,
+    category_id: idOf(b.category_id, 'Categoria')
+  };
+  if (o.category_id && !(await first(db, 'SELECT 1 x FROM stock_categories WHERE id = ?', o.category_id))) bad('Categoria não encontrada.');
+  return o;
+}
+const STK_MOV_SELECT = `SELECT m.*, v.name variant_name, v.size variant_size, v.color variant_color, p.id product_id, p.name product_name, c.name category_name,
+    s.name staff_name, st.name student_name, (SELECT x.id FROM stock_movements x WHERE x.corrects_id = m.id) corrected_by,
+    (SELECT o.kind FROM stock_movements o WHERE o.id = m.corrects_id) corrects_kind
+  FROM stock_movements m JOIN stock_variants v ON v.id = m.variant_id JOIN stock_products p ON p.id = v.product_id
+  LEFT JOIN stock_categories c ON c.id = p.category_id LEFT JOIN staff s ON s.id = m.staff_id LEFT JOIN students st ON st.id = m.student_id`;
+const stkMovOut = (r, me) => ({ id: r.id, direction: r.direction, kind: r.kind, quantity: r.quantity, qty_before: r.qty_before, qty_after: r.qty_after, note: r.note,
+  occurred_at: r.occurred_at, product: { id: r.product_id, name: r.product_name, category: r.category_name || null },
+  variant: { id: r.variant_id, name: r.variant_name, size: r.variant_size, color: r.variant_color },
+  staff: r.staff_id ? { id: r.staff_id, name: r.staff_name } : null, student: r.student_id ? { id: r.student_id, name: r.student_name } : null,
+  corrects: r.corrects_id ? { id: r.corrects_id, kind: r.corrects_kind } : null, corrected_by: r.corrected_by || null,
+  can_correct: me.role === 'admin' && r.kind !== 'correcao' && r.kind !== 'saldo_inicial' && !r.corrected_by });
+// Comandos de uma movimentação para entrar num batch: a linha (com saldo anterior e posterior calculados pelo banco) e o saldo.
+// `extra`: condição SQL a mais (com parâmetros) avaliada no mesmo INSERT. active=false: vale mesmo com variação/produto inativos (correção).
+function stkMoveStmts(db, m, { active = true, expected = null, extra = '', extraP = [] } = {}) {
+  const delta = m.direction === 'entrada' ? m.quantity : -m.quantity;
+  const cond = `v.id = ?${active ? ' AND v.active = 1 AND p.active = 1' : ''} AND v.qty + ? BETWEEN 0 AND 1000000${expected != null ? ' AND v.qty = ?' : ''}${extra}`;
+  return [
+    db.prepare(`INSERT INTO stock_movements (id, variant_id, direction, kind, quantity, qty_before, qty_after, note, student_id, corrects_id, request_id, staff_id)
+        SELECT ?, v.id, ?, ?, ?, v.qty, v.qty + ?, ?, ?, ?, ?, ? FROM stock_variants v JOIN stock_products p ON p.id = v.product_id WHERE ${cond}`)
+      .bind(m.id, m.direction, m.kind, m.quantity, delta, m.note || null, m.student_id || null, m.corrects_id || null, m.request_id || null, m.staff_id,
+        m.variant_id, delta, ...(expected != null ? [expected] : []), ...extraP),
+    db.prepare(`UPDATE stock_variants SET qty = qty + ?, updated_at = ${STK_NOW} WHERE id = ? AND EXISTS (SELECT 1 FROM stock_movements WHERE id = ?)`).bind(delta, m.variant_id, m.id)
+  ];
+}
+// Por que uma movimentação não entrou (depois do batch): a resposta diz o que mudou, com o saldo atual.
+async function stkWhyNot(db, vid, m, expected, active = true) {
+  const v = await first(db, 'SELECT v.qty, v.active, p.active p_active FROM stock_variants v JOIN stock_products p ON p.id = v.product_id WHERE v.id = ?', vid);
+  if (!v) throw new HttpError(404, 'Variação não encontrada.');
+  if (active && (!v.active || !v.p_active)) throw new HttpError(409, 'Produto ou variação inativa: reative antes de movimentar o estoque.');
+  if (expected != null && v.qty !== expected) throw new HttpError(409, `O saldo mudou enquanto você registrava: agora é ${v.qty}. Confira e tente de novo.`);
+  if (m.direction === 'saida' && v.qty < m.quantity) throw new HttpError(409, `Saldo insuficiente: há ${v.qty} em estoque. O saldo não pode ficar negativo.`);
+  if (m.direction === 'entrada' && v.qty + m.quantity > 1000000) bad('Saldo máximo de 1.000.000 unidades.');
+  throw new HttpError(409, 'O estoque mudou enquanto você registrava. Recarregue e tente de novo.');
+}
+const stkUnique = e => { const s = String(e && (e.message || e)); return /UNIQUE/i.test(s) ? s : null; };
+
+// =====================================================================
+// GRD-01: graduação e evolução técnica configurável por modalidade (docs/graduacao.md). Convive com a graduação de
+// jiu-jitsu que já existia (students.belt/degrees, promotions, rules, critérios de "aptos"), que não muda.
+// Sistema = sequência de faixas de uma modalidade, configurada pela academia (nenhuma sequência fixa no código). Trajetória =
+// graduação vigente do aluno em um sistema. Registro = cada mudança dela (inicial, promoção, correção), imutável. A promoção
+// é sempre explícita: avaliação, frequência, idade ou tempo na faixa NUNCA promovem nem bloqueiam (só aparecem como apoio).
+// Atomicidade: o registro é inserido com INSERT ... SELECT a partir da trajetória, condicionado à versão lida, e a trajetória
+// só muda se o registro entrou (mesmo batch). Duas promoções ao mesmo tempo: a segunda não grava nada (409).
+// =====================================================================
+const GRD_RESULTS = ['aprovado', 'em_desenvolvimento', 'reprovado', 'inconclusiva'];
+const GRD_EVAL_STATUS = ['agendada', 'realizada', 'cancelada', 'anulada'];
+const GRD_KINDS = ['inicial', 'promocao', 'correcao'];
+const GRD_SYSTEM_FIELDS = ['modality', 'name', 'description', 'active'];
+const GRD_LEVEL_FIELDS = ['name', 'degrees', 'color', 'color2', 'active'];
+const GRD_CRITERION_FIELDS = ['name', 'description', 'active'];
+const GRD_LEVELS_MAX = 60, GRD_CRITERIA_MAX = 30;
+const grdColor = (v, field, required = false) => {
+  if (v === undefined || v === null || v === '') { if (required) bad(`${field} é obrigatória.`); return null; }
+  if (typeof v !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(v)) bad(`${field} inválida: use o formato #rrggbb.`);
+  return v.toLowerCase();
+};
+const grdSystemFields = b => ({
+  modality: str(b.modality, { min: 2, max: 40, field: 'Modalidade', required: true }),
+  name: str(b.name, { min: 2, max: 60, field: 'Nome do sistema', required: true }),
+  description: str(b.description, { max: 500, field: 'Descrição' }) || null
+});
+const grdLevelFields = b => ({
+  name: str(b.name, { min: 1, max: 40, field: 'Nome da faixa', required: true }),
+  degrees: int(b.degrees ?? 0, 0, 10, 'Graus da faixa') ?? 0,
+  color: grdColor(b.color ?? '#e8e6e1', 'Cor da faixa', true),
+  color2: grdColor(b.color2, 'Segunda cor')
+});
+const grdCriterionFields = b => ({
+  name: str(b.name, { min: 2, max: 60, field: 'Nome do critério', required: true }),
+  description: str(b.description, { max: 300, field: 'Descrição do critério' }) || null
+});
+const grdRid = b => str(b.request_id, { min: 8, max: 64, field: 'Identificador da requisição', required: true });
+const grdLevelOut = l => ({ id: l.id, system_id: l.system_id, name: l.name, position: l.position, degrees: l.degrees, color: l.color, color2: l.color2, active: !!l.active,
+  ...(l.students !== undefined ? { students: l.students, in_use: !!(l.students || l.used) } : {}) });
+const grdCriterionOut = c => ({ id: c.id, system_id: c.system_id, name: c.name, description: c.description, position: c.position, active: !!c.active });
+// Etapas à frente da graduação atual, na ordem configurada: cada grau é uma etapa e entrar numa faixa nova (com 0 grau) é
+// outra. Faixas inativas ficam fora (a atual vale mesmo inativa). Ex.: azul com 2 de 4 graus -> 3º grau (1 etapa), 4º grau
+// (2), roxa (3). Promover para a 1ª etapa é o passo normal; para qualquer outra é salto (justificativa obrigatória).
+function grdAhead(levels, cur) {
+  const curLevel = levels.find(l => l.id === cur.level_id), seq = [];
+  if (!curLevel) return seq;
+  for (const l of levels) {
+    if (l.position < curLevel.position || (!l.active && l.id !== curLevel.id)) continue;
+    for (let d = l.id === curLevel.id ? cur.degree + 1 : 0; d <= l.degrees; d++) seq.push({ level_id: l.id, level_name: l.name, degree: d, steps: seq.length + 1 });
+  }
+  return seq;
+}
+const grdOrder = 'ORDER BY position, name COLLATE NOCASE';
+const GRD_ENR_SELECT = `SELECT e.*, g.modality, g.name system_name, g.active system_active, l.name level_name, l.position level_position, l.degrees level_degrees,
+    l.color level_color, l.color2 level_color2, l.active level_active, st.name student_name, st.status student_status, st.birth_date student_birth,
+    r.kind rec_kind, r.staff_id rec_staff_id, rs.name rec_staff_name
+  FROM grad_enrollments e JOIN grad_systems g ON g.id = e.system_id JOIN grad_levels l ON l.id = e.level_id JOIN students st ON st.id = e.student_id
+  LEFT JOIN grad_records r ON r.id = e.record_id LEFT JOIN staff rs ON rs.id = r.staff_id`;
+const grdEnrOut = e => ({ id: e.id, student: { id: e.student_id, name: e.student_name, status: e.student_status },
+  system: { id: e.system_id, modality: e.modality, name: e.system_name, active: !!e.system_active },
+  level: { id: e.level_id, name: e.level_name, position: e.level_position, degrees: e.level_degrees, color: e.level_color, color2: e.level_color2, active: !!e.level_active },
+  degree: e.degree, since: e.since, version: e.version, record_id: e.record_id, notes: e.notes,
+  recorded_by: e.rec_staff_id ? { id: e.rec_staff_id, name: e.rec_staff_name } : null, created_at: e.created_at, updated_at: e.updated_at });
+const GRD_REC_SELECT = `SELECT r.*, g.modality, g.name system_name, st.name student_name, s.name staff_name, e.record_id current_id,
+    tl.color to_color, tl.color2 to_color2, fl.color from_color, fl.color2 from_color2, (SELECT x.id FROM grad_records x WHERE x.corrects_id = r.id) corrected_by,
+    (SELECT p.effective_date FROM grad_records p WHERE p.id = r.prev_id) prev_date
+  FROM grad_records r JOIN grad_enrollments e ON e.id = r.enrollment_id JOIN grad_systems g ON g.id = r.system_id JOIN students st ON st.id = r.student_id
+  JOIN grad_levels tl ON tl.id = r.to_level_id LEFT JOIN grad_levels fl ON fl.id = r.from_level_id LEFT JOIN staff s ON s.id = r.staff_id`;
+const grdRecOut = (r, me) => ({ id: r.id, kind: r.kind, enrollment_id: r.enrollment_id, student: { id: r.student_id, name: r.student_name },
+  system: { id: r.system_id, modality: r.modality, name: r.system_name },
+  from: r.from_level_id ? { level_id: r.from_level_id, label: r.from_label, degree: r.from_degree, color: r.from_color, color2: r.from_color2 } : null,
+  to: { level_id: r.to_level_id, label: r.to_label, degree: r.to_degree, color: r.to_color, color2: r.to_color2 },
+  skipped: !!r.skipped, justification: r.justification, note: r.note, effective_date: r.effective_date, corrects_id: r.corrects_id, corrected_by: r.corrected_by || null,
+  // Registro vigente antes deste (a graduação de "from") e a data efetiva dele: a tela de correção sugere essa data ao voltar
+  // para a graduação anterior e não deixa escolher data antes dela (a API recusa).
+  prev: r.prev_id ? { id: r.prev_id, effective_date: r.prev_date } : null,
+  current: r.current_id === r.id, staff: r.staff_id ? { id: r.staff_id, name: r.staff_name } : null, created_at: r.created_at,
+  can_correct: me.role === 'admin' && r.current_id === r.id && !r.corrected_by });
+const GRD_EVAL_SELECT = `SELECT v.*, g.modality, g.name system_name, st.name student_name, ev.name evaluator_name, cb.name created_by_name, xb.name cancelled_by_name,
+    (SELECT json_group_array(json_object('criterion_id', z.criterion_id, 'name', z.criterion_name, 'score', z.score, 'comment', z.comment))
+       FROM (SELECT c.* FROM grad_evaluation_scores c LEFT JOIN grad_criteria k ON k.id = c.criterion_id WHERE c.evaluation_id = v.id ORDER BY k.position, c.criterion_name) z) scores_json
+  FROM grad_evaluations v JOIN grad_systems g ON g.id = v.system_id JOIN students st ON st.id = v.student_id
+  LEFT JOIN staff ev ON ev.id = v.evaluator_id LEFT JOIN staff cb ON cb.id = v.created_by LEFT JOIN staff xb ON xb.id = v.cancelled_by`;
+const grdEvalOut = (v, me) => ({ id: v.id, enrollment_id: v.enrollment_id, student: { id: v.student_id, name: v.student_name },
+  system: { id: v.system_id, modality: v.modality, name: v.system_name }, status: v.status, scheduled_for: v.scheduled_for, date: v.date,
+  evaluator: v.evaluator_id ? { id: v.evaluator_id, name: v.evaluator_name } : null, level: v.level_id ? { id: v.level_id, label: v.level_label, degree: v.degree } : null,
+  result: v.result, notes: v.notes, next_steps: v.next_steps, scores: JSON.parse(v.scores_json || '[]'), cancel_reason: v.cancel_reason,
+  cancelled_by: v.cancelled_by ? { id: v.cancelled_by, name: v.cancelled_by_name } : null, cancelled_at: v.cancelled_at,
+  created_by: v.created_by ? { id: v.created_by, name: v.created_by_name } : null, created_at: v.created_at, recorded_at: v.recorded_at,
+  can_record: v.status === 'agendada', can_cancel: v.status === 'agendada', can_annul: v.status === 'realizada' && me.role === 'admin' });
+// Informação de apoio ao professor (nunca bloqueia nem promove): idade, tempo desde a última graduação, presenças OFICIAIS
+// (chamada do Diário de Aula, tabela attendance) desde então e a última avaliação realizada. As turmas não estão ligadas às
+// modalidades deste módulo: as presenças contam todas as aulas com chamada do aluno.
+async function grdSupport(db, e) {
+  const today = todayStr();
+  const [since, total, ev] = await Promise.all([
+    first(db, 'SELECT count(*) n, max(l.date) last FROM attendance a JOIN lessons l ON l.id = a.lesson_id WHERE a.student_id = ? AND l.date >= ? AND l.date <= ?', e.student_id, e.since, today),
+    first(db, 'SELECT count(*) n FROM attendance a JOIN lessons l ON l.id = a.lesson_id WHERE a.student_id = ? AND l.date <= ?', e.student_id, today),
+    first(db, "SELECT date, result FROM grad_evaluations WHERE enrollment_id = ? AND status = 'realizada' ORDER BY date DESC, recorded_at DESC LIMIT 1", e.id)
+  ]);
+  return { age: ageOn(e.student_birth, today), days_since: Math.max(0, daysBetween(e.since, today)), months_since: Math.round(Math.max(0, monthsBetween(e.since, today)) * 10) / 10,
+    classes_since: since.n, classes_total: total.n, last_class: since.last || null, last_evaluation: ev ? { date: ev.date, result: ev.result } : null };
+}
+async function grdLevels(db, sid) { return all(db, `SELECT * FROM grad_levels WHERE system_id = ? ${grdOrder}`, sid); }
+// Sistema completo: faixas (com quantos alunos estão nelas e se já foram usadas em algum registro ou avaliação) e critérios.
+async function grdSystemFull(db, sid) {
+  const g = await first(db, 'SELECT g.*, s.name creator FROM grad_systems g LEFT JOIN staff s ON s.id = g.created_by WHERE g.id = ?', sid);
+  if (!g) return null;
+  const [levels, criteria, n] = await Promise.all([
+    all(db, `SELECT l.*, (SELECT count(*) FROM grad_enrollments e WHERE e.level_id = l.id) students,
+        (EXISTS (SELECT 1 FROM grad_records r WHERE r.to_level_id = l.id OR r.from_level_id = l.id) OR EXISTS (SELECT 1 FROM grad_evaluations v WHERE v.level_id = l.id)) used
+      FROM grad_levels l WHERE l.system_id = ? ORDER BY l.position, l.name COLLATE NOCASE`, sid),
+    all(db, `SELECT * FROM grad_criteria WHERE system_id = ? ${grdOrder}`, sid),
+    first(db, 'SELECT count(*) n FROM grad_enrollments WHERE system_id = ?', sid)
+  ]);
+  return { id: g.id, modality: g.modality, name: g.name, description: g.description, active: !!g.active, created_by: g.creator || null, created_at: g.created_at, updated_at: g.updated_at,
+    students: n.n, levels: levels.map(grdLevelOut), criteria: criteria.map(grdCriterionOut) };
+}
+// Notas dos critérios de uma avaliação realizada: critérios ativos do sistema, cada um uma vez, nota 1 a 5 e/ou comentário.
+async function grdScores(db, systemId, raw) {
+  const items = list(raw, 'Critérios avaliados');
+  if (items.length > GRD_CRITERIA_MAX) bad(`No máximo ${GRD_CRITERIA_MAX} critérios.`);
+  const crit = new Map((await all(db, 'SELECT * FROM grad_criteria WHERE system_id = ? AND active = 1', systemId)).map(c => [c.id, c])), seen = new Set(), out = [];
+  for (const x of items) {
+    if (!x || typeof x !== 'object') bad('Critério avaliado inválido.');
+    const id = idOf(x.criterion_id, 'Critério', true), c = crit.get(id);
+    if (!c) bad('Critério não encontrado ou inativo neste sistema.');
+    if (seen.has(id)) bad(`O critério ${c.name} aparece duas vezes.`);
+    seen.add(id);
+    const score = int(x.score, 1, 5, `Nota de ${c.name}`), comment = str(x.comment, { max: 300, field: `Comentário de ${c.name}` }) || null;
+    if (score === null && !comment) continue;   // critério não avaliado: fica de fora
+    out.push({ criterion_id: id, name: c.name, score, comment });
+  }
+  return out;
+}
+// Faixa de uma avaliação para os filtros: a registrada nela (realizada/anulada: a graduação do aluno naquele dia) ou, se a
+// avaliação ainda não tem faixa (agendada, ou cancelada antes de acontecer), a faixa ATUAL da trajetória. Sem isso, o filtro
+// por faixa escondia todas as agendadas (level_id NULL), enquanto a distribuição de alunos da mesma tela usa a faixa atual.
+const GRD_EVAL_LEVEL = 'coalesce(v.level_id, (SELECT ge.level_id FROM grad_enrollments ge WHERE ge.id = v.enrollment_id))';
+// Intenção de uma avaliação nova, para comparar a repetição de um request_id com o que foi gravado. Só normaliza (sem
+// consultar o banco nem validar): a validação de verdade continua na gravação. Notas: critérios com nota ou comentário.
+const grdTxt = v => (typeof v === 'string' && v.trim()) ? v.trim() : null;
+const grdNum = v => v === undefined || v === null || v === '' ? null : Number(v);
+const grdScoreKey = items => (Array.isArray(items) ? items : []).map(x => x && typeof x === 'object' ? [String(x.criterion_id ?? ''), grdNum(x.score), grdTxt(x.comment)] : ['', null, null])
+  .filter(([, s, c]) => s !== null || c !== null).map(x => JSON.stringify(x)).sort().join('|');
+function grdEvalIntent(b, status, meId) {
+  return status === 'agendada'
+    ? ['agendada', grdTxt(b.scheduled_for), grdTxt(b.evaluator_id), grdTxt(b.notes)]
+    : ['realizada', grdTxt(b.date) || todayStr(), grdTxt(b.evaluator_id) || meId, grdTxt(b.result), grdTxt(b.notes), grdTxt(b.next_steps), grdScoreKey(b.scores)];
+}
+// Compara com a avaliação gravada como ela NASCEU. Criada agendada (scheduled_for preenchido): a data prevista; avaliador e
+// observações também, enquanto ninguém registrou o resultado (registrar troca os dois, e a repetição continua sendo a mesma).
+function grdEvalSame(want, v) {
+  if (want[0] === 'agendada') return v.scheduled_for !== null && v.scheduled_for === want[1]
+    && (v.recorded_at !== null || ((v.evaluator_id ?? null) === want[2] && (v.notes ?? null) === want[3]));
+  return v.scheduled_for === null && JSON.stringify(want) === JSON.stringify(['realizada', v.date, v.evaluator_id, v.result, v.notes, v.next_steps, grdScoreKey(JSON.parse(v.scores_json || '[]'))]);
+}
+const grdUnique = e => { const s = String(e && (e.message || e)); return /UNIQUE/i.test(s) ? s : null; };
+const grdTrig = e => { const s = String(e && (e.message || e)); return /graduacao_|registro_graduacao|avaliacao_imutavel/.test(s) ? s : null; };
+
 async function route(req, env, url, ctx) {
   const db = env.DB;
   if (!db) throw new HttpError(500, 'Banco de dados não configurado (binding DB).');
@@ -2246,9 +2505,14 @@ async function route(req, env, url, ctx) {
       // Histórico criado em paralelo (chamada gravada ao mesmo tempo) ou outra exclusão simultânea: nada apagado, nenhum evento.
       const noHistory = `EXISTS (SELECT 1 FROM students WHERE id = ?) AND NOT EXISTS (SELECT 1 FROM attendance WHERE student_id = ?)
         AND NOT EXISTS (SELECT 1 FROM promotions WHERE student_id = ?) AND NOT EXISTS (SELECT 1 FROM skills WHERE student_id = ?)
-        AND NOT EXISTS (SELECT 1 FROM skill_history WHERE student_id = ?) AND NOT EXISTS (SELECT 1 FROM crm_leads WHERE student_id = ?)`, NH = Array(6).fill(id);
+        AND NOT EXISTS (SELECT 1 FROM skill_history WHERE student_id = ?) AND NOT EXISTS (SELECT 1 FROM crm_leads WHERE student_id = ?)
+        AND NOT EXISTS (SELECT 1 FROM stock_movements WHERE student_id = ?) AND NOT EXISTS (SELECT 1 FROM grad_enrollments WHERE student_id = ?)`, NH = Array(8).fill(id);
       // CRM-06: aluno que veio de um interessado convertido guarda o histórico comercial (a conversão é definitiva): inativar.
       if (await first(db, 'SELECT 1 x FROM crm_leads WHERE student_id = ?', id)) throw new HttpError(409, 'Este aluno veio de um interessado convertido e tem histórico comercial: não pode ser excluído. Marque como inativo.');
+      // EST-01: material entregue fica no histórico do estoque (movimentação não se apaga): inativar.
+      if (await first(db, 'SELECT 1 x FROM stock_movements WHERE student_id = ?', id)) throw new HttpError(409, 'Este aluno recebeu materiais do estoque e esse histórico fica: não pode ser excluído. Marque como inativo.');
+      // GRD-01: trajetória de graduação (registros e avaliações não se apagam): inativar.
+      if (await first(db, 'SELECT 1 x FROM grad_enrollments WHERE student_id = ?', id)) throw new HttpError(409, 'Este aluno tem histórico de graduação por modalidade e esse histórico fica: não pode ser excluído. Marque como inativo.');
       // Formato do evento aprovado na 6.4-C mantido: as contagens são 0 por construção (a mesma condição as garante).
       const res = await db.batch([
         audit(db, 'student_deleted', { actor: me.id, target: T, detail: { presencas: 0, graduacoes: 0, avaliacoes: 0 } }, { where: noHistory, params: NH }),
@@ -2747,22 +3011,40 @@ async function route(req, env, url, ctx) {
     ]);
     return json({ ok: true });
   }
+  // Cadastro de membro da equipe. Administrador cadastra professor ou administrador; professor cadastra só professor (nunca
+  // administrador: 403 e action_denied staff_create). Não existe cadastro público: só alguém da equipe logado cadastra.
+  // Editar, trocar papel, senha ou desativar (PUT /api/staff/:id) continua só do administrador.
   if (path === '/api/staff' && method === 'POST') {
-    // Regra de negócio: professor cadastra outros PROFESSORES; criar administrador continua só do administrador. Editar, desativar e
-    // trocar senha de alguém da equipe (PUT abaixo) seguem só do administrador. O papel vem do corpo e é conferido ANTES de gravar.
     const b = await body();
-    if (oneOf(b.role, ['admin', 'professor'], 'Função', 'professor') === 'admin') await admin('staff_create');
+    // Papel validado explicitamente: ausente = professor; qualquer outro valor = 400. Pedir administrador exige ser administrador.
+    const role = oneOf(b.role, ['admin', 'professor'], 'Função', 'professor');
+    if (role === 'admin') await admin('staff_create');
     const email = checkEmail(b.email);
+    const name = str(b.name, { min: 2, max: 80, field: 'Nome', required: true }), belt = oneOf(b.belt, BELTS, 'Faixa', null);
     if (await first(db, 'SELECT id FROM staff WHERE email = ?', email)) throw new HttpError(409, 'Já existe alguém da equipe com esse e-mail.');
-    const { hash, salt } = await hashPassword(checkPassword(b.password, { email, name: b.name }));
+    const { hash, salt } = await hashPassword(checkPassword(b.password, { email, name }));
     const id = uuid();
-    const name = str(b.name, { min: 2, max: 80, field: 'Nome', required: true }), role = oneOf(b.role, ['admin', 'professor'], 'Função', 'professor'), belt = oneOf(b.belt, BELTS, 'Faixa', null);
-    // Criação de membro da equipe (papel no detail: criação de administrador = papel "admin"). E-mail e nome não vão para a auditoria.
-    await db.batch([
-      db.prepare('INSERT INTO staff (id, name, email, pass_hash, pass_salt, role, belt) VALUES (?,?,?,?,?,?,?)').bind(id, name, email, hash, salt, role, belt),
-      audit(db, 'staff_created', { actor: me.id, target: ['staff', id], detail: { papel: role } })
-    ]);
-    return json(await first(db, 'SELECT id, name, email, role, belt, active FROM staff WHERE id = ?', id), 201);
+    // Guarda no próprio INSERT (padrão V8 do PUT): quem cadastra ainda está ATIVO e com o MESMO papel lido no começo da
+    // requisição, e administrador só nasce de administrador. Desativado ou rebaixado no meio do caminho: nada é gravado.
+    // O evento entra no mesmo batch, só se a conta nova existe (ator = quem cadastrou; ator_papel = o papel conferido).
+    const guard = "EXISTS (SELECT 1 FROM staff WHERE id = ? AND active = 1 AND role = ? AND (? = 'professor' OR role = 'admin'))", G = [me.id, me.role, role];
+    let res;
+    try {
+      res = await db.batch([
+        db.prepare(`INSERT INTO staff (id, name, email, pass_hash, pass_salt, role, belt) SELECT ?, ?, ?, ?, ?, ?, ? WHERE ${guard}`).bind(id, name, email, hash, salt, role, belt, ...G),
+        audit(db, 'staff_created', { actor: me.id, target: ['staff', id], detail: { papel: role, ator_papel: me.role } }, { where: 'EXISTS (SELECT 1 FROM staff WHERE id = ?)', params: [id] })
+      ]);
+    } catch (e) { if (/UNIQUE/i.test(String(e && e.message))) throw new HttpError(409, 'Já existe alguém da equipe com esse e-mail.'); throw e; }
+    if (res?.[0]?.meta?.changes !== 1) {
+      const now = await first(db, 'SELECT role, active FROM staff WHERE id = ?', me.id);
+      if (!now || !now.active) throw new HttpError(401, 'Sessão expirada. Entre novamente.');
+      if (role === 'admin' && now.role !== 'admin') { await auditDenied(db, me.id, 'staff_create', 'requer_admin', null); throw new HttpError(403, 'Apenas o administrador pode fazer isso.'); }
+      throw new HttpError(409, 'Seu perfil de acesso mudou enquanto você cadastrava. Recarregue e tente de novo.');
+    }
+    // Professor não vê e-mail da equipe (como em /api/state): a resposta para ele vem sem o e-mail.
+    const out = await first(db, 'SELECT id, name, email, role, belt, active FROM staff WHERE id = ?', id);
+    if (me.role !== 'admin') delete out.email;
+    return json(out, 201);
   }
   if ((m = path.match(/^\/api\/staff\/([0-9a-f-]{36})$/)) && method === 'PUT') {
     await admin('staff_update', UUID_RE.test(m[1]) ? ['staff', m[1]] : null);
@@ -3156,6 +3438,755 @@ async function route(req, env, url, ctx) {
     ]);
     if (res[2].meta?.changes !== 1) throw new HttpError(409, 'O cadastro mudou enquanto você reativava. Recarregue e tente de novo.');
     return json({ ok: true, status: 'ativo' });
+  }
+
+  // ---------- EST-01: produtos e estoque (docs/estoque.md) ----------
+  // Matriz: consultar = os dois perfis; entrada (compra, devolução), saída (uso interno, perda) e entrega a aluno = os dois
+  // perfis; catálogo (categorias, produtos, variações, saldo inicial), ajustes e correções = só administrador (action_denied).
+  if (path.startsWith('/api/stock/')) {
+    const isAdm = me.role === 'admin';
+    // ----- categorias -----
+    if (path === '/api/stock/categories' && method === 'GET') {
+      return json({ items: (await all(db, `SELECT c.*, (SELECT count(*) FROM stock_products p WHERE p.category_id = c.id) products FROM stock_categories c ORDER BY c.active DESC, c.name COLLATE NOCASE`))
+        .map(c => ({ id: c.id, name: c.name, active: !!c.active, products: c.products })) });
+    }
+    if (path === '/api/stock/categories' && method === 'POST') {
+      await admin('stock_admin');
+      const name = str((await body()).name, { min: 2, max: 40, field: 'Nome da categoria', required: true }), id = uuid();
+      if (await first(db, 'SELECT 1 x FROM stock_categories WHERE name = ? COLLATE NOCASE', name)) throw new HttpError(409, 'Já existe uma categoria com esse nome.');
+      try {
+        await db.batch([audit(db, 'stock_category_created', { actor: me.id, detail: { categoria: id } }), db.prepare('INSERT INTO stock_categories (id, name) VALUES (?, ?)').bind(id, name)]);
+      } catch (e) { if (stkUnique(e)) throw new HttpError(409, 'Já existe uma categoria com esse nome.'); throw e; }
+      return json({ category: { id, name, active: true, products: 0 } }, 201);
+    }
+    if ((m = path.match(/^\/api\/stock\/categories\/([0-9a-f-]{36})$/)) && method === 'PUT') {
+      await admin('stock_admin');
+      const id = m[1], c = await first(db, 'SELECT * FROM stock_categories WHERE id = ?', id);
+      if (!c) throw new HttpError(404, 'Categoria não encontrada.');
+      const b = await body(), o = { name: str(b.name ?? c.name, { min: 2, max: 40, field: 'Nome da categoria', required: true }), active: flag(b.active, 'Ativa', c.active) };
+      const campos = ['name', 'active'].filter(k => o[k] !== c[k]);
+      if (campos.length) {
+        try {
+          await db.batch([audit(db, 'stock_category_updated', { actor: me.id, detail: { categoria: id, campos } }),
+            db.prepare(`UPDATE stock_categories SET name = ?, active = ?, updated_at = ${STK_NOW} WHERE id = ?`).bind(o.name, o.active, id)]);
+        } catch (e) { if (stkUnique(e)) throw new HttpError(409, 'Já existe uma categoria com esse nome.'); throw e; }
+      }
+      return json({ category: { id, name: o.name, active: !!o.active } });
+    }
+    // ----- produtos -----
+    if (path === '/api/stock/products' && method === 'GET') {
+      const q = url.searchParams, st = oneOf(q.get('status'), ['ativos', 'inativos', 'todos'], 'Situação', 'ativos');
+      const cat = q.get('category') || null; if (cat && cat !== 'nenhuma') idOf(cat, 'Categoria');
+      const level = oneOf(q.get('stock'), ['baixo', 'zerado', 'alerta'], 'Estoque', null);
+      const term = str(q.get('q'), { max: 80, field: 'Busca' });
+      const w = [], p = [];
+      if (st !== 'todos') { w.push('p.active = ?'); p.push(st === 'ativos' ? 1 : 0); }
+      if (cat) { if (cat === 'nenhuma') w.push('p.category_id IS NULL'); else { w.push('p.category_id = ?'); p.push(cat); } }
+      if (term) { w.push("(p.name LIKE ? ESCAPE '\\' OR EXISTS (SELECT 1 FROM stock_variants x WHERE x.product_id = p.id AND (x.name LIKE ? ESCAPE '\\' OR x.sku LIKE ? ESCAPE '\\')))"); const l = likeOf(term); p.push(l, l, l); }
+      const rows = await all(db, `SELECT p.*, c.name category_name,
+          (SELECT count(*) FROM stock_variants v WHERE v.product_id = p.id AND v.active = 1) variants,
+          (SELECT coalesce(sum(v.qty), 0) FROM stock_variants v WHERE v.product_id = p.id AND v.active = 1) total_qty,
+          (SELECT count(*) FROM stock_variants v WHERE v.product_id = p.id AND v.active = 1 AND v.qty = 0) zero,
+          (SELECT count(*) FROM stock_variants v WHERE v.product_id = p.id AND v.active = 1 AND v.qty > 0 AND v.min_qty > 0 AND v.qty <= v.min_qty) low
+        FROM stock_products p LEFT JOIN stock_categories c ON c.id = p.category_id ${w.length ? 'WHERE ' + w.join(' AND ') : ''} ORDER BY p.name COLLATE NOCASE`, ...p);
+      const items = rows.map(r => ({ id: r.id, name: r.name, description: r.description, category: r.category_id ? { id: r.category_id, name: r.category_name } : null, active: !!r.active,
+        variants: r.variants, total_qty: r.total_qty, low: r.low, zero: r.zero, updated_at: r.updated_at }))
+        .filter(r => !level || (level === 'baixo' ? r.low : level === 'zerado' ? r.zero : r.low || r.zero));
+      return json({ items });
+    }
+    if (path === '/api/stock/products' && method === 'POST') {
+      await admin('stock_admin');
+      const b = await body(), o = await stkProductFields(db, b), pid = uuid();
+      const vs = Array.isArray(b.variants) ? b.variants : [];
+      if (vs.length > 60) bad('No máximo 60 variações por vez.');
+      const variants = vs.map(x => ({ ...stkVariantFields(x || {}), id: uuid(), initial: int((x || {}).initial_qty ?? 0, 0, 1000000, 'Saldo inicial') ?? 0 }));
+      if (!variants.length) variants.push({ name: 'Único', size: null, color: null, sku: null, min_qty: 0, id: uuid(), initial: 0 });   // produto sem variação: uma, "Único"
+      const dupe = (list, k) => { const seen = new Set(); for (const v of list) { const key = v[k] && v[k].toLowerCase(); if (key && seen.has(key)) return v[k]; seen.add(key); } return null; };
+      if (dupe(variants, 'name')) bad(`Variação repetida: ${dupe(variants, 'name')}.`);
+      if (dupe(variants, 'sku')) bad(`Código (SKU) repetido: ${dupe(variants, 'sku')}.`);
+      if (await first(db, 'SELECT 1 x FROM stock_products WHERE name = ? COLLATE NOCASE', o.name)) throw new HttpError(409, 'Já existe um produto com esse nome. Abra o produto e acrescente a variação.');
+      for (const v of variants) if (v.sku && await first(db, 'SELECT 1 x FROM stock_variants WHERE sku = ? COLLATE NOCASE', v.sku)) throw new HttpError(409, `O código ${v.sku} já é de outra variação.`);
+      const stmts = [audit(db, 'stock_product_created', { actor: me.id, detail: { produto: pid, variacoes: variants.length, categoria: o.category_id } }),
+        db.prepare('INSERT INTO stock_products (id, name, description, category_id, created_by) VALUES (?, ?, ?, ?, ?)').bind(pid, o.name, o.description, o.category_id, me.id)];
+      for (const v of variants) {
+        stmts.push(db.prepare('INSERT INTO stock_variants (id, product_id, name, size, color, sku, min_qty) VALUES (?, ?, ?, ?, ?, ?, ?)').bind(v.id, pid, v.name, v.size, v.color, v.sku, v.min_qty));
+        if (v.initial) stmts.push(...stkMoveStmts(db, { id: uuid(), variant_id: v.id, direction: 'entrada', kind: 'saldo_inicial', quantity: v.initial, staff_id: me.id }));
+      }
+      try { await db.batch(stmts); }
+      catch (e) { const u = stkUnique(e); if (u) throw new HttpError(409, /sku/.test(u) ? 'Código (SKU) já usado por outra variação.' : 'Já existe um produto com esse nome.'); throw e; }
+      return json({ product_id: pid }, 201);
+    }
+    if ((m = path.match(/^\/api\/stock\/products\/([0-9a-f-]{36})$/)) && ['GET', 'PUT'].includes(method)) {
+      const id = m[1], p = await first(db, 'SELECT p.*, c.name category_name FROM stock_products p LEFT JOIN stock_categories c ON c.id = p.category_id WHERE p.id = ?', id);
+      if (!p) throw new HttpError(404, 'Produto não encontrado.');
+      if (method === 'PUT') {
+        await admin('stock_admin');
+        const b = await body(), o = { ...(await stkProductFields(db, b)), active: flag(b.active, 'Ativo', p.active) };
+        const campos = STK_PRODUCT_FIELDS.filter(k => (o[k] ?? null) !== (p[k] ?? null));
+        if (campos.length) {
+          if (o.name.toLowerCase() !== p.name.toLowerCase() && await first(db, 'SELECT 1 x FROM stock_products WHERE name = ? COLLATE NOCASE AND id <> ?', o.name, id)) throw new HttpError(409, 'Já existe um produto com esse nome.');
+          try {
+            await db.batch([audit(db, 'stock_product_updated', { actor: me.id, detail: { produto: id, campos } }),
+              db.prepare(`UPDATE stock_products SET name = ?, description = ?, category_id = ?, active = ?, updated_at = ${STK_NOW} WHERE id = ?`).bind(o.name, o.description, o.category_id, o.active, id)]);
+          } catch (e) { if (stkUnique(e)) throw new HttpError(409, 'Já existe um produto com esse nome.'); throw e; }
+        }
+      }
+      const r = await first(db, 'SELECT p.*, c.name category_name, s.name creator FROM stock_products p LEFT JOIN stock_categories c ON c.id = p.category_id LEFT JOIN staff s ON s.id = p.created_by WHERE p.id = ?', id);
+      const variants = await all(db, 'SELECT * FROM stock_variants WHERE product_id = ? ORDER BY active DESC, created_at, name COLLATE NOCASE', id);
+      return json({ product: { id: r.id, name: r.name, description: r.description, category: r.category_id ? { id: r.category_id, name: r.category_name } : null, active: !!r.active,
+        created_by: r.creator || null, created_at: r.created_at, updated_at: r.updated_at }, variants: variants.map(stkVariantOut) });
+    }
+    // ----- variações -----
+    if ((m = path.match(/^\/api\/stock\/products\/([0-9a-f-]{36})\/variants$/)) && method === 'POST') {
+      await admin('stock_admin');
+      const pid = m[1];
+      if (!(await first(db, 'SELECT 1 x FROM stock_products WHERE id = ?', pid))) throw new HttpError(404, 'Produto não encontrado.');
+      const b = await body(), v = stkVariantFields(b), vid = uuid(), initial = int(b.initial_qty ?? 0, 0, 1000000, 'Saldo inicial') ?? 0;
+      if (await first(db, 'SELECT 1 x FROM stock_variants WHERE product_id = ? AND name = ? COLLATE NOCASE', pid, v.name)) throw new HttpError(409, `Este produto já tem a variação ${v.name}.`);
+      if (v.sku && await first(db, 'SELECT 1 x FROM stock_variants WHERE sku = ? COLLATE NOCASE', v.sku)) throw new HttpError(409, `O código ${v.sku} já é de outra variação.`);
+      const stmts = [audit(db, 'stock_variant_created', { actor: me.id, detail: { produto: pid, variacao: vid, saldo_inicial: initial } }),
+        db.prepare('INSERT INTO stock_variants (id, product_id, name, size, color, sku, min_qty) VALUES (?, ?, ?, ?, ?, ?, ?)').bind(vid, pid, v.name, v.size, v.color, v.sku, v.min_qty)];
+      if (initial) stmts.push(...stkMoveStmts(db, { id: uuid(), variant_id: vid, direction: 'entrada', kind: 'saldo_inicial', quantity: initial, staff_id: me.id }, { active: false }));
+      try { await db.batch(stmts); }
+      catch (e) { const u = stkUnique(e); if (u) throw new HttpError(409, /sku/.test(u) ? 'Código (SKU) já usado por outra variação.' : 'Este produto já tem essa variação.'); throw e; }
+      return json({ variant: stkVariantOut(await first(db, 'SELECT * FROM stock_variants WHERE id = ?', vid)) }, 201);
+    }
+    // Editar a variação não mexe no saldo (saldo só muda por movimentação).
+    if ((m = path.match(/^\/api\/stock\/variants\/([0-9a-f-]{36})$/)) && method === 'PUT') {
+      await admin('stock_admin');
+      const vid = m[1], cur = await first(db, 'SELECT * FROM stock_variants WHERE id = ?', vid);
+      if (!cur) throw new HttpError(404, 'Variação não encontrada.');
+      const b = await body();
+      if (b.qty !== undefined || b.initial_qty !== undefined) bad('O saldo não se edita: registre uma entrada, saída ou ajuste.');
+      const o = { ...stkVariantFields(b), active: flag(b.active, 'Ativa', cur.active) };
+      const campos = STK_VARIANT_FIELDS.filter(k => (o[k] ?? null) !== (cur[k] ?? null));
+      if (campos.length) {
+        if (o.name.toLowerCase() !== cur.name.toLowerCase() && await first(db, 'SELECT 1 x FROM stock_variants WHERE product_id = ? AND name = ? COLLATE NOCASE AND id <> ?', cur.product_id, o.name, vid)) throw new HttpError(409, `Este produto já tem a variação ${o.name}.`);
+        if (o.sku && await first(db, 'SELECT 1 x FROM stock_variants WHERE sku = ? COLLATE NOCASE AND id <> ?', o.sku, vid)) throw new HttpError(409, `O código ${o.sku} já é de outra variação.`);
+        try {
+          await db.batch([audit(db, 'stock_variant_updated', { actor: me.id, detail: { produto: cur.product_id, variacao: vid, campos } }),
+            db.prepare(`UPDATE stock_variants SET name = ?, size = ?, color = ?, sku = ?, min_qty = ?, active = ?, updated_at = ${STK_NOW} WHERE id = ?`).bind(o.name, o.size, o.color, o.sku, o.min_qty, o.active, vid)]);
+        } catch (e) { const u = stkUnique(e); if (u) throw new HttpError(409, /sku/.test(u) ? 'Código (SKU) já usado por outra variação.' : 'Este produto já tem essa variação.'); throw e; }
+      }
+      return json({ variant: stkVariantOut(await first(db, 'SELECT * FROM stock_variants WHERE id = ?', vid)) });
+    }
+    // ----- movimentações -----
+    if (path === '/api/stock/movements' && method === 'GET') {
+      const q = url.searchParams, w = [], p = [];
+      const idf = (k, col, field) => { const v = idOf(q.get(k), field); if (v) { w.push(`${col} = ?`); p.push(v); } };
+      idf('product', 'p.id', 'Produto'); idf('variant', 'm.variant_id', 'Variação'); idf('category', 'p.category_id', 'Categoria'); idf('student', 'm.student_id', 'Aluno');
+      const staff = q.get('staff'); if (staff) { idOf(staff, 'Responsável'); w.push('m.staff_id = ?'); p.push(staff); }
+      const dir = oneOf(q.get('direction'), ['entrada', 'saida'], 'Tipo', null); if (dir) { w.push('m.direction = ?'); p.push(dir); }
+      const kind = oneOf(q.get('kind'), ['saldo_inicial', ...STK_IN, ...STK_OUT, 'correcao'], 'Motivo', null); if (kind) { w.push('m.kind = ?'); p.push(kind); }
+      const from = date(q.get('from'), 'Início do período'), to = date(q.get('to'), 'Fim do período');
+      if (from && to && from > to) bad('O início do período deve ser antes do fim.');
+      if (from) { w.push("date(m.occurred_at, '-3 hours') >= ?"); p.push(from); }
+      if (to) { w.push("date(m.occurred_at, '-3 hours') <= ?"); p.push(to); }
+      const limit = int(q.get('limit') || 50, 1, 200, 'Limite'), offset = int(q.get('offset') || 0, 0, 1000000, 'Início') || 0;
+      const rows = await all(db, `${STK_MOV_SELECT} ${w.length ? 'WHERE ' + w.join(' AND ') : ''} ORDER BY m.occurred_at DESC, m.id DESC LIMIT ? OFFSET ?`, ...p, limit + 1, offset);
+      return json({ items: rows.slice(0, limit).map(r => stkMovOut(r, me)), next_offset: rows.length > limit ? offset + limit : null });
+    }
+    // Entrada, saída, entrega ou ajuste. request_id (gerado pela tela ao abrir o formulário) torna a operação idempotente:
+    // repetir a mesma requisição devolve a movimentação já gravada, sem mexer no saldo de novo.
+    if (path === '/api/stock/movements' && method === 'POST') {
+      const b = await body();
+      const kind = oneOf(b.kind, [...STK_IN, ...STK_OUT], 'Motivo da movimentação', null);
+      if (!kind) bad('Escolha o motivo da movimentação.');
+      if (STK_ADJUST.includes(kind)) await admin('stock_adjust');
+      const rid = str(b.request_id, { min: 8, max: 64, field: 'Identificador da requisição', required: true });
+      const mv = { id: uuid(), variant_id: idOf(b.variant_id, 'Variação', true), direction: STK_IN.includes(kind) ? 'entrada' : 'saida', kind,
+        quantity: int(b.quantity, 1, 100000, 'Quantidade', true), note: str(b.note, { max: 500, field: 'Observação' }) || null,
+        student_id: kind === 'entrega' ? idOf(b.student_id, 'Aluno', true) : null, request_id: rid, staff_id: me.id };
+      if (kind !== 'entrega' && b.student_id) bad('Aluno só vale para entrega.');
+      if (STK_ADJUST.includes(kind) && !mv.note) bad('Ajuste precisa de justificativa (observação).');
+      const expected = b.expected_qty === undefined || b.expected_qty === null || b.expected_qty === '' ? null : int(b.expected_qty, 0, 1000000, 'Saldo esperado');
+      const replay = async () => {
+        const r = await first(db, `${STK_MOV_SELECT} WHERE m.request_id = ?`, rid);
+        if (!r) return null;
+        if (r.staff_id !== me.id || r.variant_id !== mv.variant_id || r.kind !== kind || r.quantity !== mv.quantity || (r.student_id || null) !== mv.student_id)
+          throw new HttpError(409, 'Esta requisição já foi usada para outra movimentação.');
+        return json({ movement: stkMovOut(r, me), replay: true });
+      };
+      const prev = await replay(); if (prev) return prev;
+      if (mv.student_id && !(await first(db, 'SELECT 1 x FROM students WHERE id = ?', mv.student_id))) throw new HttpError(404, 'Aluno não encontrado.');
+      const stmts = stkMoveStmts(db, mv, { expected, ...(mv.student_id ? { extra: ' AND EXISTS (SELECT 1 FROM students WHERE id = ?)', extraP: [mv.student_id] } : {}) });
+      if (STK_ADJUST.includes(kind)) stmts.push(audit(db, 'stock_adjusted', { actor: me.id, detail: { movimento: mv.id, variacao: mv.variant_id, motivo: kind, quantidade: mv.quantity } },
+        { where: 'EXISTS (SELECT 1 FROM stock_movements WHERE id = ?)', params: [mv.id] }));
+      let res;
+      try { res = await db.batch(stmts); }
+      catch (e) { if (stkUnique(e)) { const again = await replay(); if (again) return again; } throw e; }
+      if (res[0].meta?.changes !== 1) {
+        if (mv.student_id && !(await first(db, 'SELECT 1 x FROM students WHERE id = ?', mv.student_id))) throw new HttpError(404, 'Aluno não encontrado.');
+        await stkWhyNot(db, mv.variant_id, mv, expected);
+      }
+      return json({ movement: stkMovOut(await first(db, `${STK_MOV_SELECT} WHERE m.id = ?`, mv.id), me) }, 201);
+    }
+    // Correção (só administrador): movimentação oposta, mesma quantidade, apontando para a original. A original fica.
+    if ((m = path.match(/^\/api\/stock\/movements\/([0-9a-f-]{36})\/correct$/)) && method === 'POST') {
+      await admin('stock_adjust');
+      const oid = m[1], o = await first(db, 'SELECT * FROM stock_movements WHERE id = ?', oid);
+      if (!o) throw new HttpError(404, 'Movimentação não encontrada.');
+      if (o.kind === 'correcao') throw new HttpError(409, 'Correção não se corrige: registre uma nova movimentação.');
+      if (o.kind === 'saldo_inicial') throw new HttpError(409, 'Saldo inicial não se corrige: registre um ajuste com justificativa.');
+      const b = await body(), rid = str(b.request_id, { min: 8, max: 64, field: 'Identificador da requisição', required: true });
+      const note = str(b.note, { min: 3, max: 500, field: 'Motivo da correção', required: true });
+      const done = await first(db, `${STK_MOV_SELECT} WHERE m.request_id = ?`, rid);
+      if (done) { if (done.corrects_id !== oid || done.staff_id !== me.id) throw new HttpError(409, 'Esta requisição já foi usada para outra movimentação.'); return json({ movement: stkMovOut(done, me), replay: true }); }
+      if (await first(db, 'SELECT 1 x FROM stock_movements WHERE corrects_id = ?', oid)) throw new HttpError(409, 'Esta movimentação já foi corrigida.');
+      const mv = { id: uuid(), variant_id: o.variant_id, direction: o.direction === 'entrada' ? 'saida' : 'entrada', kind: 'correcao', quantity: o.quantity, note,
+        student_id: o.student_id, corrects_id: oid, request_id: rid, staff_id: me.id };
+      const stmts = [...stkMoveStmts(db, mv, { active: false, extra: ' AND NOT EXISTS (SELECT 1 FROM stock_movements WHERE corrects_id = ?)', extraP: [oid] }),
+        audit(db, 'stock_adjusted', { actor: me.id, detail: { movimento: mv.id, variacao: mv.variant_id, motivo: 'correcao', quantidade: mv.quantity, corrige: oid } },
+          { where: 'EXISTS (SELECT 1 FROM stock_movements WHERE id = ?)', params: [mv.id] })];
+      let res;
+      try { res = await db.batch(stmts); }
+      catch (e) { if (stkUnique(e)) throw new HttpError(409, 'Esta movimentação já foi corrigida.'); throw e; }
+      if (res[0].meta?.changes !== 1) {
+        if (await first(db, 'SELECT 1 x FROM stock_movements WHERE corrects_id = ?', oid)) throw new HttpError(409, 'Esta movimentação já foi corrigida.');
+        await stkWhyNot(db, mv.variant_id, mv, null, false);
+      }
+      return json({ movement: stkMovOut(await first(db, `${STK_MOV_SELECT} WHERE m.id = ?`, mv.id), me) }, 201);
+    }
+    // ----- painel -----
+    if (path === '/api/stock/overview' && method === 'GET') {
+      const q = url.searchParams, to = date(q.get('to') || todayStr(), 'Fim do período', true), from = date(q.get('from') || addDays(to, -29), 'Início do período', true);
+      if (from > to) bad('O início do período deve ser antes do fim.');
+      const live = 'v.active = 1 AND p.active = 1';
+      const [k, flow, low, recent] = await Promise.all([
+        first(db, `SELECT (SELECT count(*) FROM stock_products WHERE active = 1) produtos,
+            (SELECT count(*) FROM stock_variants v JOIN stock_products p ON p.id = v.product_id WHERE ${live}) variacoes,
+            (SELECT count(*) FROM stock_variants v JOIN stock_products p ON p.id = v.product_id WHERE ${live} AND v.qty > 0 AND v.min_qty > 0 AND v.qty <= v.min_qty) baixo,
+            (SELECT count(*) FROM stock_variants v JOIN stock_products p ON p.id = v.product_id WHERE ${live} AND v.qty = 0) zerado,
+            (SELECT count(DISTINCT p.id) FROM stock_variants v JOIN stock_products p ON p.id = v.product_id WHERE ${live} AND (v.qty = 0 OR (v.min_qty > 0 AND v.qty <= v.min_qty))) produtos_alerta`),
+        all(db, `SELECT m.direction d, m.kind k, count(*) n, sum(m.quantity) q FROM stock_movements m WHERE date(m.occurred_at, '-3 hours') BETWEEN ? AND ? GROUP BY m.direction, m.kind`, from, to),
+        all(db, `SELECT v.*, p.name product_name FROM stock_variants v JOIN stock_products p ON p.id = v.product_id WHERE ${live} AND (v.qty = 0 OR (v.min_qty > 0 AND v.qty <= v.min_qty))
+          ORDER BY v.qty, p.name COLLATE NOCASE, v.name COLLATE NOCASE LIMIT 50`),
+        all(db, `${STK_MOV_SELECT} ORDER BY m.occurred_at DESC, m.id DESC LIMIT 10`)
+      ]);
+      const sum = d => ({ movimentos: flow.filter(r => r.d === d).reduce((t, r) => t + r.n, 0), unidades: flow.filter(r => r.d === d).reduce((t, r) => t + r.q, 0) });
+      return json({ period: { from, to }, kpis: { ...k, entradas: sum('entrada'), saidas: sum('saida') },
+        por_motivo: flow.map(r => ({ direction: r.d, kind: r.k, movimentos: r.n, unidades: r.q })),
+        alerta: low.map(v => ({ ...stkVariantOut(v), product_name: v.product_name })), recentes: recent.map(r => stkMovOut(r, me)) });
+    }
+    throw new HttpError(404, 'Rota não encontrada.');
+  }
+  // Materiais recebidos pelo aluno (entregas e as correções delas). Separado de presença, tarefas e CRM.
+  if ((m = path.match(/^\/api\/students\/([0-9a-f-]{36})\/materials$/)) && method === 'GET') {
+    if (!(await first(db, 'SELECT 1 x FROM students WHERE id = ?', m[1]))) throw new HttpError(404, 'Aluno não encontrado.');
+    const rows = await all(db, `${STK_MOV_SELECT} WHERE m.student_id = ? ORDER BY m.occurred_at DESC, m.id DESC LIMIT 200`, m[1]);
+    return json({ items: rows.map(r => stkMovOut(r, me)) });
+  }
+
+  // ---------- GRD-01: graduação e evolução técnica (docs/graduacao.md) ----------
+  // Matriz: consultar, incluir aluno em um sistema, promover, observações técnicas, agendar, registrar e cancelar avaliação
+  // agendada = os dois perfis; configurar sistemas, faixas e critérios, corrigir registro e anular avaliação realizada = só
+  // administrador (action_denied). Nada aqui cria presença, aluno, conta ou acesso, nem mexe na graduação de jiu-jitsu antiga.
+  if (path.startsWith('/api/grad/')) {
+    const NOW = STK_NOW;
+    // ----- sistemas -----
+    if (path === '/api/grad/systems' && method === 'GET') {
+      const st = oneOf(url.searchParams.get('status'), ['ativos', 'inativos', 'todos'], 'Situação', 'todos');
+      const rows = await all(db, `SELECT id FROM grad_systems ${st === 'todos' ? '' : `WHERE active = ${st === 'ativos' ? 1 : 0}`} ORDER BY active DESC, modality COLLATE NOCASE, name COLLATE NOCASE`);
+      return json({ items: await Promise.all(rows.map(r => grdSystemFull(db, r.id))) });
+    }
+    if (path === '/api/grad/systems' && method === 'POST') {
+      await admin('grad_admin');
+      const b = await body(), o = grdSystemFields(b), sid = uuid();
+      const lv = list(b.levels, 'Faixas'), cr = list(b.criteria, 'Critérios');
+      if (!lv.length) bad('Cadastre pelo menos uma faixa ou nível.');
+      if (lv.length > GRD_LEVELS_MAX) bad(`No máximo ${GRD_LEVELS_MAX} faixas por sistema.`);
+      if (cr.length > GRD_CRITERIA_MAX) bad(`No máximo ${GRD_CRITERIA_MAX} critérios por sistema.`);
+      const levels = lv.map((x, i) => ({ ...grdLevelFields(x || {}), id: uuid(), position: i + 1 })), criteria = cr.map((x, i) => ({ ...grdCriterionFields(x || {}), id: uuid(), position: i + 1 }));
+      const dupe = arr => arr.find((x, i) => arr.findIndex(y => y.name.toLowerCase() === x.name.toLowerCase()) !== i);
+      if (dupe(levels)) bad(`A faixa ${dupe(levels).name} aparece duas vezes.`);
+      if (dupe(criteria)) bad(`O critério ${dupe(criteria).name} aparece duas vezes.`);
+      if (await first(db, 'SELECT 1 x FROM grad_systems WHERE modality = ? COLLATE NOCASE AND name = ? COLLATE NOCASE', o.modality, o.name)) throw new HttpError(409, 'Já existe um sistema com esse nome nesta modalidade.');
+      const stmts = [audit(db, 'grad_system_created', { actor: me.id, detail: { sistema: sid, faixas: levels.length, criterios: criteria.length } }),
+        db.prepare('INSERT INTO grad_systems (id, modality, name, description, created_by) VALUES (?, ?, ?, ?, ?)').bind(sid, o.modality, o.name, o.description, me.id),
+        ...levels.map(l => db.prepare('INSERT INTO grad_levels (id, system_id, name, position, degrees, color, color2) VALUES (?, ?, ?, ?, ?, ?, ?)').bind(l.id, sid, l.name, l.position, l.degrees, l.color, l.color2)),
+        ...criteria.map(c => db.prepare('INSERT INTO grad_criteria (id, system_id, name, description, position) VALUES (?, ?, ?, ?, ?)').bind(c.id, sid, c.name, c.description, c.position))];
+      try { await db.batch(stmts); } catch (e) { if (grdUnique(e)) throw new HttpError(409, 'Já existe um sistema com esse nome nesta modalidade.'); throw e; }
+      return json({ system: await grdSystemFull(db, sid) }, 201);
+    }
+    if ((m = path.match(/^\/api\/grad\/systems\/([0-9a-f-]{36})$/)) && ['GET', 'PUT'].includes(method)) {
+      const sid = m[1], g = await first(db, 'SELECT * FROM grad_systems WHERE id = ?', sid);
+      if (!g) throw new HttpError(404, 'Sistema de graduação não encontrado.');
+      if (method === 'PUT') {
+        await admin('grad_admin');
+        const b = await body(), o = { ...grdSystemFields(b), active: flag(b.active, 'Ativo', g.active) };
+        const campos = GRD_SYSTEM_FIELDS.filter(k => (o[k] ?? null) !== (g[k] ?? null));
+        if (campos.length) {
+          if (await first(db, 'SELECT 1 x FROM grad_systems WHERE modality = ? COLLATE NOCASE AND name = ? COLLATE NOCASE AND id <> ?', o.modality, o.name, sid)) throw new HttpError(409, 'Já existe um sistema com esse nome nesta modalidade.');
+          try {
+            await db.batch([audit(db, 'grad_system_updated', { actor: me.id, detail: { sistema: sid, campos } }),
+              db.prepare(`UPDATE grad_systems SET modality = ?, name = ?, description = ?, active = ?, updated_at = ${NOW} WHERE id = ?`).bind(o.modality, o.name, o.description, o.active, sid)]);
+          } catch (e) { if (grdUnique(e)) throw new HttpError(409, 'Já existe um sistema com esse nome nesta modalidade.'); throw e; }
+        }
+      }
+      return json({ system: await grdSystemFull(db, sid) });
+    }
+    // ----- faixas -----
+    if ((m = path.match(/^\/api\/grad\/systems\/([0-9a-f-]{36})\/levels$/)) && method === 'POST') {
+      await admin('grad_admin');
+      const sid = m[1];
+      if (!(await first(db, 'SELECT 1 x FROM grad_systems WHERE id = ?', sid))) throw new HttpError(404, 'Sistema de graduação não encontrado.');
+      const b = await body(), o = grdLevelFields(b), lid = uuid();
+      const k = await first(db, 'SELECT count(*) n, coalesce(max(position), 0) p FROM grad_levels WHERE system_id = ?', sid);
+      if (k.n >= GRD_LEVELS_MAX) bad(`No máximo ${GRD_LEVELS_MAX} faixas por sistema.`);
+      if (k.p >= 100) bad('Reorganize as faixas antes de acrescentar outra.');
+      if (await first(db, 'SELECT 1 x FROM grad_levels WHERE system_id = ? AND name = ? COLLATE NOCASE', sid, o.name)) throw new HttpError(409, `Este sistema já tem a faixa ${o.name}.`);
+      // Entra no fim da sequência (a posição é calculada no próprio INSERT); a ordem se ajusta depois, se precisar.
+      try {
+        await db.batch([audit(db, 'grad_level_created', { actor: me.id, detail: { sistema: sid, faixa: lid } }),
+          db.prepare(`INSERT INTO grad_levels (id, system_id, name, position, degrees, color, color2) SELECT ?, ?, ?, coalesce(max(position), 0) + 1, ?, ?, ? FROM grad_levels WHERE system_id = ?`)
+            .bind(lid, sid, o.name, o.degrees, o.color, o.color2, sid)]);
+      } catch (e) { if (grdUnique(e)) throw new HttpError(409, 'Este sistema já tem essa faixa (ou a ordem mudou ao mesmo tempo). Tente de novo.'); throw e; }
+      return json({ system: await grdSystemFull(db, sid) }, 201);
+    }
+    // Nova ordem de progressão: a lista completa das faixas do sistema. Os registros antigos guardam a ordem de quando foram
+    // feitos (from_position/to_position): reordenar não reescreve o histórico; vale para as próximas promoções.
+    if ((m = path.match(/^\/api\/grad\/systems\/([0-9a-f-]{36})\/order$/)) && method === 'PUT') {
+      await admin('grad_admin');
+      const sid = m[1];
+      if (!(await first(db, 'SELECT 1 x FROM grad_systems WHERE id = ?', sid))) throw new HttpError(404, 'Sistema de graduação não encontrado.');
+      const b = await body(), ids = list(b.level_ids, 'Ordem das faixas').map(v => idOf(v, 'Faixa', true));
+      const cur = await grdLevels(db, sid);
+      if (ids.length !== cur.length || new Set(ids).size !== ids.length || !ids.every(id => cur.some(l => l.id === id))) bad('Envie todas as faixas do sistema, cada uma uma vez.');
+      const same = `(SELECT group_concat(id, ',') FROM (SELECT id FROM grad_levels WHERE system_id = ? ORDER BY id)) = ?`, sameP = [sid, cur.map(l => l.id).sort().join(',')];
+      const res = await db.batch([
+        audit(db, 'grad_levels_reordered', { actor: me.id, detail: { sistema: sid, faixas: ids.length } }, { where: same, params: sameP }),
+        db.prepare(`UPDATE grad_levels SET position = position + 100 WHERE system_id = ? AND ${same}`).bind(sid, ...sameP),
+        ...ids.map((id, i) => db.prepare(`UPDATE grad_levels SET position = ?, updated_at = ${NOW} WHERE id = ? AND system_id = ? AND position > 100`).bind(i + 1, id, sid))
+      ]);
+      if (res[1].meta?.changes !== cur.length) throw new HttpError(409, 'As faixas mudaram enquanto você reorganizava. Recarregue e tente de novo.');
+      return json({ system: await grdSystemFull(db, sid) });
+    }
+    if ((m = path.match(/^\/api\/grad\/levels\/([0-9a-f-]{36})$/)) && ['PUT', 'DELETE'].includes(method)) {
+      await admin('grad_admin');
+      const lid = m[1], cur = await first(db, 'SELECT * FROM grad_levels WHERE id = ?', lid);
+      if (!cur) throw new HttpError(404, 'Faixa não encontrada.');
+      const inUse = `EXISTS (SELECT 1 FROM grad_enrollments WHERE level_id = ?) OR EXISTS (SELECT 1 FROM grad_records WHERE to_level_id = ? OR from_level_id = ?) OR EXISTS (SELECT 1 FROM grad_evaluations WHERE level_id = ?)`;
+      if (method === 'DELETE') {
+        // Só sai faixa que nunca foi usada. Com aluno, registro ou avaliação: 409 (o caminho é inativar).
+        const res = await db.batch([
+          audit(db, 'grad_level_deleted', { actor: me.id, detail: { sistema: cur.system_id, faixa: lid } }, { where: `EXISTS (SELECT 1 FROM grad_levels WHERE id = ?) AND NOT (${inUse})`, params: [lid, lid, lid, lid, lid] }),
+          db.prepare(`DELETE FROM grad_levels WHERE id = ? AND NOT (${inUse})`).bind(lid, lid, lid, lid, lid)
+        ]);
+        if (res[1].meta?.changes !== 1) throw new HttpError(409, 'Esta faixa já tem alunos ou histórico de graduação e não pode ser excluída. Inative a faixa para ela não ser mais usada.');
+        return json({ system: await grdSystemFull(db, cur.system_id) });
+      }
+      const b = await body(), o = { ...grdLevelFields(b), active: flag(b.active, 'Ativa', cur.active) };
+      const campos = GRD_LEVEL_FIELDS.filter(k => (o[k] ?? null) !== (cur[k] ?? null));
+      if (campos.length) {
+        if (o.name.toLowerCase() !== cur.name.toLowerCase() && await first(db, 'SELECT 1 x FROM grad_levels WHERE system_id = ? AND name = ? COLLATE NOCASE AND id <> ?', cur.system_id, o.name, lid)) throw new HttpError(409, `Este sistema já tem a faixa ${o.name}.`);
+        const over = await first(db, 'SELECT max(degree) d FROM grad_enrollments WHERE level_id = ?', lid);
+        if (over && over.d != null && o.degrees < over.d) throw new HttpError(409, `Há aluno com ${over.d} grau(s) nesta faixa: ela não pode ter menos graus que isso.`);
+        try {
+          await db.batch([audit(db, 'grad_level_updated', { actor: me.id, detail: { sistema: cur.system_id, faixa: lid, campos } }),
+            db.prepare(`UPDATE grad_levels SET name = ?, degrees = ?, color = ?, color2 = ?, active = ?, updated_at = ${NOW} WHERE id = ?`).bind(o.name, o.degrees, o.color, o.color2, o.active, lid)]);
+        } catch (e) {
+          if (grdUnique(e)) throw new HttpError(409, 'Este sistema já tem essa faixa.');
+          if (grdTrig(e)) throw new HttpError(409, 'Há aluno com mais graus do que isso nesta faixa.');
+          throw e;
+        }
+      }
+      return json({ system: await grdSystemFull(db, cur.system_id) });
+    }
+    // ----- critérios de avaliação -----
+    if ((m = path.match(/^\/api\/grad\/systems\/([0-9a-f-]{36})\/criteria$/)) && method === 'POST') {
+      await admin('grad_admin');
+      const sid = m[1];
+      if (!(await first(db, 'SELECT 1 x FROM grad_systems WHERE id = ?', sid))) throw new HttpError(404, 'Sistema de graduação não encontrado.');
+      const b = await body(), o = grdCriterionFields(b), cid = uuid();
+      if ((await first(db, 'SELECT count(*) n FROM grad_criteria WHERE system_id = ?', sid)).n >= GRD_CRITERIA_MAX) bad(`No máximo ${GRD_CRITERIA_MAX} critérios por sistema.`);
+      if (await first(db, 'SELECT 1 x FROM grad_criteria WHERE system_id = ? AND name = ? COLLATE NOCASE', sid, o.name)) throw new HttpError(409, `Este sistema já tem o critério ${o.name}.`);
+      try {
+        await db.batch([audit(db, 'grad_criterion_created', { actor: me.id, detail: { sistema: sid, criterio: cid } }),
+          db.prepare('INSERT INTO grad_criteria (id, system_id, name, description, position) SELECT ?, ?, ?, ?, coalesce(max(position), 0) + 1 FROM grad_criteria WHERE system_id = ?').bind(cid, sid, o.name, o.description, sid)]);
+      } catch (e) { if (grdUnique(e)) throw new HttpError(409, 'Este sistema já tem esse critério.'); throw e; }
+      return json({ system: await grdSystemFull(db, sid) }, 201);
+    }
+    if ((m = path.match(/^\/api\/grad\/criteria\/([0-9a-f-]{36})$/)) && method === 'PUT') {
+      await admin('grad_admin');
+      const cid = m[1], cur = await first(db, 'SELECT * FROM grad_criteria WHERE id = ?', cid);
+      if (!cur) throw new HttpError(404, 'Critério não encontrado.');
+      const b = await body(), o = { ...grdCriterionFields(b), active: flag(b.active, 'Ativo', cur.active) };
+      const campos = GRD_CRITERION_FIELDS.filter(k => (o[k] ?? null) !== (cur[k] ?? null));
+      if (campos.length) {
+        if (o.name.toLowerCase() !== cur.name.toLowerCase() && await first(db, 'SELECT 1 x FROM grad_criteria WHERE system_id = ? AND name = ? COLLATE NOCASE AND id <> ?', cur.system_id, o.name, cid)) throw new HttpError(409, `Este sistema já tem o critério ${o.name}.`);
+        try {
+          await db.batch([audit(db, 'grad_criterion_updated', { actor: me.id, detail: { sistema: cur.system_id, criterio: cid, campos } }),
+            db.prepare(`UPDATE grad_criteria SET name = ?, description = ?, active = ?, updated_at = ${NOW} WHERE id = ?`).bind(o.name, o.description, o.active, cid)]);
+        } catch (e) { if (grdUnique(e)) throw new HttpError(409, 'Este sistema já tem esse critério.'); throw e; }
+      }
+      return json({ system: await grdSystemFull(db, cur.system_id) });
+    }
+    // Repetição de um request_id de registro (promoção, correção): se já existe, tem que ser do mesmo autor e da mesma intenção
+    // (same); aí devolve o registro e a trajetória como estão. Outro autor ou outro conteúdo: 409, nada gravado.
+    // withRecord = false: a resposta da rota não leva o registro (inclusão no sistema devolve só a trajetória, como no 201).
+    const grdReplayRec = async (rid, same, withRecord = true) => {
+      const r = await first(db, `${GRD_REC_SELECT} WHERE r.request_id = ?`, rid);
+      if (!r) return null;
+      if (r.staff_id !== me.id || !same(r)) throw new HttpError(409, 'Esta requisição já foi usada para outro registro.');
+      const enrollment = grdEnrOut(await first(db, `${GRD_ENR_SELECT} WHERE e.id = ?`, r.enrollment_id));
+      return json(withRecord ? { record: grdRecOut(r, me), enrollment, replay: true } : { enrollment, replay: true });
+    };
+    // ----- trajetórias (aluno em um sistema) -----
+    // Inclui o aluno num sistema com a graduação que ele já tem (registro 'inicial'). Pode ser qualquer faixa ativa: é o ponto
+    // de partida (aluno que chega de outra academia), não uma promoção.
+    if (path === '/api/grad/enrollments' && method === 'POST') {
+      const b = await body(), rid = grdRid(b);
+      const o = { student_id: idOf(b.student_id, 'Aluno', true), system_id: idOf(b.system_id, 'Sistema', true), level_id: idOf(b.level_id, 'Faixa', true),
+        degree: int(b.degree ?? 0, 0, 10, 'Grau') ?? 0, since: date(b.since, 'Data da graduação atual', true), note: str(b.note, { max: 500, field: 'Observação' }) || null };
+      // Idempotência como na promoção e na correção: mesma pessoa e a intenção inteira (aluno, sistema, faixa, grau, data e
+      // observação) = devolve a trajetória já criada; qualquer diferença = 409. Duas iguais ao mesmo tempo: a segunda esbarra no
+      // índice único (aluno, sistema) ou no do request_id e devolve a da primeira.
+      const replay = () => grdReplayRec(rid, r => r.kind === 'inicial' && r.student_id === o.student_id && r.system_id === o.system_id && r.to_level_id === o.level_id
+        && r.to_degree === o.degree && r.effective_date === o.since && (r.note ?? null) === o.note, false);
+      const done = await replay(); if (done) return done;
+      const [stu, g, l] = await Promise.all([first(db, 'SELECT id FROM students WHERE id = ?', o.student_id), first(db, 'SELECT * FROM grad_systems WHERE id = ?', o.system_id),
+        first(db, 'SELECT * FROM grad_levels WHERE id = ?', o.level_id)]);
+      if (!stu) throw new HttpError(404, 'Aluno não encontrado.');
+      if (!g) throw new HttpError(404, 'Sistema de graduação não encontrado.');
+      if (!g.active) throw new HttpError(409, 'Sistema inativo: reative antes de incluir alunos.');
+      if (!l || l.system_id !== g.id) bad('A faixa não é deste sistema.');
+      if (!l.active) throw new HttpError(409, 'Faixa inativa: escolha uma faixa ativa.');
+      if (o.degree > l.degrees) bad(`A faixa ${l.name} tem ${l.degrees} grau(s).`);
+      if (await first(db, 'SELECT 1 x FROM grad_enrollments WHERE student_id = ? AND system_id = ?', o.student_id, o.system_id)) throw new HttpError(409, 'O aluno já está neste sistema de graduação.');
+      const eid = uuid(), recId = uuid(), alive = `EXISTS (SELECT 1 FROM grad_records WHERE id = ?)`;
+      const stmts = [
+        db.prepare(`INSERT INTO grad_enrollments (id, student_id, system_id, level_id, degree, since, record_id, created_by)
+            SELECT ?, s.id, g.id, l.id, ?, ?, ?, ? FROM students s JOIN grad_systems g ON g.id = ? AND g.active = 1 JOIN grad_levels l ON l.id = ? AND l.system_id = g.id AND l.active = 1 AND l.degrees >= ?
+            WHERE s.id = ?`).bind(eid, o.degree, o.since, recId, me.id, o.system_id, o.level_id, o.degree, o.student_id),
+        db.prepare(`INSERT INTO grad_records (id, enrollment_id, student_id, system_id, kind, to_level_id, to_degree, to_label, to_position, note, effective_date, request_id, staff_id)
+            SELECT ?, e.id, e.student_id, e.system_id, 'inicial', l.id, e.degree, l.name, l.position, ?, e.since, ?, ? FROM grad_enrollments e JOIN grad_levels l ON l.id = e.level_id WHERE e.id = ?`)
+          .bind(recId, o.note, rid, me.id, eid),
+        audit(db, 'grad_enrolled', { actor: me.id, target: ['student', o.student_id], detail: { sistema: o.system_id, trajetoria: eid, registro: recId } }, { where: alive, params: [recId] })
+      ];
+      let res;
+      try { res = await db.batch(stmts); }
+      catch (e) {
+        if (grdUnique(e)) { const again = await replay(); if (again) return again; throw new HttpError(409, 'O aluno já está neste sistema de graduação.'); }
+        throw e;
+      }
+      if (res[0].meta?.changes !== 1) { const again = await replay(); if (again) return again; throw new HttpError(409, 'O sistema ou a faixa mudou enquanto você registrava. Recarregue e tente de novo.'); }
+      return json({ enrollment: grdEnrOut(await first(db, `${GRD_ENR_SELECT} WHERE e.id = ?`, eid)) }, 201);
+    }
+    if ((m = path.match(/^\/api\/grad\/enrollments\/([0-9a-f-]{36})$/)) && method === 'GET') {
+      const e = await first(db, `${GRD_ENR_SELECT} WHERE e.id = ?`, m[1]);
+      if (!e) throw new HttpError(404, 'Trajetória não encontrada.');
+      const [levels, criteria, support, records, evaluations] = await Promise.all([grdLevels(db, e.system_id),
+        all(db, `SELECT * FROM grad_criteria WHERE system_id = ? AND active = 1 ${grdOrder}`, e.system_id), grdSupport(db, e),
+        all(db, `${GRD_REC_SELECT} WHERE r.enrollment_id = ? ORDER BY r.created_at DESC, r.id DESC`, e.id),
+        all(db, `${GRD_EVAL_SELECT} WHERE v.enrollment_id = ? ORDER BY coalesce(v.date, v.scheduled_for) DESC, v.created_at DESC`, e.id)]);
+      return json({ enrollment: grdEnrOut(e), levels: levels.map(grdLevelOut), criteria: criteria.map(grdCriterionOut), ahead: grdAhead(levels, e), support,
+        records: records.map(r => grdRecOut(r, me)), evaluations: evaluations.map(v => grdEvalOut(v, me)) });
+    }
+    if ((m = path.match(/^\/api\/grad\/enrollments\/([0-9a-f-]{36})\/notes$/)) && method === 'PUT') {
+      const e = await first(db, 'SELECT * FROM grad_enrollments WHERE id = ?', m[1]);
+      if (!e) throw new HttpError(404, 'Trajetória não encontrada.');
+      const notes = str((await body()).notes, { max: 2000, field: 'Observações técnicas' }) || null;
+      if (notes !== (e.notes ?? null)) await db.batch([audit(db, 'grad_notes_updated', { actor: me.id, target: ['student', e.student_id], detail: { sistema: e.system_id, trajetoria: e.id } }),
+        db.prepare(`UPDATE grad_enrollments SET notes = ?, updated_at = ${NOW} WHERE id = ?`).bind(notes, e.id)]);
+      return json({ enrollment: grdEnrOut(await first(db, `${GRD_ENR_SELECT} WHERE e.id = ?`, e.id)) });
+    }
+    // Promoção: sempre para cima na ordem configurada. Passo normal = a próxima etapa; mais que isso = salto, com justificativa.
+    // A data efetiva não pode estar no futuro nem antes da graduação atual. Nada aqui olha frequência ou avaliação.
+    if ((m = path.match(/^\/api\/grad\/enrollments\/([0-9a-f-]{36})\/promote$/)) && method === 'POST') {
+      const eid = m[1], b = await body(), rid = grdRid(b);
+      const t = { level_id: idOf(b.level_id, 'Nova faixa', true), degree: int(b.degree ?? 0, 0, 10, 'Novo grau') ?? 0 };
+      // A intenção inteira (destino, data, justificativa, observação) é lida ANTES de olhar o request_id: repetir a requisição
+      // devolve o registro já gravado; o mesmo request_id com outro conteúdo é 409 (nunca devolve um registro que não é o pedido).
+      const when = date(b.effective_date || todayStr(), 'Data efetiva', true);
+      const note = str(b.note, { max: 500, field: 'Observação' }) || null, justIn = str(b.justification, { max: 500, field: 'Justificativa' }) || null;
+      const replay = () => grdReplayRec(rid, r => r.kind === 'promocao' && r.enrollment_id === eid && r.to_level_id === t.level_id && r.to_degree === t.degree
+        && r.effective_date === when && (r.justification ?? null) === justIn && (r.note ?? null) === note);
+      const done = await replay(); if (done) return done;
+      const e = await first(db, `${GRD_ENR_SELECT} WHERE e.id = ?`, eid);
+      if (!e) throw new HttpError(404, 'Trajetória não encontrada.');
+      if (!e.system_active) throw new HttpError(409, 'Sistema inativo: reative antes de registrar promoções.');
+      const expected = b.expected_version === undefined || b.expected_version === null ? e.version : int(b.expected_version, 1, 1e9, 'Versão');
+      if (expected !== e.version) throw new HttpError(409, 'A graduação deste aluno mudou depois que você abriu a tela. Confira a graduação atual e tente de novo.');
+      const levels = await grdLevels(db, e.system_id), tl = levels.find(l => l.id === t.level_id);
+      if (!tl) bad('A nova faixa não é deste sistema.');
+      if (t.degree > tl.degrees) bad(`A faixa ${tl.name} tem ${tl.degrees} grau(s).`);
+      const cur = levels.find(l => l.id === e.level_id);
+      const back = tl.position < cur.position || (tl.id === cur.id && t.degree <= e.degree);
+      if (back) throw new HttpError(409, 'A promoção não volta nem repete a graduação atual. Se um registro está errado, o administrador faz a correção.');
+      if (!tl.active) throw new HttpError(409, 'Faixa inativa: escolha uma faixa ativa.');
+      const step = grdAhead(levels, e).find(s => s.level_id === t.level_id && s.degree === t.degree);
+      if (!step) bad('Graduação fora da sequência configurada.');
+      const skipped = step.steps > 1;
+      const justification = str(b.justification, { min: skipped ? 5 : 0, max: 500, field: 'Justificativa' }) || null;
+      if (skipped && !justification) bad(`Esta promoção pula ${step.steps - 1} etapa(s) da sequência: a justificativa é obrigatória.`);
+      if (when < e.since) bad('A data efetiva não pode ser anterior à graduação atual.');
+      const recId = uuid(), alive = 'EXISTS (SELECT 1 FROM grad_records WHERE id = ?)';
+      const stmts = [
+        db.prepare(`INSERT INTO grad_records (id, enrollment_id, student_id, system_id, kind, from_level_id, from_degree, from_label, from_position, to_level_id, to_degree, to_label, to_position,
+              skipped, justification, note, effective_date, prev_id, request_id, staff_id)
+            SELECT ?, e.id, e.student_id, e.system_id, 'promocao', fl.id, e.degree, fl.name, fl.position, tl.id, ?, tl.name, tl.position, ?, ?, ?, ?, e.record_id, ?, ?
+            FROM grad_enrollments e JOIN grad_levels fl ON fl.id = e.level_id JOIN grad_systems g ON g.id = e.system_id AND g.active = 1
+              JOIN grad_levels tl ON tl.id = ? AND tl.system_id = e.system_id AND tl.active = 1 AND tl.degrees >= ?
+            WHERE e.id = ? AND e.version = ? AND fl.position = ? AND tl.position = ?`)
+          .bind(recId, t.degree, skipped ? 1 : 0, justification, note, when, rid, me.id, t.level_id, t.degree, eid, expected, cur.position, tl.position),
+        db.prepare(`UPDATE grad_enrollments SET level_id = ?, degree = ?, since = ?, record_id = ?, version = version + 1, updated_at = ${NOW} WHERE id = ? AND version = ? AND ${alive}`)
+          .bind(t.level_id, t.degree, when, recId, eid, expected, recId),
+        audit(db, 'grad_promoted', { actor: me.id, target: ['student', e.student_id], detail: { sistema: e.system_id, trajetoria: eid, registro: recId, etapas: step.steps, salto: skipped } },
+          { where: alive, params: [recId] })
+      ];
+      // Duas requisições iguais ao mesmo tempo: a segunda esbarra no índice único do request_id (UNIQUE) ou, se chegou depois
+      // de a primeira gravar, na versão (nada inserido). Nos dois casos ela devolve o registro da primeira, sem gravar outro.
+      let res;
+      try { res = await db.batch(stmts); }
+      catch (x) { if (grdUnique(x)) { const again = await replay(); if (again) return again; } throw x; }
+      if (res[0].meta?.changes !== 1) { const again = await replay(); if (again) return again; }
+      if (res[0].meta?.changes !== 1) throw new HttpError(409, 'A graduação deste aluno ou a configuração do sistema mudou enquanto você registrava (outra promoção ao mesmo tempo?). Confira e tente de novo.');
+      return json({ record: grdRecOut(await first(db, `${GRD_REC_SELECT} WHERE r.id = ?`, recId), me), enrollment: grdEnrOut(await first(db, `${GRD_ENR_SELECT} WHERE e.id = ?`, eid)) }, 201);
+    }
+    // Correção histórica (só administrador): um registro novo, vinculado ao registro vigente que está errado, com a graduação
+    // e a data certas e justificativa. O original fica como estava, marcado como corrigido. A correção pode voltar a faixa
+    // (ex.: promoção lançada por engano volta à graduação anterior). Só o registro vigente se corrige (o histórico depois
+    // dele dependeria do erro); cada registro, uma vez.
+    if ((m = path.match(/^\/api\/grad\/records\/([0-9a-f-]{36})\/correct$/)) && method === 'POST') {
+      await admin('grad_correct');
+      const oid = m[1], b = await body(), rid = grdRid(b);
+      const o = await first(db, `${GRD_REC_SELECT} WHERE r.id = ?`, oid);
+      if (!o) throw new HttpError(404, 'Registro de graduação não encontrado.');
+      const t = { level_id: idOf(b.level_id, 'Faixa correta', true), degree: int(b.degree ?? 0, 0, 10, 'Grau correto') ?? 0 };
+      const justification = str(b.justification, { min: 5, max: 500, field: 'Justificativa da correção', required: true });
+      const when = date(b.effective_date, 'Data efetiva correta', true), note = str(b.note, { max: 500, field: 'Observação' }) || null;
+      // Como na promoção: mesmo request_id + mesmo conteúdo = devolve a correção já gravada; conteúdo diferente = 409. Vem antes
+      // de "já foi corrigido": a repetição da correção que corrigiu este registro é a própria correção, não um erro.
+      const replay = () => grdReplayRec(rid, r => r.kind === 'correcao' && r.corrects_id === oid && r.to_level_id === t.level_id && r.to_degree === t.degree
+        && r.effective_date === when && (r.justification ?? null) === justification && (r.note ?? null) === note);
+      const done = await replay(); if (done) return done;
+      if (o.corrected_by) throw new HttpError(409, 'Este registro já foi corrigido.');
+      if (o.current_id !== oid) throw new HttpError(409, 'Só o registro vigente (o último da trajetória) pode ser corrigido.');
+      const e = await first(db, `${GRD_ENR_SELECT} WHERE e.id = ?`, o.enrollment_id);
+      const tl = await first(db, 'SELECT * FROM grad_levels WHERE id = ?', t.level_id);
+      if (!tl || tl.system_id !== e.system_id) bad('A faixa não é deste sistema.');
+      if (t.degree > tl.degrees) bad(`A faixa ${tl.name} tem ${tl.degrees} grau(s).`);
+      const prev = o.prev_id ? await first(db, 'SELECT effective_date FROM grad_records WHERE id = ?', o.prev_id) : null;
+      if (prev && when < prev.effective_date) bad('A data não pode ser anterior à graduação que vinha antes deste registro.');
+      if (t.level_id === o.to_level_id && t.degree === o.to_degree && when === o.effective_date) bad('Nada a corrigir: a graduação e a data são as mesmas do registro.');
+      const expected = b.expected_version === undefined || b.expected_version === null ? e.version : int(b.expected_version, 1, 1e9, 'Versão');
+      if (expected !== e.version) throw new HttpError(409, 'A graduação deste aluno mudou depois que você abriu a tela. Confira e tente de novo.');
+      const recId = uuid(), alive = 'EXISTS (SELECT 1 FROM grad_records WHERE id = ?)';
+      const stmts = [
+        db.prepare(`INSERT INTO grad_records (id, enrollment_id, student_id, system_id, kind, from_level_id, from_degree, from_label, from_position, to_level_id, to_degree, to_label, to_position,
+              justification, note, effective_date, prev_id, corrects_id, request_id, staff_id)
+            SELECT ?, e.id, e.student_id, e.system_id, 'correcao', o.from_level_id, o.from_degree, o.from_label, o.from_position, tl.id, ?, tl.name, tl.position, ?, ?, ?, o.prev_id, o.id, ?, ?
+            FROM grad_enrollments e JOIN grad_records o ON o.id = ? AND o.enrollment_id = e.id JOIN grad_levels tl ON tl.id = ? AND tl.system_id = e.system_id AND tl.degrees >= ?
+            WHERE e.id = ? AND e.version = ? AND e.record_id = o.id AND NOT EXISTS (SELECT 1 FROM grad_records x WHERE x.corrects_id = o.id)`)
+          .bind(recId, t.degree, justification, note, when, rid, me.id, oid, t.level_id, t.degree, e.id, expected),
+        db.prepare(`UPDATE grad_enrollments SET level_id = ?, degree = ?, since = ?, record_id = ?, version = version + 1, updated_at = ${NOW} WHERE id = ? AND version = ? AND ${alive}`)
+          .bind(t.level_id, t.degree, when, recId, e.id, expected, recId),
+        audit(db, 'grad_corrected', { actor: me.id, target: ['student', e.student_id], detail: { sistema: e.system_id, trajetoria: e.id, registro: recId, corrige: oid } }, { where: alive, params: [recId] })
+      ];
+      let res;
+      try { res = await db.batch(stmts); }
+      catch (x) { if (grdUnique(x)) { const again = await replay(); if (again) return again; throw new HttpError(409, 'Este registro já foi corrigido.'); } throw x; }
+      if (res[0].meta?.changes !== 1) {
+        const again = await replay(); if (again) return again;
+        if (await first(db, 'SELECT 1 x FROM grad_records WHERE corrects_id = ?', oid)) throw new HttpError(409, 'Este registro já foi corrigido.');
+        throw new HttpError(409, 'A graduação deste aluno mudou enquanto você corrigia. Recarregue e tente de novo.');
+      }
+      return json({ record: grdRecOut(await first(db, `${GRD_REC_SELECT} WHERE r.id = ?`, recId), me), enrollment: grdEnrOut(await first(db, `${GRD_ENR_SELECT} WHERE e.id = ?`, e.id)) }, 201);
+    }
+    // Histórico de graduações com filtros (modalidade/sistema, faixa de destino, responsável, aluno, tipo, período da data efetiva).
+    if (path === '/api/grad/records' && method === 'GET') {
+      const q = url.searchParams, w = [], p = [];
+      const idf = (k, col, field) => { const v = idOf(q.get(k), field); if (v) { w.push(`${col} = ?`); p.push(v); } };
+      idf('system', 'r.system_id', 'Sistema'); idf('level', 'r.to_level_id', 'Faixa'); idf('staff', 'r.staff_id', 'Responsável'); idf('student', 'r.student_id', 'Aluno');
+      const mod = str(q.get('modality'), { max: 40, field: 'Modalidade' }); if (mod) { w.push('g.modality = ? COLLATE NOCASE'); p.push(mod); }
+      const kind = oneOf(q.get('kind'), GRD_KINDS, 'Tipo', null); if (kind) { w.push('r.kind = ?'); p.push(kind); }
+      const from = date(q.get('from'), 'Início do período'), to = date(q.get('to'), 'Fim do período');
+      if (from && to && from > to) bad('O início do período deve ser antes do fim.');
+      if (from) { w.push('r.effective_date >= ?'); p.push(from); }
+      if (to) { w.push('r.effective_date <= ?'); p.push(to); }
+      const limit = int(q.get('limit') || 50, 1, 200, 'Limite'), offset = int(q.get('offset') || 0, 0, 1000000, 'Início') || 0;
+      const rows = await all(db, `${GRD_REC_SELECT} ${w.length ? 'WHERE ' + w.join(' AND ') : ''} ORDER BY r.effective_date DESC, r.created_at DESC, r.id DESC LIMIT ? OFFSET ?`, ...p, limit + 1, offset);
+      return json({ items: rows.slice(0, limit).map(r => grdRecOut(r, me)), next_offset: rows.length > limit ? offset + limit : null });
+    }
+    // ----- avaliações -----
+    if (path === '/api/grad/evaluations' && method === 'GET') {
+      const q = url.searchParams, w = [], p = [];
+      const idf = (k, col, field) => { const v = idOf(q.get(k), field); if (v) { w.push(`${col} = ?`); p.push(v); } };
+      idf('system', 'v.system_id', 'Sistema'); idf('staff', 'v.evaluator_id', 'Avaliador'); idf('student', 'v.student_id', 'Aluno'); idf('level', GRD_EVAL_LEVEL, 'Faixa');
+      const mod = str(q.get('modality'), { max: 40, field: 'Modalidade' }); if (mod) { w.push('g.modality = ? COLLATE NOCASE'); p.push(mod); }
+      const st = oneOf(q.get('status'), GRD_EVAL_STATUS, 'Situação', null); if (st) { w.push('v.status = ?'); p.push(st); }
+      const result = oneOf(q.get('result'), GRD_RESULTS, 'Resultado', null); if (result) { w.push('v.result = ?'); p.push(result); }
+      const from = date(q.get('from'), 'Início do período', false, { future: true }), to = date(q.get('to'), 'Fim do período', false, { future: true });
+      if (from && to && from > to) bad('O início do período deve ser antes do fim.');
+      if (from) { w.push('coalesce(v.date, v.scheduled_for) >= ?'); p.push(from); }
+      if (to) { w.push('coalesce(v.date, v.scheduled_for) <= ?'); p.push(to); }
+      const limit = int(q.get('limit') || 50, 1, 200, 'Limite'), offset = int(q.get('offset') || 0, 0, 1000000, 'Início') || 0;
+      const order = st === 'agendada' ? 'v.scheduled_for, v.created_at' : 'coalesce(v.date, v.scheduled_for) DESC, v.created_at DESC';
+      const rows = await all(db, `${GRD_EVAL_SELECT} ${w.length ? 'WHERE ' + w.join(' AND ') : ''} ORDER BY ${order}, v.id LIMIT ? OFFSET ?`, ...p, limit + 1, offset);
+      return json({ items: rows.slice(0, limit).map(v => grdEvalOut(v, me)), next_offset: rows.length > limit ? offset + limit : null });
+    }
+    // Avaliação nova: agendada (data prevista, pode ser futura) ou já realizada (data, avaliador, resultado, critérios, notas).
+    // Registrar uma agendada: POST /api/grad/evaluations/:id/record. Avaliação NUNCA promove: a promoção é outra ação.
+    const evalFields = async (b, systemId) => {
+      const ev = idOf(b.evaluator_id || me.id, 'Avaliador', true);
+      if (!(await first(db, 'SELECT 1 x FROM staff WHERE id = ? AND active = 1', ev))) bad('Avaliador não encontrado na equipe ativa.');
+      const result = oneOf(b.result, GRD_RESULTS, 'Resultado', null);
+      if (!result) bad('Escolha o resultado da avaliação.');
+      return { evaluator_id: ev, date: date(b.date || todayStr(), 'Data da avaliação', true), result, scores: await grdScores(db, systemId, b.scores),
+        notes: str(b.notes, { max: 2000, field: 'Observações' }) || null, next_steps: str(b.next_steps, { max: 1000, field: 'Próximos pontos de desenvolvimento' }) || null };
+    };
+    // onlyIfCreated: na avaliação NOVA, cada nota só entra se a avaliação entrou no mesmo batch (o id é novo, só este batch o
+    // cria). Sem isso, sistema inativado entre a leitura e a escrita = INSERT da avaliação com 0 linhas, nota sem avaliação,
+    // gatilho aborta e a API respondia 500. No registro de uma agendada (/record) as notas ficam incondicionais: lá, se a
+    // avaliação já foi registrada por outra pessoa, o gatilho aborta o batch inteiro (409) em vez de anexar notas à dela.
+    const scoreStmts = (evId, scores, onlyIfCreated = false) => scores.map(s => onlyIfCreated
+      ? db.prepare('INSERT INTO grad_evaluation_scores (evaluation_id, criterion_id, criterion_name, score, comment) SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM grad_evaluations WHERE id = ?)')
+        .bind(evId, s.criterion_id, s.name, s.score, s.comment, evId)
+      : db.prepare('INSERT INTO grad_evaluation_scores (evaluation_id, criterion_id, criterion_name, score, comment) VALUES (?, ?, ?, ?, ?)')
+        .bind(evId, s.criterion_id, s.name, s.score, s.comment));
+    if (path === '/api/grad/evaluations' && method === 'POST') {
+      const b = await body(), rid = grdRid(b), eid = idOf(b.enrollment_id, 'Trajetória', true);
+      const status = oneOf(b.status, ['agendada', 'realizada'], 'Situação', 'realizada');
+      // Idempotência: a intenção (trajetória, situação, datas, avaliador, resultado, textos e notas) é comparada com a avaliação
+      // já gravada com este request_id; igual = devolve a gravada, diferente = 409. Duas iguais ao mesmo tempo: o índice único
+      // do request_id barra a segunda, que devolve a primeira.
+      const want = grdEvalIntent(b, status, me.id), replay = async () => {
+        const v = await first(db, `${GRD_EVAL_SELECT} WHERE v.request_id = ?`, rid);
+        if (!v) return null;
+        if (v.enrollment_id !== eid || v.created_by !== me.id || !grdEvalSame(want, v)) throw new HttpError(409, 'Esta requisição já foi usada para outra avaliação.');
+        return json({ evaluation: grdEvalOut(v, me), replay: true });
+      };
+      const done = await replay(); if (done) return done;
+      const e = await first(db, `${GRD_ENR_SELECT} WHERE e.id = ?`, eid);
+      if (!e) throw new HttpError(404, 'Trajetória não encontrada.');
+      if (!e.system_active) throw new HttpError(409, 'Sistema inativo: reative antes de registrar avaliações.');
+      const vid = uuid();
+      let ins, f = null;
+      if (status === 'agendada') {
+        const when = date(b.scheduled_for, 'Data prevista', true, { future: true });
+        const ev = b.evaluator_id ? idOf(b.evaluator_id, 'Avaliador') : null;
+        if (ev && !(await first(db, 'SELECT 1 x FROM staff WHERE id = ? AND active = 1', ev))) bad('Avaliador não encontrado na equipe ativa.');
+        const notes = str(b.notes, { max: 2000, field: 'Observações' }) || null;
+        ins = db.prepare(`INSERT INTO grad_evaluations (id, enrollment_id, student_id, system_id, status, scheduled_for, evaluator_id, notes, request_id, created_by)
+            SELECT ?, e.id, e.student_id, e.system_id, 'agendada', ?, ?, ?, ?, ? FROM grad_enrollments e JOIN grad_systems g ON g.id = e.system_id AND g.active = 1 WHERE e.id = ?`)
+          .bind(vid, when, ev, notes, rid, me.id, eid);
+      } else {
+        f = await evalFields(b, e.system_id);
+        ins = db.prepare(`INSERT INTO grad_evaluations (id, enrollment_id, student_id, system_id, status, date, evaluator_id, level_id, degree, level_label, result, notes, next_steps, criteria_count,
+              request_id, created_by, recorded_by, recorded_at)
+            SELECT ?, e.id, e.student_id, e.system_id, 'realizada', ?, ?, e.level_id, e.degree, l.name, ?, ?, ?, ?, ?, ?, ?, ${NOW}
+            FROM grad_enrollments e JOIN grad_levels l ON l.id = e.level_id JOIN grad_systems g ON g.id = e.system_id AND g.active = 1 WHERE e.id = ?`)
+          .bind(vid, f.date, f.evaluator_id, f.result, f.notes, f.next_steps, f.scores.length, rid, me.id, me.id, eid);
+      }
+      const alive = 'EXISTS (SELECT 1 FROM grad_evaluations WHERE id = ?)';
+      let res;
+      try {
+        res = await db.batch([ins, ...(f ? scoreStmts(vid, f.scores, true) : []),
+          audit(db, 'grad_evaluation_saved', { actor: me.id, target: ['student', e.student_id], detail: { sistema: e.system_id, avaliacao: vid, situacao: status, resultado: f ? f.result : null, criterios: f ? f.scores.length : 0 } },
+            { where: alive, params: [vid] })]);
+      } catch (x) {
+        if (grdUnique(x)) { const again = await replay(); if (again) return again; }
+        // Rede de segurança: qualquer gatilho de integridade da graduação (o batch inteiro já foi desfeito) é conflito, não 500.
+        if (grdTrig(x)) throw new HttpError(409, 'O sistema ou os critérios mudaram enquanto você registrava. Recarregue e tente de novo.');
+        throw x;
+      }
+      if (res[0].meta?.changes !== 1) throw new HttpError(409, 'O sistema mudou enquanto você registrava. Recarregue e tente de novo.');
+      return json({ evaluation: grdEvalOut(await first(db, `${GRD_EVAL_SELECT} WHERE v.id = ?`, vid), me) }, 201);
+    }
+    if ((m = path.match(/^\/api\/grad\/evaluations\/([0-9a-f-]{36})\/(record|cancel)$/)) && method === 'POST') {
+      const vid = m[1], v = await first(db, `${GRD_EVAL_SELECT} WHERE v.id = ?`, vid);
+      if (!v) throw new HttpError(404, 'Avaliação não encontrada.');
+      const b = await body();
+      if (m[2] === 'record') {
+        if (v.status !== 'agendada') throw new HttpError(409, v.status === 'realizada' ? 'Esta avaliação já foi registrada.' : 'Esta avaliação foi cancelada.');
+        const f = await evalFields(b, v.system_id), cond = "status = 'agendada'";
+        const res = await db.batch([
+          audit(db, 'grad_evaluation_saved', { actor: me.id, target: ['student', v.student_id], detail: { sistema: v.system_id, avaliacao: vid, situacao: 'realizada', resultado: f.result, criterios: f.scores.length } },
+            { where: "EXISTS (SELECT 1 FROM grad_evaluations WHERE id = ? AND status = 'agendada')", params: [vid] }),
+          db.prepare(`UPDATE grad_evaluations SET status = 'realizada', date = ?, evaluator_id = ?, result = ?, notes = ?, next_steps = ?, criteria_count = ?, recorded_by = ?, recorded_at = ${NOW},
+              level_id = (SELECT e.level_id FROM grad_enrollments e WHERE e.id = grad_evaluations.enrollment_id), degree = (SELECT e.degree FROM grad_enrollments e WHERE e.id = grad_evaluations.enrollment_id),
+              level_label = (SELECT l.name FROM grad_enrollments e JOIN grad_levels l ON l.id = e.level_id WHERE e.id = grad_evaluations.enrollment_id)
+            WHERE id = ? AND ${cond}`).bind(f.date, f.evaluator_id, f.result, f.notes, f.next_steps, f.scores.length, me.id, vid),
+          ...scoreStmts(vid, f.scores)
+        ]).catch(x => { if (grdTrig(x)) throw new HttpError(409, 'Esta avaliação já foi registrada ou cancelada.'); throw x; });
+        if (res[1].meta?.changes !== 1) throw new HttpError(409, 'Esta avaliação já foi registrada ou cancelada.');
+      } else {
+        const reason = str(b.reason, { min: 3, max: 300, field: 'Motivo', required: true });
+        if (v.status === 'realizada') await admin('grad_evaluation_annul', ['student', v.student_id]);
+        else if (v.status !== 'agendada') throw new HttpError(409, 'Esta avaliação já foi cancelada ou anulada.');
+        const to = v.status === 'agendada' ? 'cancelada' : 'anulada';
+        const res = await db.batch([
+          audit(db, 'grad_evaluation_cancelled', { actor: me.id, target: ['student', v.student_id], detail: { sistema: v.system_id, avaliacao: vid, de: v.status } },
+            { where: 'EXISTS (SELECT 1 FROM grad_evaluations WHERE id = ? AND status = ?)', params: [vid, v.status] }),
+          db.prepare(`UPDATE grad_evaluations SET status = ?, cancel_reason = ?, cancelled_by = ?, cancelled_at = ${NOW} WHERE id = ? AND status = ?`).bind(to, reason, me.id, vid, v.status)
+        ]);
+        if (res[1].meta?.changes !== 1) throw new HttpError(409, 'A avaliação mudou enquanto você registrava. Recarregue e tente de novo.');
+      }
+      return json({ evaluation: grdEvalOut(await first(db, `${GRD_EVAL_SELECT} WHERE v.id = ?`, vid), me) });
+    }
+    // ----- indicadores -----
+    // Alunos por modalidade e faixa (graduação vigente), promoções no período (data efetiva), últimas graduações, avaliações
+    // realizadas no período e pendentes (agendadas). Filtros: sistema, modalidade, faixa, professor e período. Sem previsão de
+    // graduação e sem classificar ninguém como apto.
+    if (path === '/api/grad/overview' && method === 'GET') {
+      const q = url.searchParams, to = date(q.get('to') || todayStr(), 'Fim do período', true), from = date(q.get('from') || addDays(to, -89), 'Início do período', true);
+      if (from > to) bad('O início do período deve ser antes do fim.');
+      const sys = idOf(q.get('system'), 'Sistema'), level = idOf(q.get('level'), 'Faixa'), staff = idOf(q.get('staff'), 'Professor');
+      const mod = str(q.get('modality'), { max: 40, field: 'Modalidade' });
+      const gw = [], gp = [];
+      if (sys) { gw.push('g.id = ?'); gp.push(sys); } else if (!mod) gw.push('g.active = 1');
+      if (mod) { gw.push('g.modality = ? COLLATE NOCASE'); gp.push(mod); }
+      const G = gw.length ? ' AND ' + gw.join(' AND ') : '';
+      const rw = [...(level ? ['r.to_level_id = ?'] : []), ...(staff ? ['r.staff_id = ?'] : [])], rp = [...(level ? [level] : []), ...(staff ? [staff] : [])];
+      const R = rw.length ? ' AND ' + rw.join(' AND ') : '';
+      const vw = [...(level ? [`${GRD_EVAL_LEVEL} = ?`] : []), ...(staff ? ['v.evaluator_id = ?'] : [])], vp = rp;
+      const V = vw.length ? ' AND ' + vw.join(' AND ') : '';
+      const today = todayStr();
+      const [dist, recK, recent, evK, pend, pendK] = await Promise.all([
+        all(db, `SELECT g.id system_id, g.modality, g.name system_name, g.active system_active, l.id level_id, l.name level_name, l.position, l.color, l.color2, l.active level_active,
+            count(e.id) total, coalesce(sum(CASE WHEN st.status = 'ativo' THEN 1 ELSE 0 END), 0) ativos
+          FROM grad_levels l JOIN grad_systems g ON g.id = l.system_id LEFT JOIN grad_enrollments e ON e.level_id = l.id LEFT JOIN students st ON st.id = e.student_id
+          WHERE 1 ${G}${level ? ' AND l.id = ?' : ''} GROUP BY l.id ORDER BY g.modality COLLATE NOCASE, g.name COLLATE NOCASE, l.position`, ...gp, ...(level ? [level] : [])),
+        first(db, `SELECT coalesce(sum(CASE WHEN r.kind = 'promocao' THEN 1 ELSE 0 END), 0) promocoes, coalesce(sum(CASE WHEN r.kind = 'promocao' AND r.skipped = 1 THEN 1 ELSE 0 END), 0) saltos,
+            coalesce(sum(CASE WHEN r.kind = 'correcao' THEN 1 ELSE 0 END), 0) correcoes, coalesce(sum(CASE WHEN r.kind = 'inicial' THEN 1 ELSE 0 END), 0) iniciais,
+            count(DISTINCT CASE WHEN r.kind = 'promocao' THEN r.student_id END) alunos_promovidos
+          FROM grad_records r JOIN grad_systems g ON g.id = r.system_id WHERE r.effective_date BETWEEN ? AND ? ${G}${R}`, from, to, ...gp, ...rp),
+        all(db, `${GRD_REC_SELECT} WHERE r.kind IN ('promocao', 'correcao') AND r.effective_date BETWEEN ? AND ? ${G}${R} ORDER BY r.effective_date DESC, r.created_at DESC LIMIT 10`, from, to, ...gp, ...rp),
+        all(db, `SELECT v.result, count(*) n FROM grad_evaluations v JOIN grad_systems g ON g.id = v.system_id WHERE v.status = 'realizada' AND v.date BETWEEN ? AND ? ${G}${V} GROUP BY v.result`, from, to, ...gp, ...vp),
+        all(db, `${GRD_EVAL_SELECT} WHERE v.status = 'agendada' ${G}${V} ORDER BY v.scheduled_for, v.created_at LIMIT 10`, ...gp, ...vp),
+        first(db, `SELECT count(*) n, coalesce(sum(CASE WHEN v.scheduled_for < ? THEN 1 ELSE 0 END), 0) late FROM grad_evaluations v JOIN grad_systems g ON g.id = v.system_id WHERE v.status = 'agendada' ${G}${V}`, today, ...gp, ...vp)
+      ]);
+      const systems = [];
+      for (const r of dist) {
+        let s = systems.find(x => x.id === r.system_id);
+        if (!s) systems.push(s = { id: r.system_id, modality: r.modality, name: r.system_name, active: !!r.system_active, total: 0, ativos: 0, levels: [] });
+        s.total += r.total; s.ativos += r.ativos;
+        s.levels.push({ id: r.level_id, name: r.level_name, position: r.position, color: r.color, color2: r.color2, active: !!r.level_active, total: r.total, ativos: r.ativos });
+      }
+      const modalities = [];
+      for (const s of systems) { let x = modalities.find(y => y.modality.toLowerCase() === s.modality.toLowerCase()); if (!x) modalities.push(x = { modality: s.modality, total: 0, ativos: 0, sistemas: 0 }); x.total += s.total; x.ativos += s.ativos; x.sistemas++; }
+      const byRes = Object.fromEntries(GRD_RESULTS.map(k => [k, (evK.find(r => r.result === k) || { n: 0 }).n]));
+      return json({ period: { from, to }, today, modalities, systems,
+        kpis: { ...recK, alunos: systems.reduce((t, s) => t + s.total, 0), alunos_ativos: systems.reduce((t, s) => t + s.ativos, 0),
+          avaliacoes: Object.values(byRes).reduce((t, n) => t + n, 0), pendentes: pendK.n, atrasadas: pendK.late },
+        avaliacoes_por_resultado: byRes, recentes: recent.map(r => grdRecOut(r, me)), pendentes: pend.map(v => grdEvalOut(v, me)) });
+    }
+    throw new HttpError(404, 'Rota não encontrada.');
+  }
+  // Graduação do aluno em cada sistema (GRD-01): trajetórias com apoio ao professor, histórico de registros e avaliações, e os
+  // sistemas ativos em que ele ainda não está. Separado da graduação de jiu-jitsu antiga da ficha (aba Graduação).
+  if ((m = path.match(/^\/api\/students\/([0-9a-f-]{36})\/evolution$/)) && method === 'GET') {
+    const sid = m[1];
+    if (!(await first(db, 'SELECT 1 x FROM students WHERE id = ?', sid))) throw new HttpError(404, 'Aluno não encontrado.');
+    const [enr, records, evaluations, systems] = await Promise.all([
+      all(db, `${GRD_ENR_SELECT} WHERE e.student_id = ? ORDER BY g.modality COLLATE NOCASE, g.name COLLATE NOCASE`, sid),
+      all(db, `${GRD_REC_SELECT} WHERE r.student_id = ? ORDER BY r.created_at DESC, r.id DESC LIMIT 500`, sid),
+      all(db, `${GRD_EVAL_SELECT} WHERE v.student_id = ? ORDER BY coalesce(v.date, v.scheduled_for) DESC, v.created_at DESC LIMIT 500`, sid),
+      all(db, 'SELECT id, modality, name FROM grad_systems g WHERE active = 1 AND NOT EXISTS (SELECT 1 FROM grad_enrollments e WHERE e.system_id = g.id AND e.student_id = ?) ORDER BY modality COLLATE NOCASE, name COLLATE NOCASE', sid)
+    ]);
+    const items = await Promise.all(enr.map(async e => ({ ...grdEnrOut(e), support: await grdSupport(db, e),
+      records: records.filter(r => r.enrollment_id === e.id).map(r => grdRecOut(r, me)), evaluations: evaluations.filter(v => v.enrollment_id === e.id).map(v => grdEvalOut(v, me)) })));
+    return json({ items, available: systems });
   }
 
   // ---------- CRM-08: relatórios do CRM (docs/crm.md §14) ----------

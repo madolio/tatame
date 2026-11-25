@@ -45,7 +45,7 @@ Eventos novos (6.4-C, `staff_id` nulo):
 |---|---|---|
 | `setup_completed` | staff (o primeiro administrador, que é também o ator) | `papel` |
 | `logout` | staff (a conta da sessão) | — |
-| `staff_created` | staff | `papel` (`admin` = criação de administrador) |
+| `staff_created` | staff | `papel` (`admin` = criação de administrador), `ator_papel` (papel de quem cadastrou, conferido no mesmo comando do `INSERT`; professor só cadastra professor). Eventos anteriores não têm `ator_papel` |
 | `staff_role_changed` | staff | `de`, `para` |
 | `staff_deactivated` / `staff_reactivated` | staff | `sessoes_encerradas`, `codigos_de_recuperacao_invalidados` / — |
 | `staff_updated` | staff | `campos` (só nomes: `name`, `belt`) |
@@ -253,3 +253,33 @@ remoção deve ser uma operação explícita e registrada (e alinhada à retenç
   do servidor, porque o `PUT` de aluno trata campo ausente como vazio. A API é a autoridade; os botões só orientam.
 - **Limites desta etapa:** as cascatas (`ON DELETE CASCADE`) continuam no schema; um `DELETE` direto por SQL ainda apagaria o
   histórico (sem trigger nem migração 004 por decisão; revisitar junto com a eliminação de dados da LGPD, ainda não feita).
+
+EST-01 (produtos e estoque, migração 009). Alvo nulo; ids, campos e quantidades; nunca nome de produto, observação ou dado do
+aluno. Entradas, saídas e entregas comuns ficam na própria `stock_movements` (imutável), sem evento duplicado. Negações:
+`action_denied` com `stock_admin` (catálogo) ou `stock_adjust` (ajuste e correção).
+
+| Evento | `detail` |
+|---|---|
+| `stock_category_created` / `stock_category_updated` | `categoria`; `campos` (`name`, `active`) |
+| `stock_product_created` / `stock_product_updated` | `produto`, `variacoes`, `categoria`; `campos` (`name`, `description`, `category_id`, `active`) |
+| `stock_variant_created` / `stock_variant_updated` | `produto`, `variacao`, `saldo_inicial`; `campos` (`name`, `size`, `color`, `sku`, `min_qty`, `active`) |
+| `stock_adjusted` | `movimento`, `variacao`, `motivo` (`ajuste_entrada`, `ajuste_saida`, `correcao`), `quantidade`, `corrige` |
+
+GRD-01 (graduação por modalidade, migração 010). Configuração com alvo nulo; trajetória, promoção, correção, observações e
+avaliações com o aluno como alvo. Ids, campos alterados, número de etapas, salto e resultado; nunca nome de aluno, faixa,
+sistema ou critério, observação, justificativa ou comentário. Registros de graduação e avaliações ficam nas próprias tabelas
+(imutáveis). Negações: `action_denied` com `grad_admin` (configuração), `grad_correct` (correção) ou `grad_evaluation_annul`
+(anular avaliação realizada).
+
+| Evento | `detail` |
+|---|---|
+| `grad_system_created` / `grad_system_updated` | `sistema`, `faixas`, `criterios`; `campos` (`modality`, `name`, `description`, `active`) |
+| `grad_level_created` / `grad_level_updated` / `grad_level_deleted` | `sistema`, `faixa`; `campos` (`name`, `degrees`, `color`, `color2`, `active`) |
+| `grad_levels_reordered` | `sistema`, `faixas` |
+| `grad_criterion_created` / `grad_criterion_updated` | `sistema`, `criterio`; `campos` (`name`, `description`, `active`) |
+| `grad_enrolled` | `sistema`, `trajetoria`, `registro` |
+| `grad_promoted` | `sistema`, `trajetoria`, `registro`, `etapas`, `salto` |
+| `grad_corrected` | `sistema`, `trajetoria`, `registro`, `corrige` |
+| `grad_notes_updated` | `sistema`, `trajetoria` |
+| `grad_evaluation_saved` | `sistema`, `avaliacao`, `situacao` (`agendada`, `realizada`), `resultado`, `criterios` |
+| `grad_evaluation_cancelled` | `sistema`, `avaliacao`, `de` (`agendada` = cancelada, `realizada` = anulada) |
