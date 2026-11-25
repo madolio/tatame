@@ -188,7 +188,7 @@ ok(!existsSync(join(ROOT, 'wrangler.toml')) && !existsSync(join(ROOT, 'web', 'wr
   const real = JSON.parse(readFileSync(join(ROOT, 'db/environments.json'), 'utf8'));
   const got = ['staging', 'restore-test', 'production'].map(e => `${real[e].database_name}=${real[e].database_id}`).join(' ');
   ok(got === 'tatame-staging=463bb48d-d3a8-4805-b188-8071b5d9079a tatame-restore-test=1f76de57-d036-4586-bcd6-c83ab70ad01e tatame-db=3b3cbeec-5eda-41c6-99e0-2b748e632dc5', 'db/environments.json do repositório tem exatamente os nomes e UUIDs reais informados (nenhum inventado)');
-  ok(real.production.protected === true && real['restore-test'].disposable === true && real.staging.app_url === 'PENDENTE', 'produção continua protegida, restore-test descartável e app_url de staging ainda PENDENTE');
+  ok(real.production.protected === true && real['restore-test'].disposable === true && real.staging.app_url === 'https://tatame-staging.pages.dev', 'produção continua protegida, restore-test descartável e app_url de staging = projeto Pages tatame-staging (criado em 24/11/2026)');
   ok(checkMigrationsConfig(real, readFileSync(MIGRATIONS_CONFIG, 'utf8')).length === 0, 'db/wrangler.migrations.jsonc do repositório coincide com db/environments.json'); }
 { // consulta pelo nome devolvendo outro UUID (conta inconsistente/corrida): a segunda conferência recusa
   const t = { name: 'staging', database_name: 'tatame-staging', database_id: IDS.staging };

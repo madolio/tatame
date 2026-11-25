@@ -84,7 +84,7 @@ export async function runScenarios({ call, q, out = () => {}, email, password, r
     check('C3', evs('staff_created', by(AID, X.id))[0]?.detail?.includes('"admin"') && !/@/.test(JSON.stringify(evs('staff_created'))), 'staff_created: papel no detalhe, sem e-mail');
     const d1 = await call('POST', '/api/staff', { name: 'Negado', email: `${tag.toLowerCase()}.n@staging-check.test`, password: pw(), role: 'admin' }, P.session);
     const d2 = await call('POST', '/api/staff', { name: 'Negado', email: `${tag.toLowerCase()}.m@staging-check.test`, password: pw(), role: 'admin' }, P.session);
-    check('C4', d1.status === 403 && d2.status === 403 && evs('action_denied', by(P.id)).length === 1, 'professor criando equipe: 403 duas vezes, um único action_denied (limite)');
+    check('C4', d1.status === 403 && d2.status === 403 && evs('action_denied', by(P.id)).length === 1, 'professor criando ADMINISTRADOR: 403 duas vezes, um único action_denied (limite; professor criar professor é permitido, D-002)');
 
     // ---------- D: exclusão de alunos ----------
     const mkStudent = async k => { const r = await call('POST', '/api/students', { name: `Aluno ${tag} ${k}` }, A); return r.status === 201 ? r.body.student.id : null; };
