@@ -61,7 +61,11 @@ const GRADE = [
 ];
 const TURMAS = [];   // uma entrada por (turma, dia da semana)
 for (const [name, days, st, en, modality, level, instructor_id, cats] of GRADE)
-  for (const weekday of days) {
+  for (const d of days) {
+    // A grade gira para que HOJE seja sempre a segunda-feira da grade (07:00 com chamada, 12:15 cancelada, 19:00 prevista e
+    // 20:15 da Marina): demonstração e E2E (tests/e2e_checkin.mjs) ficam iguais em qualquer dia. A rotação preserva a semana
+    // inteira, então nenhum professor ganha duas turmas no mesmo horário.
+    const weekday = (d - 1 + wd + 7) % 7;
     const id = (await api('POST', '/api/classes', { name, weekday, start_time: st, end_time: en, modality, level, instructor_id })).id
       || DB.raw.prepare('SELECT id FROM classes WHERE name = ? AND weekday = ? AND start_time = ?').get(name, weekday, st).id;
     TURMAS.push({ id, name, weekday, start: st, cats });

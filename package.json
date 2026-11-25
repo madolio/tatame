@@ -9,6 +9,7 @@
     "test:all": "npm test && node tests/e2e.mjs",
     "test:e2e:portal": "node tests/e2e_portal.mjs",
     "test:e2e:journal": "node tests/e2e_journal.mjs",
+    "test:e2e:checkin": "node tests/with_dev_server.mjs 8790 tests/e2e_checkin.mjs checkin-capturas && node tests/with_dev_server.mjs 8791 tests/e2e_checkin_portal.mjs checkin-portal-capturas && node tests/with_dev_server.mjs 8792 tests/e2e_portal_mobile.mjs portal-mobile-capturas",
     "test:e2e:crm": "node tests/e2e_crm.mjs && node tests/e2e_crm_funil.mjs && node tests/e2e_crm_tarefas.mjs && node tests/e2e_crm_conversao.mjs && node tests/e2e_crm_retencao.mjs && node tests/e2e_crm_relatorios.mjs"
   },
   "devDependencies": {
