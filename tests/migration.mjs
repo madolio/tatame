@@ -137,7 +137,7 @@ console.log('\n-- 003 auditoria estruturada e último admin --');
   ok(NEW.every(c => acols().includes(c)) && trig().sort().join() === 'staff_keep_active_admin,staff_keep_active_admin_on_delete' && /ultimo_admin_ativo/.test(fails("UPDATE staff SET active = 0 WHERE id = 'adm1'") || '') && /ultimo_admin_ativo/.test(fails("DELETE FROM staff WHERE id = 'adm1'") || ''), 'a migração pode ser reaplicada depois da reversão (colunas e as duas travas de volta)');
 }
 
-// ---------- Cadeia 000 + 001 + 002 + 003 + 004 + 005 + 006 + 007 + 008 + 009 = db/schema.sql ----------
+// ---------- Cadeia 000 a 011 = db/schema.sql ----------
 console.log('\n-- cadeia de migrações --');
 {
   const fs = await import('node:fs');

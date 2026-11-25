@@ -70,4 +70,18 @@ ok(r.count === 1, 'acentuação não esconde o nome ("Léo" × "leo")');
 r = leakIn("UPDATE staff SET name = 'Admin'; UPDATE students SET name = 'Inativo' WHERE id = 'a2'");
 ok(r.count === 0, 'nomes iguais a valores de domínio fechado ("Admin" × papel admin, "Inativo" × status) não geram falso positivo');
 ok(!JSON.stringify(leakIn("UPDATE classes SET name = 'Turma da Ana'")).includes('Ana'), 'o relatório nunca contém o valor encontrado');
+// sensitiveValues() conhece também o Portal (005), o Diário (006) e o mural (011): o valor original não pode reaparecer
+const PA = "INSERT INTO portal_accounts (id, kind, name, email) VALUES ('pa1', 'guardian', 'Zebedeu Quaresma', 'zebedeu@familia.test');";
+const LJ = "INSERT INTO lesson_journal (lesson_id, content, movements) SELECT id, 'Treino de passagem com o Bartolomeu', '[\"Raspagem do Teodorico\"]' FROM lessons LIMIT 1;";
+const NT = "INSERT INTO notices (id, title, body, starts_on) VALUES ('n1', 'Recado sobre a Filomena', 'Recado longo sobre a Filomena', '2026-01-01');";
+r = leakIn(PA + LJ + NT);
+ok(r.count === 0, 'conta do Portal, Diário e aviso semeados: varredura limpa após anonimizar (sem falso positivo)');
+r = leakIn(PA + "UPDATE classes SET name = 'Turma do Quaresma'");
+ok(r.count >= 1 && r.where.some(w => /classes\.name/.test(w)), 'nome da conta do Portal (005) em campo livre mantido: detectado');
+r = leakIn(LJ + "UPDATE techniques SET description = 'como no diário: Treino de passagem com o Bartolomeu' WHERE id = 1");
+ok(r.count >= 1 && r.where.some(w => /techniques\.description/.test(w)), 'texto do Diário de Aulas (006) em campo livre mantido: detectado');
+r = leakIn(LJ + "UPDATE techniques SET description = 'Raspagem do Teodorico' WHERE id = 2");
+ok(r.count >= 1 && r.where.some(w => /techniques\.description/.test(w)), 'movimento do Diário (JSON) em campo livre mantido: detectado');
+r = leakIn(NT + "UPDATE classes SET name = 'Recado sobre a Filomena'");
+ok(r.count >= 1 && r.where.some(w => /classes\.name/.test(w)), 'título de aviso do mural (011) em campo livre mantido: detectado');
 console.log('\nANONIMIZAÇÃO OK');

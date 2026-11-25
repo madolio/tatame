@@ -23,7 +23,7 @@ try {
   const m = buildManifest(base, { source_env: 'sintetico-base', source_database: 'cenario-sintetico-etapa4', wrangler: 'n/a', anonymized: true });
   const v = verifyContent(base, m);
   ok(v.ok && m.migrations.length === 0 && !/d1_migrations/.test(base), '--base: sem d1_migrations, verificável e com o schema esperado de 000_base (17f1fbd)');
-  ok(!/password_resets|audit_log|roll_called|agenda_exceptions|portal_|lesson_journal|checkin_requests/.test(base), '--base: sem as estruturas das migrações 001 a 007');
+  ok(!/password_resets|audit_log|roll_called|agenda_exceptions|portal_|lesson_journal|checkin_requests|crm_|stock_|grad_|notices/.test(base), '--base: sem as estruturas das migrações 001 a 011');
   { const db = loadSql(base); const a = analyze(db); db.close(); ok(a.counts.students > 0 && a.counts.attendance > 0 && a.counts.staff > 0, `--base: com dados sintéticos (${a.counts.students} alunos, ${a.counts.attendance} presenças)`); }
   const f = toFile('base', base);
   let r = await local('migrate', '--env', 'local', '--sqlite', f);
@@ -35,7 +35,7 @@ try {
   r = await local('migrate', '--env', 'local', '--sqlite', f);
   ok(r.code === 0 && /aplicada: 001_recuperacao_senha\.sql/.test(r.out) && /aplicada: 002_marcador_de_chamada\.sql/.test(r.out) && /aplicada: 003_auditoria_e_ultimo_admin\.sql/.test(r.out) && /aplicada: 004_agenda_cancelamento/.test(r.out) && /aplicada: 005_portal_aluno/.test(r.out) && /aplicada: 006_diario_de_aulas/.test(r.out) && /aplicada: 007_checkin_solicitacoes/.test(r.out) && /aplicada: 008_crm/.test(r.out) && /aplicada: 009_estoque/.test(r.out) && /aplicada: 010_graduacao/.test(r.out) && /aplicada: 011_avisos/.test(r.out), 'migrate: aplica 001 a 011, nesta ordem');
   r = await local('check', '--env', 'local', '--sqlite', f);
-  ok(r.code === 0 && new RegExp(`registradas: ${migrationFiles().join(', ')}`).test(r.out), 'check depois: as 7 registradas, schema esperado, integridade e FKs ok');
+  ok(r.code === 0 && new RegExp(`registradas: ${migrationFiles().join(', ')}`).test(r.out), 'check depois: as 12 registradas (000 a 011), schema esperado, integridade e FKs ok');
   r = await local('migrate', '--env', 'local', '--sqlite', f);
   ok(r.code === 0 && /nenhuma migração pendente/.test(r.out), 'migrate de novo: nada pendente (sem aplicação duplicada)');
   { const db = new DatabaseSync(f); const n = db.prepare('SELECT count(*) n FROM students').get().n, t = db.prepare("SELECT count(*) n FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'staff_keep_active_admin%'").get().n; db.close();

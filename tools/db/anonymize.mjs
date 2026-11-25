@@ -125,6 +125,12 @@ function sensitiveValues(db, tables) {
   grab('staff', ['name', 'email', 'pass_hash', 'pass_salt'], ['name']);
   grab('students', ['name', 'nickname', 'phone', 'email', 'goals', 'notes'], ['name', 'nickname']);
   grab('crm_leads', ['name', 'contact_name', 'phone', 'email', 'interest', 'source_detail', 'lost_reason'], ['name', 'contact_name']);
+  // Portal (005): nome, e-mail e segredos da conta; códigos de convite e sessões (as duas tabelas são descartadas na cópia,
+  // mas o valor original não pode reaparecer em outro lugar). Diário (006): textos livres e os movimentos (JSON de textos).
+  grab('portal_accounts', ['name', 'email', 'pass_hash', 'pass_salt'], ['name']); grab('portal_invites', ['code_hash']); grab('portal_sessions', ['token_hash']);
+  grab('lesson_journal', ['content', 'objective', 'guidance']);
+  if (tables.includes('lesson_journal')) for (const r of db.prepare('SELECT movements FROM lesson_journal').all()) { try { (function walk(v) { if (typeof v === 'string') add(v, false); else if (v && typeof v === 'object') Object.values(v).forEach(walk); })(JSON.parse(r.movements)); } catch { add(r.movements, false); } }
+  grab('notices', ['title', 'body']);   // mural de avisos (011): título e texto livres
   grab('crm_interactions', ['body']); grab('crm_tasks', ['title', 'notes']); grab('stock_movements', ['note']); grab('stock_products', ['description']);
   grab('grad_systems', ['description']); grab('grad_criteria', ['description']); grab('grad_enrollments', ['notes']); grab('grad_records', ['justification', 'note']);
   grab('grad_evaluations', ['notes', 'next_steps', 'cancel_reason']); grab('grad_evaluation_scores', ['comment']);
