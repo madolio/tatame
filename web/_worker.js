@@ -357,7 +357,12 @@ const AUDIT_EVENTS = {
   student_updated: { target: ['student'], outcomes: ['ok'], detail: { campos: AUD_LIST(AUD_ONE(...STUDENT_EDIT_FIELDS), STUDENT_EDIT_FIELDS.length) } },
   student_status_changed: { target: ['student'], outcomes: ['ok'], detail: { de: AUD_ONE(...STATUSES), para: AUD_ONE(...STATUSES) } },
   student_graduation_corrected: { target: ['student'], outcomes: ['ok'], detail: { antes: AUD_GRAD, depois: AUD_GRAD } },
-  student_deleted: { target: ['student'], outcomes: ['ok'], detail: { presencas: AUD_INT(0, 1e7), graduacoes: AUD_INT(0, 1e5), avaliacoes: AUD_INT(0, 1e7) } },
+  student_deleted: { target: ['student'], outcomes: ['ok'], detail: {
+    presencas: AUD_INT(0, 1e7), graduacoes: AUD_INT(0, 1e5), avaliacoes: AUD_INT(0, 1e7),
+    checkins: AUD_INT(0, 1e7), interacoes: AUD_INT(0, 1e7), tarefas_abertas: AUD_INT(0, 1e7), tarefas_concluidas: AUD_INT(0, 1e7),
+    portal_vinculos: AUD_INT(0, 1e5), portal_contas: AUD_INT(0, 1e5), portal_sessoes: AUD_INT(0, 1e6), portal_convites: AUD_INT(0, 1e6),
+    indicacoes: AUD_INT(0, 1e6), professores: AUD_INT(0, 1e5)
+  } },
   promotion_created: { target: ['promotion'], outcomes: ['ok'], detail: { ...PROMO, data: isDate, criterios_cumpridos: AUD_BOOL } },
   promotion_undone: { target: ['promotion'], outcomes: ['ok'], detail: PROMO },
   lesson_created: { target: ['lesson'], outcomes: ['ok'], detail: { turma: AUD_NULL(AUD_ID), data: isDate, alunos: AUD_INT(0, LESSON_STUDENTS_MAX), tecnicas: AUD_INT(0, LESSON_TECHS_MAX), chamada: AUD_ONE(0, 1) } },
@@ -475,12 +480,14 @@ function auditValues(event, { actor = null, target = null, outcome = 'ok', detai
 }
 // Comando de auditoria para entrar NO MESMO batch da escrita. `cond.where`/`cond.params`: a mesma condição da escrita principal
 // (o evento só é gravado se a escrita acontece). `cond.targetSql`/`cond.targetParams`: expressão SQL do id do alvo.
+// `cond.detailSql`/`cond.detailParams`: expressão SQL do detail (ex.: contagens calculadas dentro da transação).
 function audit(db, event, fields, cond = {}) {
   const [ev, staffId, text, actor, tt, tid, outcome] = auditValues(event, fields, !!cond.targetSql);
   const cols = 'INSERT INTO audit_log (event, staff_id, detail, actor_id, target_type, target_id, outcome)';
-  if (!cond.where && !cond.targetSql) return db.prepare(`${cols} VALUES (?, ?, ?, ?, ?, ?, ?)`).bind(ev, staffId, text, actor, tt, tid, outcome);
+  if (!cond.where && !cond.targetSql && !cond.detailSql) return db.prepare(`${cols} VALUES (?, ?, ?, ?, ?, ?, ?)`).bind(ev, staffId, text, actor, tt, tid, outcome);
+  const dExpr = cond.detailSql ? `(${cond.detailSql})` : '?', dParams = cond.detailSql ? (cond.detailParams || []) : [text];
   const tExpr = cond.targetSql ? `(${cond.targetSql})` : '?', tParams = cond.targetSql ? (cond.targetParams || []) : [tid];
-  return db.prepare(`${cols} SELECT ?, ?, ?, ?, ?, ${tExpr}, ? WHERE ${cond.where || '1'}`).bind(ev, staffId, text, actor, tt, ...tParams, outcome, ...(cond.params || []));
+  return db.prepare(`${cols} SELECT ?, ?, ${dExpr}, ?, ?, ${tExpr}, ? WHERE ${cond.where || '1'}`).bind(ev, staffId, ...dParams, actor, tt, ...tParams, outcome, ...(cond.params || []));
 }
 // Negação com identidade (V6): no máximo UM action_denied por (ator, ação) a cada 15 min (uma conta logada não enche a tabela
 // repetindo a mesma tentativa). Melhor esforço: se a gravação falhar, a resposta de negação é a mesma (a auditoria não muda
@@ -2260,6 +2267,113 @@ function grdEvalSame(want, v) {
 const grdUnique = e => { const s = String(e && (e.message || e)); return /UNIQUE/i.test(s) ? s : null; };
 const grdTrig = e => { const s = String(e && (e.message || e)); return /graduacao_|registro_graduacao|avaliacao_imutavel/.test(s) ? s : null; };
 
+// ---------- Política A+ de exclusão de alunos (P3-3) ----------
+const STUDENT_BLOCK_MSG = {
+  attendance: 'Presenças registradas em aula.',
+  promotions: 'Graduações registradas no histórico.',
+  skills: 'Avaliações de técnicas registradas.',
+  skill_history: 'Histórico de evolução técnica registrado.',
+  grad_enrollments: 'Trajetória de graduação por modalidade registrada.',
+  grad_records: 'Registros de graduação por modalidade.',
+  grad_evaluations: 'Avaliações de graduação por modalidade.',
+  stock_movements: 'Entregas de materiais do estoque registradas.',
+  crm_converted: 'Aluno convertido de um interessado do CRM.',
+  checkin_confirmed: 'Check-in confirmado pela equipe.'
+};
+async function studentDeleteBlockers(db, id) {
+  const r = await first(db, `SELECT
+    (SELECT count(*) FROM attendance WHERE student_id = ?) attendance,
+    (SELECT count(*) FROM promotions WHERE student_id = ?) promotions,
+    (SELECT count(*) FROM skills WHERE student_id = ?) skills,
+    (SELECT count(*) FROM skill_history WHERE student_id = ?) skill_history,
+    (SELECT count(*) FROM grad_enrollments WHERE student_id = ?) grad_enrollments,
+    (SELECT count(*) FROM grad_records WHERE student_id = ?) grad_records,
+    (SELECT count(*) FROM grad_evaluations WHERE student_id = ?) grad_evaluations,
+    (SELECT count(*) FROM stock_movements WHERE student_id = ?) stock_movements,
+    (SELECT count(*) FROM crm_leads WHERE student_id = ?) crm_converted,
+    (SELECT count(*) FROM checkin_requests WHERE student_id = ? AND status = 'confirmed') checkin_confirmed`,
+    id, id, id, id, id, id, id, id, id, id);
+  return Object.entries(STUDENT_BLOCK_MSG)
+    .filter(([k]) => (r?.[k] || 0) > 0)
+    .map(([code, message]) => ({ code, count: r[code], message }));
+}
+function studentDeleteBlockMessage(blockers) {
+  const codes = new Set(blockers.map(b => b.code));
+  if (codes.has('crm_converted') && codes.size === 1) return 'Este aluno veio de um interessado convertido e tem histórico comercial: não pode ser excluído. Marque como inativo.';
+  if (codes.has('stock_movements') && codes.size === 1) return 'Este aluno recebeu materiais do estoque e esse histórico fica: não pode ser excluído. Marque como inativo.';
+  if ((codes.has('grad_enrollments') || codes.has('grad_records') || codes.has('grad_evaluations')) && [...codes].every(c => c.startsWith('grad_'))) {
+    return 'Este aluno tem histórico de graduação por modalidade e esse histórico fica: não pode ser excluído. Marque como inativo.';
+  }
+  if (codes.has('checkin_confirmed') && codes.size === 1) return 'Este aluno tem check-in confirmado pela equipe e não pode ser excluído. Marque como inativo para preservar o histórico.';
+  return 'Este aluno tem histórico (presenças, graduações, avaliações ou registros oficiais) e não pode ser excluído. Marque como inativo para preservar o histórico.';
+}
+function parseStudentDeleteToken(token) {
+  if (typeof token !== 'string') return null;
+  const m = token.match(/^v1\.(\d+)\.(\d+)\.(\d+)\.(\d+)\.(\d+)\.(\d+)\.(\d+)\.(\d+)\.(\d+)\.(\d+)\.[0-9a-f]{16}$/);
+  if (!m) return null;
+  const n = m.slice(1).map(Number);
+  if (n.some(x => !Number.isSafeInteger(x) || x < 0 || x > 1e7)) return null;
+  return {
+    checkins: n[0], crm_interactions: n[1], crm_tasks_open: n[2], crm_tasks_done: n[3],
+    portal_links: n[4], portal_accounts_delete: n[5], portal_sessions: n[6], portal_invites: n[7],
+    crm_referrals: n[8], student_instructors: n[9]
+  };
+}
+async function studentDeletePreview(db, id) {
+  const blockers = await studentDeleteBlockers(db, id);
+  const [checkins, interactions, tasks, links, referrals, instructors, accounts] = await Promise.all([
+    all(db, 'SELECT id, status FROM checkin_requests WHERE student_id = ? ORDER BY id', id),
+    all(db, 'SELECT id FROM crm_interactions WHERE student_id = ? ORDER BY id', id),
+    all(db, 'SELECT id, done_at FROM crm_tasks WHERE student_id = ? ORDER BY id', id),
+    all(db, 'SELECT id, account_id, revoked_at FROM portal_links WHERE student_id = ? ORDER BY id', id),
+    all(db, 'SELECT id FROM crm_leads WHERE referred_student_id = ? ORDER BY id', id),
+    all(db, 'SELECT id FROM student_instructors WHERE student_id = ? ORDER BY id', id),
+    all(db, `SELECT a.id, a.kind,
+        (SELECT count(*) FROM portal_links o WHERE o.account_id = a.id AND o.student_id <> ? AND o.revoked_at IS NULL) other_active,
+        (SELECT count(*) FROM portal_sessions s WHERE s.account_id = a.id) sessions,
+        (SELECT count(*) FROM portal_invites i WHERE i.account_id = a.id) invites
+      FROM portal_accounts a
+      WHERE a.id IN (SELECT DISTINCT account_id FROM portal_links WHERE student_id = ?)
+      ORDER BY a.id`, id, id)
+  ]);
+  const affected = accounts.map(a => ({
+    id: a.id, kind: a.kind, action: a.other_active > 0 ? 'preserve' : 'delete',
+    other_active_students: a.other_active, sessions: a.sessions, invites: a.invites
+  }));
+  const delAccs = affected.filter(a => a.action === 'delete');
+  const counts = {
+    checkins: checkins.length,
+    crm_interactions: interactions.length,
+    crm_tasks_open: tasks.filter(t => !t.done_at).length,
+    crm_tasks_done: tasks.filter(t => !!t.done_at).length,
+    portal_links: links.length,
+    portal_accounts_delete: delAccs.length,
+    portal_accounts_preserve: affected.length - delAccs.length,
+    portal_sessions: delAccs.reduce((t, a) => t + a.sessions, 0),
+    portal_invites: delAccs.reduce((t, a) => t + a.invites, 0),
+    crm_referrals: referrals.length,
+    student_instructors: instructors.length
+  };
+  const digest = (await sha256(JSON.stringify({
+    id, blockers: blockers.map(b => [b.code, b.count]),
+    checkins, interactions: interactions.map(x => x.id),
+    tasks: tasks.map(t => [t.id, !!t.done_at]),
+    links: links.map(l => [l.id, l.account_id, !!l.revoked_at]),
+    affected, referrals: referrals.map(x => x.id), instructors: instructors.map(x => x.id)
+  }))).slice(0, 16);
+  const preview_token = `v1.${counts.checkins}.${counts.crm_interactions}.${counts.crm_tasks_open}.${counts.crm_tasks_done}.${counts.portal_links}.${counts.portal_accounts_delete}.${counts.portal_sessions}.${counts.portal_invites}.${counts.crm_referrals}.${counts.student_instructors}.${digest}`;
+  return {
+    student_id: id,
+    allowed: blockers.length === 0,
+    blockers,
+    counts,
+    open_tasks: counts.crm_tasks_open,
+    portal_accounts: { delete: counts.portal_accounts_delete, preserve: counts.portal_accounts_preserve, affected },
+    referrals_to_clear: counts.crm_referrals,
+    preview_token
+  };
+}
+
 async function route(req, env, url, ctx) {
   const db = env.DB;
   if (!db) throw new HttpError(500, 'Banco de dados não configurado (binding DB).');
@@ -2548,32 +2662,124 @@ async function route(req, env, url, ctx) {
     }
     if (method === 'DELETE') {
       await admin('student_delete', T);
-      // V12 (6.4-D): exclusão definitiva só de aluno SEM histórico (nenhuma presença, graduação, avaliação ou registro de
-      // avaliação). Com histórico: 409 e nada muda; o caminho é inativar (PUT com status). As cascatas do schema continuam lá,
-      // mas a API nunca chega a usá-las. A condição vale DENTRO do batch (estado do banco naquele instante, não o lido antes):
-      // o evento vem primeiro com a mesma condição e o DELETE é o último comando; o número de linhas apagadas decide a resposta.
-      // Histórico criado em paralelo (chamada gravada ao mesmo tempo) ou outra exclusão simultânea: nada apagado, nenhum evento.
-      const noHistory = `EXISTS (SELECT 1 FROM students WHERE id = ?) AND NOT EXISTS (SELECT 1 FROM attendance WHERE student_id = ?)
-        AND NOT EXISTS (SELECT 1 FROM promotions WHERE student_id = ?) AND NOT EXISTS (SELECT 1 FROM skills WHERE student_id = ?)
-        AND NOT EXISTS (SELECT 1 FROM skill_history WHERE student_id = ?) AND NOT EXISTS (SELECT 1 FROM crm_leads WHERE student_id = ?)
-        AND NOT EXISTS (SELECT 1 FROM stock_movements WHERE student_id = ?) AND NOT EXISTS (SELECT 1 FROM grad_enrollments WHERE student_id = ?)`, NH = Array(8).fill(id);
-      // CRM-06: aluno que veio de um interessado convertido guarda o histórico comercial (a conversão é definitiva): inativar.
-      if (await first(db, 'SELECT 1 x FROM crm_leads WHERE student_id = ?', id)) throw new HttpError(409, 'Este aluno veio de um interessado convertido e tem histórico comercial: não pode ser excluído. Marque como inativo.');
-      // EST-01: material entregue fica no histórico do estoque (movimentação não se apaga): inativar.
-      if (await first(db, 'SELECT 1 x FROM stock_movements WHERE student_id = ?', id)) throw new HttpError(409, 'Este aluno recebeu materiais do estoque e esse histórico fica: não pode ser excluído. Marque como inativo.');
-      // GRD-01: trajetória de graduação (registros e avaliações não se apagam): inativar.
-      if (await first(db, 'SELECT 1 x FROM grad_enrollments WHERE student_id = ?', id)) throw new HttpError(409, 'Este aluno tem histórico de graduação por modalidade e esse histórico fica: não pode ser excluído. Marque como inativo.');
-      // Formato do evento aprovado na 6.4-C mantido: as contagens são 0 por construção (a mesma condição as garante).
+      let reqBody = null;
+      const rawText = await req.text().catch(() => '');
+      if (rawText.trim()) {
+        if (enc.encode(rawText).length > BODY_MAX) throw new HttpError(413, 'Requisição grande demais.');
+        try { reqBody = JSON.parse(rawText); } catch { bad('Corpo da requisição inválido.'); }
+        if (!reqBody || typeof reqBody !== 'object' || Array.isArray(reqBody)) bad('Corpo da requisição inválido.');
+      }
+      const tokenIn = (reqBody && reqBody.preview_token !== undefined ? reqBody.preview_token : null)
+        ?? req.headers.get('x-delete-preview') ?? url.searchParams.get('preview_token');
+      let preview = null;
+      if (tokenIn !== null && tokenIn !== undefined && tokenIn !== '') {
+        preview = parseStudentDeleteToken(tokenIn, id);
+        if (!preview) bad('Token de prévia de exclusão inválido. Gere uma nova prévia.');
+      }
+
+      // Política A+: bloqueia exclusão se houver histórico oficial ou vínculo imutável; caso contrário limpa explicitamente
+      // registros auxiliares e exclui contas órfãs do Portal, tudo em um único batch atômico.
+      const blockers = await studentDeleteBlockers(db, id);
+      if (blockers.length) throw new HttpError(409, studentDeleteBlockMessage(blockers));
+
+      if (preview) {
+        const cur = await studentDeletePreview(db, id);
+        if (!cur.allowed) throw new HttpError(409, studentDeleteBlockMessage(cur.blockers));
+        if (cur.preview_token !== tokenIn) {
+          return json({ error: 'O estado deste aluno mudou desde a prévia. Gere uma nova prévia antes de confirmar a exclusão.', code: 'preview_stale', requires_preview: true }, 409);
+        }
+      }
+
+      const ORPHAN = `SELECT DISTINCT l.account_id FROM portal_links l WHERE l.student_id = ? AND NOT EXISTS (SELECT 1 FROM portal_links o WHERE o.account_id = l.account_id AND o.student_id <> ? AND o.revoked_at IS NULL)`;
+      const OP = [id, id];
+      const cond = `EXISTS (SELECT 1 FROM staff WHERE id = ? AND role = 'admin' AND active = 1)
+        AND EXISTS (SELECT 1 FROM students WHERE id = ?)
+        AND NOT EXISTS (SELECT 1 FROM attendance WHERE student_id = ?)
+        AND NOT EXISTS (SELECT 1 FROM promotions WHERE student_id = ?)
+        AND NOT EXISTS (SELECT 1 FROM skills WHERE student_id = ?)
+        AND NOT EXISTS (SELECT 1 FROM skill_history WHERE student_id = ?)
+        AND NOT EXISTS (SELECT 1 FROM grad_enrollments WHERE student_id = ?)
+        AND NOT EXISTS (SELECT 1 FROM grad_records WHERE student_id = ?)
+        AND NOT EXISTS (SELECT 1 FROM grad_evaluations WHERE student_id = ?)
+        AND NOT EXISTS (SELECT 1 FROM stock_movements WHERE student_id = ?)
+        AND NOT EXISTS (SELECT 1 FROM crm_leads WHERE student_id = ?)
+        AND NOT EXISTS (SELECT 1 FROM checkin_requests WHERE student_id = ? AND status = 'confirmed')`;
+      const CP = [me.id, id, id, id, id, id, id, id, id, id, id, id];
+
+      const previewCond = preview
+        ? ` AND (SELECT count(*) FROM checkin_requests WHERE student_id = ?) = ?
+            AND (SELECT count(*) FROM crm_interactions WHERE student_id = ?) = ?
+            AND (SELECT count(*) FROM crm_tasks WHERE student_id = ? AND done_at IS NULL) = ?
+            AND (SELECT count(*) FROM crm_tasks WHERE student_id = ? AND done_at IS NOT NULL) = ?
+            AND (SELECT count(*) FROM portal_links WHERE student_id = ?) = ?
+            AND (SELECT count(*) FROM portal_accounts WHERE id IN (${ORPHAN})) = ?
+            AND (SELECT count(*) FROM portal_sessions WHERE account_id IN (${ORPHAN})) = ?
+            AND (SELECT count(*) FROM portal_invites WHERE account_id IN (${ORPHAN})) = ?
+            AND (SELECT count(*) FROM crm_leads WHERE referred_student_id = ?) = ?
+            AND (SELECT count(*) FROM student_instructors WHERE student_id = ?) = ?`
+        : '';
+      const PP = preview ? [
+        id, preview.checkins, id, preview.crm_interactions,
+        id, preview.crm_tasks_open, id, preview.crm_tasks_done,
+        id, preview.portal_links, ...OP, preview.portal_accounts_delete,
+        ...OP, preview.portal_sessions, ...OP, preview.portal_invites,
+        id, preview.crm_referrals, id, preview.student_instructors
+      ] : [];
+
+      const audited = "EXISTS (SELECT 1 FROM audit_log WHERE event = 'student_deleted' AND target_type = 'student' AND target_id = ?)";
+      const detailSql = `json_object(
+        'presencas', 0, 'graduacoes', 0, 'avaliacoes', 0,
+        'checkins', (SELECT count(*) FROM checkin_requests WHERE student_id = ?),
+        'interacoes', (SELECT count(*) FROM crm_interactions WHERE student_id = ?),
+        'tarefas_abertas', (SELECT count(*) FROM crm_tasks WHERE student_id = ? AND done_at IS NULL),
+        'tarefas_concluidas', (SELECT count(*) FROM crm_tasks WHERE student_id = ? AND done_at IS NOT NULL),
+        'portal_vinculos', (SELECT count(*) FROM portal_links WHERE student_id = ?),
+        'portal_contas', (SELECT count(*) FROM portal_accounts WHERE id IN (${ORPHAN})),
+        'portal_sessoes', (SELECT count(*) FROM portal_sessions WHERE account_id IN (${ORPHAN})),
+        'portal_convites', (SELECT count(*) FROM portal_invites WHERE account_id IN (${ORPHAN})),
+        'indicacoes', (SELECT count(*) FROM crm_leads WHERE referred_student_id = ?),
+        'professores', (SELECT count(*) FROM student_instructors WHERE student_id = ?)
+      )`;
       const res = await db.batch([
-        audit(db, 'student_deleted', { actor: me.id, target: T, detail: { presencas: 0, graduacoes: 0, avaliacoes: 0 } }, { where: noHistory, params: NH }),
-        db.prepare(`DELETE FROM students WHERE id = ? AND ${noHistory}`).bind(id, ...NH)
+        // 1. Auditoria com contagens reais calculadas DENTRO da transação, antes de qualquer remoção.
+        audit(db, 'student_deleted', { actor: me.id, target: T }, {
+          detailSql, detailParams: [id, id, id, id, id, ...OP, ...OP, ...OP, id, id],
+          where: `${cond}${previewCond}`, params: [...CP, ...PP]
+        }),
+        // 2–6. Limpeza explícita dos registros auxiliares do aluno (sem depender de ON DELETE CASCADE/SET NULL).
+        db.prepare(`DELETE FROM checkin_requests WHERE student_id = ? AND ${cond} AND ${audited}`).bind(id, ...CP, id),
+        db.prepare(`DELETE FROM crm_interactions WHERE student_id = ? AND ${cond} AND ${audited}`).bind(id, ...CP, id),
+        db.prepare(`DELETE FROM crm_tasks WHERE student_id = ? AND ${cond} AND ${audited}`).bind(id, ...CP, id),
+        db.prepare(`DELETE FROM student_instructors WHERE student_id = ? AND ${cond} AND ${audited}`).bind(id, ...CP, id),
+        db.prepare(`UPDATE crm_leads SET referred_student_id = NULL WHERE referred_student_id = ? AND ${cond} AND ${audited}`).bind(id, ...CP, id),
+        // 7–10. Limpeza explícita das contas órfãs do Portal (sessões, convites, referência em check-in de outro aluno, conta).
+        db.prepare(`DELETE FROM portal_sessions WHERE account_id IN (${ORPHAN}) AND ${cond} AND ${audited}`).bind(...OP, ...CP, id),
+        db.prepare(`DELETE FROM portal_invites WHERE account_id IN (${ORPHAN}) AND ${cond} AND ${audited}`).bind(...OP, ...CP, id),
+        db.prepare(`UPDATE checkin_requests SET account_id = NULL WHERE account_id IN (${ORPHAN}) AND ${cond} AND ${audited}`).bind(...OP, ...CP, id),
+        db.prepare(`DELETE FROM portal_accounts WHERE id IN (${ORPHAN}) AND ${cond} AND ${audited}`).bind(...OP, ...CP, id),
+        // 11. Vínculos do Portal: remove os deste aluno e eventuais vínculos revogados das contas órfãs recém-excluídas.
+        db.prepare(`DELETE FROM portal_links WHERE (student_id = ? OR NOT EXISTS (SELECT 1 FROM portal_accounts a WHERE a.id = portal_links.account_id)) AND ${cond} AND ${audited}`).bind(id, ...CP, id),
+        // 12. Exclusão definitiva do aluno (último passo; changes === 1 confirma sucesso integral).
+        db.prepare(`DELETE FROM students WHERE id = ? AND ${cond} AND ${audited}`).bind(id, ...CP, id)
       ]);
-      if (res?.[1]?.meta?.changes !== 1) {
+      if (res?.[res.length - 1]?.meta?.changes !== 1) {
+        const actor = await first(db, 'SELECT role, active FROM staff WHERE id = ?', me.id);
+        if (!actor || !actor.active) throw new HttpError(401, 'Sessão expirada. Entre novamente.');
+        if (actor.role !== 'admin') { await auditDenied(db, me.id, 'student_delete', 'requer_admin', T); throw new HttpError(403, 'Apenas o administrador pode fazer isso.'); }
         if (!(await first(db, 'SELECT 1 x FROM students WHERE id = ?', id))) throw new HttpError(404, 'Aluno não encontrado.');
-        throw new HttpError(409, 'Este aluno tem histórico (presenças, graduações ou avaliações) e não pode ser excluído. Marque como inativo para preservar o histórico.');
+        const bNow = await studentDeleteBlockers(db, id);
+        if (bNow.length) throw new HttpError(409, studentDeleteBlockMessage(bNow));
+        if (preview) return json({ error: 'O estado deste aluno mudou desde a prévia. Gere uma nova prévia antes de confirmar a exclusão.', code: 'preview_stale', requires_preview: true }, 409);
+        throw new HttpError(409, 'Este aluno tem histórico e não pode ser excluído. Marque como inativo para preservar o histórico.');
       }
       return json({ ok: true });
     }
+  }
+  if ((m = path.match(/^\/api\/students\/([0-9a-f-]{36})\/delete-preview$/)) && method === 'GET') {
+    const id = m[1];
+    if (!(await first(db, 'SELECT 1 x FROM students WHERE id = ?', id))) throw new HttpError(404, 'Aluno não encontrado.');
+    await admin('student_delete', ['student', id]);
+    return json(await studentDeletePreview(db, id));
   }
   if ((m = path.match(/^\/api\/students\/([0-9a-f-]{36})\/promote$/)) && method === 'POST') {
     await promote(db, me, m[1], await body());
