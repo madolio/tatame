@@ -94,6 +94,8 @@ export const RULES = {
     level_id: 'keep', degree: 'keep', level_label: 'scan', result: 'keep', notes: ifSet('notes', REDACTED), next_steps: ifSet('next_steps', REDACTED), criteria_count: 'keep',
     cancel_reason: ifSet('cancel_reason', REDACTED), request_id: 'keep', created_by: 'keep', created_at: 'keep', recorded_by: 'keep', recorded_at: 'keep', cancelled_by: 'keep', cancelled_at: 'keep' } },
   grad_evaluation_scores: { columns: { evaluation_id: 'keep', criterion_id: 'keep', criterion_name: 'scan', score: 'keep', comment: ifSet('comment', REDACTED) } },
+  // 011 (mural de avisos): título e texto são livres e podem citar pessoas, sempre substituídos. Público, turma, datas e ids ficam.
+  notices: { columns: { id: 'keep', title: REDACTED, body: REDACTED, audience: 'keep', class_id: 'keep', pinned: 'keep', starts_on: 'keep', ends_on: 'keep', created_by: 'keep', created_at: 'keep', updated_at: 'keep' } },
   student_instructors: { columns: { id: 'keep', student_id: 'keep', staff_id: 'keep', since: 'keep', ended_at: 'keep', created_by: 'keep', created_at: 'keep' } },
   attendance: { columns: { lesson_id: 'keep', student_id: 'keep' } },
   techniques: { columns: { id: 'keep', name: 'scan', category: 'keep', min_belt: 'keep', difficulty: 'keep', description: 'scan', active: 'keep' } },

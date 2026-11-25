@@ -12,7 +12,7 @@
 // 2: portal.css mudou com o Diário de Aulas; a tela offline precisa do CSS novo.
 // 3: preparação do check-in: tela offline confere a volta pelo portal, faixa de conexão, abertura direta (?abrir=),
 //    manifest com atalho de check-in e launch_handler (pwa-aluno.js, pwa-aluno.css, offline.html e manifest mudaram).
-const VERSION = 'tatame-aluno-3';
+const VERSION = 'tatame-aluno-4';   // 4: mural de avisos (portal.css e portal.js mudaram)
 const SHELL = ['/aluno/offline.html', '/aluno/portal.css', '/aluno/pwa-aluno.css', '/aluno/pwa-aluno.js', '/aluno/manifest.webmanifest',
   '/aluno/icons/icon-192.png', '/aluno/icons/apple-touch-icon.png'];
 

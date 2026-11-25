@@ -42,3 +42,13 @@ substituída).
   3. Cache da PWA da equipe `tatame-pwa-9` (SHELL com `checkin.*` e `crm.*`); Portal segue no cache próprio (`tatame-aluno-*`).
   4. "Isolamento entre academias" = uma instalação (Worker + banco D1) por academia. O código não é multi-inquilino (não há
      `academy_id`); o isolamento dentro da academia (aluno x aluno, família x família no Portal) é o de `tests/portal_isolation.mjs`.
+
+## D-004: Mural de avisos (migração 011; era 009 na branch `avisos-mural`)
+- **Situação:** implementada em branch isolada; não publicada.
+- **Data:** 24/11/2026.
+- **Origem:** pedido de consolidação (etapa 9: próxima funcionalidade de maior valor operacional, interna ao app).
+- **Regra:** professor e administrador publicam; editar/excluir = autor em até 7 dias ou administrador; público por tipo de conta
+  do Portal (todos, alunos, responsáveis); turma só como referência (não existe matrícula aluno-turma); o Portal mostra só os
+  avisos no ar; auditoria sem título nem texto. Detalhes: `docs/avisos.md`.
+- **Por que esta e não outra:** usa dados que já existem (contas do Portal, turmas), não depende de decisão de produto pendente
+  (matrícula em turma, push no iPhone) e dá à academia um canal oficial com alunos e famílias, que hoje não existe no app.

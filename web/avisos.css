@@ -1,0 +1,14 @@
+/* TATAME — Mural de avisos (web/avisos.js). */
+.av-dash { margin-bottom: 8px; }
+.av-row { align-items: center; gap: 12px; text-align: left; }
+.av-ic { flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 9px; background: var(--surface-2); color: var(--muted); }
+.av-ic.pin { color: var(--accent-fg); background: var(--accent-soft); }
+.av-main { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.av-main b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.av-meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.av-row .tag { flex: none; }
+.av-empty { padding: 10px 0 14px; }
+.av-more { margin-top: 8px; }
+.av-text { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.55; margin: 0 0 14px; }
+.av-foot { line-height: 1.6; }
+@media (max-width: 420px) { .av-row .tag { display: none; } }

@@ -7,8 +7,8 @@
 //  3. Sem conexão, uma navegação cai em /offline.html (o app depende da API para mostrar dados).
 // Mudou a lista de arquivos ou a lógica? Suba VERSION: os caches antigos DA EQUIPE (tatame-pwa-*) são apagados na ativação;
 // os do portal (tatame-aluno-*) são do /aluno/sw.js e ficam.
-const VERSION = 'tatame-pwa-11';   // 3: check-in (casa) e telas do CRM; 4 a 8: CRM-04 a CRM-08; 9: integração Check-in + CRM (integracao-final); 10 (linha crm-02-nucleo): estoque e graduação; 11: integracao-final-2 (Check-in + CRM + Estoque + Graduação)
-const SHELL = ['/', '/app.css', '/app.js', '/charts.js', '/agenda.css', '/agenda.js', '/checkin.css', '/checkin.js', '/crm.css', '/crm.js', '/estoque.css', '/estoque.js', '/graduacao.css', '/graduacao.js', '/pwa.css', '/pwa.js', '/offline.html', '/manifest.webmanifest',
+const VERSION = 'tatame-pwa-12';   // 3: check-in (casa) e telas do CRM; 4 a 8: CRM-04 a CRM-08; 9: integração Check-in + CRM (integracao-final); 10: estoque e graduação (crm-02-nucleo) e, à parte, mural de avisos (avisos-mural); 11: integracao-final-2 com Estoque e Graduação; 12: integracao-final-2 com o mural de avisos
+const SHELL = ['/', '/app.css', '/app.js', '/charts.js', '/agenda.css', '/agenda.js', '/checkin.css', '/checkin.js', '/crm.css', '/crm.js', '/estoque.css', '/estoque.js', '/graduacao.css', '/graduacao.js', '/avisos.css', '/avisos.js', '/pwa.css', '/pwa.js', '/offline.html', '/manifest.webmanifest',
   '/icon.svg', '/icons/icon-192.png', '/icons/icon-512.png', '/icons/apple-touch-icon.png'];
 
 self.addEventListener('install', e => {
