@@ -1,0 +1,852 @@
+/* TATAME — Experiência de acesso e primeiro acesso (web/acesso.js).
+   Mobile-first, preservação da identidade escura + Archivo condensada + faixa preta.
+   Desktop (>= 960px): composição editorial em duas colunas (apresentação à esquerda, superfície de acesso à direita). */
+
+.ax-page {
+  position: relative;
+  min-height: 100dvh;
+  background:
+    radial-gradient(900px 480px at 82% -8%, rgba(74, 132, 245, .14), transparent 62%),
+    radial-gradient(640px 420px at 8% 100%, rgba(60, 192, 142, .07), transparent 60%),
+    var(--bg);
+  color: var(--text);
+  overflow-x: hidden;
+}
+
+/* Textura geométrica sutil de placas de tatame (sem imagens genéricas) */
+.ax-page::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, .026) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, .026) 1px, transparent 1px);
+  background-size: 56px 56px;
+  mask-image: radial-gradient(ellipse 85% 75% at 50% 20%, #000 18%, transparent 82%);
+  -webkit-mask-image: radial-gradient(ellipse 85% 75% at 50% 20%, #000 18%, transparent 82%);
+}
+
+.ax-shell {
+  position: relative;
+  z-index: 1;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  max-width: 1140px;
+  margin: 0 auto;
+  padding: max(18px, env(safe-area-inset-top)) 16px max(28px, env(safe-area-inset-bottom));
+}
+
+/* Cabeçalho superior compacto no mobile */
+.ax-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 18px;
+}
+
+.ax-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 11px;
+  text-decoration: none;
+  min-width: 0;
+}
+
+.ax-brand-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.ax-brand-text b {
+  font-family: var(--display);
+  font-stretch: 78%;
+  font-size: 21px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -.01em;
+}
+
+.ax-brand-text span {
+  font-size: 12px;
+  color: var(--muted);
+  margin-top: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ax-portal-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid var(--line-2);
+  background: rgba(255, 255, 255, .025);
+  color: var(--text-2);
+  font-size: 12.5px;
+  font-weight: 500;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background .15s, border-color .15s, color .15s;
+}
+
+/* Corpo principal: coluna única no mobile, split assimétrico no desktop */
+.ax-grid {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+/* Coluna editorial / apresentação */
+.ax-hero {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ax-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  width: fit-content;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  border: 1px solid rgba(74, 132, 245, .28);
+  color: var(--accent-fg);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: .01em;
+}
+
+.ax-kicker-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.ax-hero h1 {
+  margin: 0;
+  font-family: var(--display);
+  font-stretch: 76%;
+  font-size: 31px;
+  line-height: 1.04;
+  letter-spacing: -.015em;
+  font-weight: 700;
+}
+
+.ax-hero h1 em {
+  font-style: normal;
+  color: var(--accent-fg);
+}
+
+.ax-lead {
+  margin: 0;
+  font-size: 14.5px;
+  line-height: 1.5;
+  color: var(--text-2);
+  max-width: 46ch;
+}
+
+/* Pilares visíveis no desktop (mantém o mobile focado nos dois caminhos acima da dobra) */
+.ax-pillars {
+  display: none;
+  margin-top: 18px;
+  border-top: 1px solid var(--line);
+}
+
+.ax-pillar {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 15px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.ax-pillar-ic {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  display: grid;
+  place-items: center;
+  flex: none;
+  background: var(--surface-2);
+  border: 1px solid var(--line-2);
+  color: var(--accent-fg);
+}
+
+.ax-pillar b {
+  display: block;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.ax-pillar span {
+  display: block;
+  font-size: 13px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+
+.ax-trust {
+  display: none;
+  align-items: center;
+  gap: 10px;
+  margin-top: auto;
+  padding-top: 22px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.ax-trust svg {
+  color: var(--good);
+  flex: none;
+}
+
+/* Superfície interativa */
+.ax-panel {
+  width: 100%;
+  max-width: 460px;
+  margin: 0 auto;
+  background: var(--raised);
+  border: 1px solid var(--line-2);
+  border-radius: 16px;
+  padding: 20px 18px 22px;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, .48), inset 0 1px 0 rgba(255, 255, 255, .05);
+  animation: axIn .32s var(--ease) both;
+}
+
+@keyframes axIn {
+  from { opacity: 0; transform: translateY(8px); }
+}
+
+/* Dois caminhos obrigatórios de entrada */
+.ax-paths {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 18px;
+}
+
+.ax-path {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  width: 100%;
+  padding: 14px;
+  border-radius: 12px;
+  text-align: left;
+  border: 1px solid var(--line-2);
+  background: var(--surface-2);
+  color: var(--text);
+  transition: border-color .16s, background .16s, transform .1s, box-shadow .16s;
+}
+
+.ax-path:active {
+  transform: scale(.99);
+}
+
+.ax-path.primary {
+  background: linear-gradient(135deg, rgba(46, 106, 230, .2), rgba(74, 132, 245, .06) 65%), var(--surface-2);
+  border-color: rgba(74, 132, 245, .45);
+}
+
+.ax-path-ic {
+  width: 42px;
+  height: 42px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  flex: none;
+  background: rgba(255, 255, 255, .05);
+  border: 1px solid var(--line-2);
+  color: var(--text);
+}
+
+.ax-path.primary .ax-path-ic {
+  background: var(--accent-2);
+  border-color: rgba(255, 255, 255, .14);
+  color: #fff;
+}
+
+.ax-path-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.ax-path-top {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.ax-path-body b {
+  font-family: var(--display);
+  font-stretch: 86%;
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.ax-path-body > span:not(.ax-path-top) {
+  display: block;
+  font-size: 12.5px;
+  color: var(--text-2);
+  margin-top: 4px;
+  line-height: 1.38;
+}
+
+.ax-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--accent-soft);
+  color: var(--accent-fg);
+  border: 1px solid rgba(74, 132, 245, .3);
+}
+
+.ax-badge.good {
+  background: var(--good-soft);
+  color: var(--good);
+  border-color: rgba(60, 192, 142, .32);
+}
+
+.ax-path-arr {
+  color: var(--muted);
+  flex: none;
+  transition: transform .15s, color .15s;
+}
+
+/* Divisor editorial */
+.ax-divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 18px 0 16px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: .03em;
+  text-transform: uppercase;
+}
+
+.ax-divider::before,
+.ax-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--line);
+}
+
+/* Cabeçalho de fluxo interno (voltar + título + stepper) */
+.ax-flow-head {
+  margin-bottom: 18px;
+}
+
+.ax-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 32px;
+  padding: 0 10px 0 6px;
+  margin: -4px 0 12px -6px;
+  border-radius: 8px;
+  color: var(--text-2);
+  font-size: 13px;
+  font-weight: 500;
+  transition: background .15s, color .15s;
+}
+
+.ax-flow-head h2 {
+  margin: 0;
+  font-family: var(--display);
+  font-stretch: 80%;
+  font-size: 24px;
+  line-height: 1.1;
+  font-weight: 700;
+}
+
+.ax-flow-head p {
+  margin: 6px 0 0;
+  font-size: 13.5px;
+  color: var(--text-2);
+  line-height: 1.48;
+}
+
+/* Indicador de etapas do cadastro inicial */
+.ax-steps {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  margin-bottom: 18px;
+}
+
+.ax-step {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  font-size: 12px;
+  color: var(--muted);
+  min-width: 0;
+}
+
+.ax-step i {
+  font-style: normal;
+  width: 19px;
+  height: 19px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 11px;
+  font-weight: 700;
+  background: var(--surface-3);
+  color: var(--text-2);
+  flex: none;
+}
+
+.ax-step span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ax-step.on {
+  border-color: rgba(74, 132, 245, .45);
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.ax-step.on i {
+  background: var(--accent-2);
+  color: #fff;
+}
+
+.ax-step.done {
+  border-color: rgba(60, 192, 142, .35);
+  color: var(--text-2);
+}
+
+.ax-step.done i {
+  background: var(--good);
+  color: #062417;
+}
+
+/* Blocos de formulário */
+.ax-section {
+  padding: 14px;
+  border-radius: 11px;
+  background: rgba(255, 255, 255, .018);
+  border: 1px solid var(--line);
+}
+
+.ax-section + .ax-section {
+  margin-top: 12px;
+}
+
+.ax-section-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: .05em;
+  color: var(--muted);
+}
+
+.ax-section-label em {
+  font-style: normal;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  display: grid;
+  place-items: center;
+  background: var(--surface-3);
+  color: var(--accent-fg);
+  font-size: 11px;
+}
+
+.ax-form .field {
+  margin: 0;
+}
+
+.ax-form .field > span {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-size: 13px;
+  color: var(--text-2);
+}
+
+.ax-form .field > span small {
+  font-size: 11.5px;
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.ax-form .input,
+.ax-form select.input {
+  height: 46px;
+  padding: 0 13px;
+  border-radius: 9px;
+  font-size: 16px;
+  background: var(--surface);
+  border: 1px solid var(--line-2);
+}
+
+.ax-form .input:focus,
+.ax-form select.input:focus {
+  background: var(--surface-2);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(74, 132, 245, .18);
+}
+
+.ax-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  text-transform: uppercase;
+  letter-spacing: .09em;
+  font-size: 14.5px !important;
+}
+
+/* Campo de senha com botão Mostrar/Ocultar */
+.ax-pw-wrap {
+  position: relative;
+}
+
+.ax-pw-wrap .input {
+  padding-right: 76px;
+}
+
+.ax-peek {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  height: 34px;
+  padding: 0 10px;
+  border-radius: 7px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--muted);
+  transition: color .15s, background .15s;
+}
+
+/* Requisitos vivos de senha */
+.ax-pw-rules {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.ax-pw-rule {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.ax-pw-rule::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--faint);
+}
+
+.ax-pw-rule.ok {
+  color: var(--good);
+}
+
+.ax-pw-rule.ok::before {
+  background: var(--good);
+}
+
+/* Botões principais no fluxo de acesso */
+.ax-submit {
+  height: 48px;
+  border-radius: 10px;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.ax-sub-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.ax-link-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--accent-fg);
+  font-size: 13px;
+  font-weight: 500;
+  padding: 4px 0;
+  text-decoration: none;
+  transition: color .15s;
+}
+
+/* Alertas estruturados (erro, aviso, sucesso) */
+.ax-alert {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 13px;
+  border-radius: 10px;
+  font-size: 13.5px;
+  line-height: 1.45;
+  margin-bottom: 14px;
+}
+
+.ax-alert:empty {
+  display: none;
+  margin: 0;
+  padding: 0;
+}
+
+.ax-alert svg {
+  flex: none;
+  margin-top: 2px;
+}
+
+.ax-alert.err {
+  background: var(--bad-soft);
+  border: 1px solid rgba(240, 107, 115, .36);
+  color: #FFD4D7;
+}
+
+.ax-alert.err svg { color: var(--bad); }
+
+.ax-alert.ok {
+  background: var(--good-soft);
+  border: 1px solid rgba(60, 192, 142, .36);
+  color: #C9F5E3;
+}
+
+.ax-alert.ok svg { color: var(--good); }
+
+.ax-alert.info {
+  background: var(--surface-2);
+  border: 1px solid var(--line-2);
+  color: var(--text-2);
+}
+
+.ax-alert.info svg { color: var(--accent-fg); }
+
+.ax-alert.warn {
+  background: var(--warn-soft);
+  border: 1px solid rgba(232, 180, 76, .36);
+  color: #F8DFAA;
+}
+
+.ax-alert.warn svg { color: var(--warn); }
+
+/* Cartão de orientação honesta (quando recurso depende de backend multi-academia ou convite de equipe) */
+.ax-info-card {
+  padding: 15px;
+  border-radius: 11px;
+  background: var(--surface-2);
+  border: 1px solid var(--line-2);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ax-info-card b {
+  font-size: 14px;
+  color: var(--text);
+}
+
+.ax-info-card p {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-2);
+  line-height: 1.5;
+}
+
+.ax-checklist {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.ax-checklist li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text-2);
+}
+
+.ax-checklist li svg {
+  color: var(--accent-fg);
+  flex: none;
+  margin-top: 2px;
+}
+
+/* Tela de sucesso pós-cadastro ou pós-ativação */
+.ax-success {
+  text-align: center;
+  padding: 12px 4px 6px;
+}
+
+.ax-success-ic {
+  width: 54px;
+  height: 54px;
+  border-radius: 16px;
+  margin: 0 auto 14px;
+  display: grid;
+  place-items: center;
+  background: var(--good-soft);
+  border: 1px solid rgba(60, 192, 142, .4);
+  color: var(--good);
+}
+
+.ax-success h2 {
+  margin: 0;
+  font-family: var(--display);
+  font-stretch: 80%;
+  font-size: 25px;
+  font-weight: 700;
+}
+
+.ax-success p {
+  margin: 8px auto 18px;
+  max-width: 38ch;
+  font-size: 14px;
+  color: var(--text-2);
+}
+
+/* Abas de tipo de convite (Portal do Aluno vs Equipe) */
+.ax-seg {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 3px;
+  margin-bottom: 16px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--line-2);
+}
+
+.ax-seg button {
+  height: 36px;
+  border-radius: 7px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+  transition: background .15s, color .15s;
+}
+
+.ax-seg button.on {
+  background: var(--surface-3);
+  color: var(--text);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, .35);
+}
+
+.ax-foot {
+  margin-top: 20px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* Hover apenas em dispositivos com ponteiro */
+@media (hover: hover) and (pointer: fine) {
+  .ax-portal-link:hover { background: var(--surface-2); border-color: var(--line-3); color: var(--text); }
+  .ax-path:hover { border-color: var(--line-3); background: var(--surface-3); }
+  .ax-path.primary:hover { border-color: rgba(74, 132, 245, .7); }
+  .ax-path:hover .ax-path-arr { transform: translateX(2px); color: var(--text); }
+  .ax-back:hover { background: var(--surface-2); color: var(--text); }
+  .ax-peek:hover { color: var(--text); background: var(--surface-3); }
+  .ax-link-btn:hover { color: var(--text); }
+}
+
+/* Desktop >= 960px: composição em 2 colunas */
+@media (min-width: 960px) {
+  .ax-shell {
+    padding: 28px 40px 36px;
+  }
+
+  .ax-topbar {
+    padding-bottom: 24px;
+  }
+
+  .ax-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.05fr) minmax(420px, 468px);
+    gap: 56px;
+    align-items: center;
+    padding: 12px 0 24px;
+  }
+
+  .ax-hero {
+    gap: 14px;
+    padding-right: 12px;
+  }
+
+  .ax-hero h1 {
+    font-size: 46px;
+    line-height: 1.02;
+  }
+
+  .ax-lead {
+    font-size: 15.5px;
+  }
+
+  .ax-pillars {
+    display: block;
+  }
+
+  .ax-trust {
+    display: flex;
+  }
+
+  .ax-panel {
+    margin: 0;
+    max-width: none;
+    padding: 26px 26px 24px;
+  }
+
+  .ax-foot {
+    text-align: left;
+  }
+}
+
+/* Telas muito estreitas (320px–360px) */
+@media (max-width: 360px) {
+  .ax-hero h1 { font-size: 27px; }
+  .ax-panel { padding: 16px 14px 18px; }
+  .ax-steps { grid-template-columns: 1fr; }
+}
