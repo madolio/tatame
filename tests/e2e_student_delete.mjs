@@ -158,6 +158,44 @@ await step('falha de rede: a mensagem fica na folha, nada é repetido; nova tent
   await shot(d, 'falha-de-rede-desktop');
   await d.click('#del-ok'); await deleted(d); assert.equal(cnt('students', 'id = ?', E), 0);
 });
+await step('exclusão concorrente: outro administrador exclui o aluno; a tela informa, volta à lista e não repete o DELETE', async () => {
+  const otherDeletes = async id => { const pv = (await api(admin2, 'GET', `/api/students/${id}/delete-preview`)).j; await api(admin2, 'DELETE', '/api/students/' + id, { preview_token: pv.preview_token }); };
+  const audits = id => cnt('audit_log', "event = 'student_deleted' AND target_id = ?", id);
+  const gone = async () => {
+    await toast(d, /não existe mais/); await d.waitForFunction(() => location.hash === '#alunos');
+    assert.ok(!(await d.evaluate(() => [...document.querySelectorAll('.toast')].some(t => /Aluno excluído/.test(t.textContent)))), 'não é mostrado como exclusão feita por esta pessoa');
+    assert.equal(await d.locator('#sheet').count(), 0, 'a folha foi fechada');
+  };
+  // (a) sem registros auxiliares: o DELETE responde 404 direto
+  const K1 = await mkStu('Karla Duarte');
+  await openDelete(d, K1); await d.fill('#del-form [name=confirm_name]', 'Karla Duarte');
+  await otherDeletes(K1);
+  let d0 = dels; await d.click('#del-ok'); await gone();
+  assert.equal(dels, d0 + 1, '(a) um único DELETE, sem repetição'); assert.equal(audits(K1), 1, '(a) só a exclusão do outro administrador na auditoria');
+  await shot(d, 'exclusao-concorrente-desktop');
+  // (b) com registros auxiliares: preview_stale, a prévia nova dá 404 e a ficha confirma que o aluno sumiu
+  const K2 = await mkStu('Kleber Souto'); addCheckin(K2);
+  await openDelete(d, K2); await d.fill('#del-form [name=confirm_name]', 'Kleber Souto');
+  await otherDeletes(K2);
+  d0 = dels; await d.click('#del-ok'); await gone();
+  assert.equal(dels, d0 + 1, '(b) um único DELETE, sem repetição'); assert.equal(audits(K2), 1);
+  // (c) excluído antes de abrir a prévia (ficha aberta e desatualizada)
+  const K3 = await mkStu('Kiara Lopes');
+  await openDados(d, K3); await otherDeletes(K3);
+  d0 = dels; await d.click('[data-act=student-delete]'); await gone();
+  assert.equal(dels, d0, '(c) nenhum DELETE');
+  // (d) 404 que NÃO é aluno sumido (o aluno existe): erro na folha, sem sair, sem sucesso
+  const K4 = await mkStu('Kauã Pires');
+  await openDelete(d, K4); await d.fill('#del-form [name=confirm_name]', 'Kauã Pires');
+  await A.ctx.route('**/api/students/*', r => r.request().method() === 'DELETE'
+    ? r.fulfill({ status: 404, contentType: 'application/json', body: JSON.stringify({ error: 'Rota não encontrada.' }) }) : r.fallback(), { times: 1 });
+  await d.evaluate(() => document.querySelectorAll('.toast').forEach(t => t.remove()));   // toast de (c) ainda na tela
+  await d.click('#del-ok');
+  await d.waitForFunction(() => /Rota não encontrada/.test(document.querySelector('#del-err')?.textContent || ''));
+  assert.equal(cnt('students', 'id = ?', K4), 1, '(d) o aluno continua'); assert.equal(await d.locator('#del-form').count(), 1, '(d) a folha continua aberta');
+  assert.ok(!(await d.evaluate(() => [...document.querySelectorAll('.toast')].some(t => /não existe mais|Aluno excluído/.test(t.textContent)))), '(d) sem mensagem de aluno sumido nem de sucesso');
+  await d.click('#sheet [data-x=no]');
+});
 await A.ctx.close();
 
 // ================= permissão perdida (403) =================

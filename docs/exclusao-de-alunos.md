@@ -29,7 +29,7 @@ que a API devolve e nunca decide se pode ou não excluir. Contrato final: **v2**
 | 409 sem `code` (histórico surgiu) | busca a prévia nova e mostra a folha de bloqueio com a mensagem do servidor e Inativar |
 | 400 `code: "preview_required"` ou `"preview_invalid"` | tratado como prévia desatualizada: prévia nova e nova confirmação |
 | 403 | mensagem da API na própria folha; nada é apagado |
-| 404 | "Aluno não encontrado", recarrega e volta para a lista |
+| 404 (no `DELETE`, na prévia nova ou ao abrir a prévia) | a tela confere a ficha (`GET /api/students/:id`). Se ela também dá 404, o aluno foi excluído por outra pessoa: fecha a folha, mostra "Este aluno não existe mais…" (informativo, não é sucesso), recarrega e volta para a lista, **sem repetir o `DELETE`**. Se a ficha existe (404 de outra origem), a mensagem fica na folha como erro |
 | 401 | tela de login (comportamento geral do app) |
 | falha de rede | "Sem conexão…" na folha; o botão volta a ficar disponível para uma nova tentativa manual |
 
@@ -100,20 +100,19 @@ Para ler o `code`, o `ApiError` do app passou a guardar o corpo da resposta de e
 
 Resolvidos no backend `7cb656b`: o token passou a ser obrigatório, a prévia verifica a autorização antes da existência e o
 token ficou vinculado ao aluno (e ao administrador) por assinatura. Resolvido na integração: o token só é aceito no corpo JSON
-(URL e cabeçalho são recusados com `preview_token_location`).
+(URL e cabeçalho são recusados com `preview_token_location`), e a exclusão concorrente (outro administrador exclui o aluno entre a
+prévia e a confirmação) encerra o fluxo com aviso e volta para a lista.
 
 1. **Janela entre o `state_hash` e o batch:** o hash completo é conferido antes do batch; dentro dele, só as 10 contagens.
    Uma troca que mantenha as contagens (um check-in apagado e outro criado no mesmo instante) passaria. Impacto baixo: são
    registros auxiliares que a exclusão removeria de qualquer forma.
-2. **Exclusão dupla na tela:** se outro administrador excluir o mesmo aluno (com registros auxiliares) entre a prévia e a
-   confirmação, a resposta é `preview_stale` e a prévia nova dá 404; a folha mostra a mensagem com "tente de novo" em vez de
-   voltar à lista. Correção pequena no frontend (tratar o 404 da prévia nova como "aluno não encontrado").
-3. A chave do HMAC deriva do `pass_hash`: quem tem leitura do banco consegue forjar um token, mas ainda precisaria da sessão do
+2. A chave do HMAC deriva do `pass_hash`: quem tem leitura do banco consegue forjar um token, mas ainda precisaria da sessão do
    administrador e do cabeçalho CSRF para usá-lo.
 
 ## 4. Testes
 
-- `npm run test:e2e:exclusao` (`tests/e2e_student_delete.mjs`, Chrome, desktop 1280×800 e celular 390×844): prévia sem
+- `npm run test:e2e:exclusao` (`tests/e2e_student_delete.mjs`, Chrome, desktop 1280×800 e celular 390×844): exclusão
+  concorrente (404 direto, `preview_stale` seguido de 404, aluno sumido antes da prévia e um 404 que não é aluno sumido), prévia sem
   histórico, nome incorreto (botão desabilitado e Enter sem envio), cancelamento, prévia com registros (contagens, destaques),
   `preview_stale` com prévia nova e nome redigitado, 409 de histórico com o motivo real e Inativar, aluno bloqueado desde o
   início, falha de rede e nova tentativa manual, administrador rebaixado (403 na folha), professor sem o botão e com 403 na API,

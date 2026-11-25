@@ -1052,9 +1052,27 @@ const DEL_ROWS = [
 ];
 // Nome redigitado: sem diferença de espaços nem de maiúsculas; acentos contam (é o nome como está no cadastro).
 const delNameKey = v => String(v || '').trim().replace(/\s+/g, ' ').toLocaleLowerCase('pt-BR');
+// Exclusão concorrente: outro administrador pode ter excluído o aluno. Um 404 só vira "o aluno não existe mais" depois de
+// confirmado pela ficha (GET /api/students/:id também 404); qualquer outra resposta (aluno ainda existe, rota inexistente,
+// erro de rede) continua sendo erro. Nunca é tratado como exclusão feita por esta pessoa e nunca repete o DELETE.
+async function studentGone(id) {
+  try { await api('GET', '/api/students/' + id); return false; }
+  catch (e) { return e.status === 404 ? true : null; }
+}
+async function studentGoneExit() {
+  closeSheet(); toast('Este aluno não existe mais: provavelmente foi excluído por outra pessoa. A lista foi atualizada.');
+  detail = null; await refresh(); location.hash = 'alunos';
+}
 async function openStudentDelete(id, btn) {
   const s = stuById(id) || (detail && detail.student && detail.student.id === id ? detail.student : null);
-  const pv = await busy(btn, () => api('GET', `/api/students/${id}/delete-preview`));
+  if (btn) btn.classList.add('loading');
+  let pv = null;
+  try { pv = await api('GET', `/api/students/${id}/delete-preview`); }
+  catch (e) {
+    if (e.status === 401) return;
+    if (e.status === 404 && await studentGone(id)) return studentGoneExit();
+    toast(e.message || 'Erro inesperado.', 'error');
+  } finally { if (btn) btn.classList.remove('loading'); }
   if (pv) studentDeleteSheet(id, s, pv);
 }
 function studentDeleteBlocked(id, s, blockers, msg) {
@@ -1105,11 +1123,16 @@ function studentDeleteSheet(id, s, pv, notice = '') {
     } catch (x) {
       sending = false; ok.classList.remove('loading');
       if (x.status === 401) return;
-      if (x.status === 404) { closeSheet(); toast(x.message || 'Aluno não encontrado.', 'error'); detail = null; await refresh(); location.hash = 'alunos'; return; }
+      if (x.status === 404) {
+        const gone = await studentGone(id);
+        if (gone) return studentGoneExit();
+        ok.disabled = !matches(); err.textContent = x.message || 'Erro inesperado.'; return;
+      }
       if (x.status === 409 || x.status === 400) {
         // Algo mudou desde a prévia (preview_stale), a prévia ficou inválida (400) ou surgiu histórico (409): nova prévia, nova confirmação.
         const stale = x.status === 400 || (x.data && x.data.code === 'preview_stale');
-        let fresh = null; try { fresh = await api('GET', `/api/students/${id}/delete-preview`); } catch (y) { if (y.status === 401) return; }
+        let fresh = null; try { fresh = await api('GET', `/api/students/${id}/delete-preview`); }
+        catch (y) { if (y.status === 401) return; if (y.status === 404 && await studentGone(id)) return studentGoneExit(); }
         if (!fresh) { ok.disabled = !matches(); err.textContent = x.message + ' Não foi possível carregar a prévia nova; tente de novo.'; return; }
         if (!fresh.allowed) { detail = null; return studentDeleteBlocked(id, s, fresh.blockers, x.message); }
         return studentDeleteSheet(id, s, fresh, stale ? 'Os registros deste aluno mudaram desde a prévia. Confira a lista atualizada e confirme de novo.' : x.message);
