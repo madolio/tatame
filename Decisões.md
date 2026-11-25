@@ -32,6 +32,9 @@ substituída).
 - **Substitui:** a regra anterior "o administrador gerencia a equipe" no item de criação (README, Perfis).
 - **Onde está:** `web/_worker.js` (`POST /api/staff`), `web/app.js` (Ajustes › Equipe e `openStaff`); testes
   `tests/permissions.mjs` (cinco linhas de `POST /api/staff`) e `tests/admin_integrity.mjs` (bloco "regressão").
+- **Implementação na `integracao-final-2` (D-005):** a de `d6e1220` — papel validado (ausente = professor; outro valor = 400),
+  guarda atômica no INSERT (quem cadastra ainda ativo e com o mesmo papel), 409 em e-mail repetido, `ator_papel` em
+  `staff_created` e e-mails da equipe ocultos para o professor. Testes: os acima e `tests/staff_create.mjs`.
 
 ## D-003: Integração Check-in + CRM (branch `integracao-final`)
 - **Situação:** aprovada (técnica).
@@ -52,3 +55,18 @@ substituída).
   avisos no ar; auditoria sem título nem texto. Detalhes: `docs/avisos.md`.
 - **Por que esta e não outra:** usa dados que já existem (contas do Portal, turmas), não depende de decisão de produto pendente
   (matrícula em turma, push no iPhone) e dá à academia um canal oficial com alunos e famílias, que hoje não existe no app.
+
+## D-005: Integração final 2 (branch `integracao-final-2`)
+- **Situação:** aprovada (técnica); não publicada.
+- **Data:** 25/11/2026.
+- **Regra:**
+  1. Base `integracao-final` @ `41fec25` (já contém `integracao-checkin-pwa` @ `a5dd82f` e o CRM `b306fd8`). Entram por merge,
+     com o histórico preservado: `crm-02-nucleo` @ `7eb5202` (EST-01 e GRD-01, 20 commits desde `b306fd8`) e `avisos-mural`
+     @ `6c9087b` (D-004).
+  2. Numeração final das migrações: 007 Check-in, 008 CRM (as duas já em staging), **009 Estoque**, **010 Graduação**,
+     **011 Avisos**. As três últimas eram provisórias (008, 009 e 009) e nunca foram aplicadas em ambiente compartilhado; só o
+     cabeçalho dos arquivos mudou (o SQL é o mesmo de `7eb5202` e `6c9087b`).
+  3. D-002 em uma implementação só: a de `d6e1220` (papel validado, guarda atômica no INSERT, 409 em e-mail repetido,
+     `ator_papel` na auditoria, e-mails ocultos para o professor). Os testes de `23cf330` continuam.
+  4. Cache da PWA da equipe `tatame-pwa-12` (acima de 9, 10 e 11 de todas as linhas); Portal em `tatame-aluno-4`.
+- **Onde está:** `docs/integracao-final-2.md` (conflitos, testes, comparação com as linhas de origem e pendências).
