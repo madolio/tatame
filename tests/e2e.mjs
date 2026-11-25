@@ -65,7 +65,9 @@ await step('popular academia (grade, alunos, 12 semanas de aulas)', async () => 
   const wdToday = new Date(today + 'T12:00:00Z').getUTCDay();
   const classes = [];
   for (const [name, wd, st, en, level] of [['Fundamentos', 1, '19:00', '20:00', 'iniciante'], ['Avançada', 1, '20:00', '21:30', 'avancado'], ['Fundamentos', 3, '19:00', '20:00', 'iniciante'], ['Avançada', 3, '20:00', '21:30', 'avancado'], ['Todos os níveis', 5, '19:00', '20:30', 'todos'], ['Open mat', 6, '10:00', '12:00', 'todos'], ['Todos os níveis', wdToday, '07:00', '08:00', 'todos']])
-    classes.push(await api('POST', '/api/classes', { name, weekday: wd, start_time: st, end_time: en, level }));
+    // A grade fixa fica a 1, 3, 5 e 6 dias de HOJE (nunca hoje): a única aula do dia é a das 07:00, então "Fazer chamada" do Painel
+    // abre sempre ela, em qualquer dia da semana e horário (antes: numa segunda à noite abria a aula das 19:00 e o passo falhava).
+    classes.push(await api('POST', '/api/classes', { name, weekday: st === '07:00' ? wd : (wdToday + wd) % 7, start_time: st, end_time: en, level }));
   const people = [
     ['Ana Lima', 'branca', 4, 400, 120, '1997-04-10', 0.9], ['Bruno Costa', 'branca', 2, 150, 60, '2001-08-21', 0.8], ['Caio Mendes', 'branca', 0, 30, 30, '2003-01-02', 0.6],
     ['Daniela Rocha', 'azul', 3, 760, 190, '1995-11-30', 0.7], ['Eduardo Pires', 'azul', 1, 300, 200, '1992-06-15', 0.5], ['Fernanda Alves', 'roxa', 2, 500, 140, '1990-02-03', 0.85],
@@ -117,9 +119,11 @@ await step('chamada da aula de hoje', async () => {
   await page.waitForSelector('text=3 presentes');
   // a mesma turma no mesmo dia não duplica
   await page.click('.nav a[data-tab=aulas]'); await page.click('[data-act=aulas-tab][data-id=chamadas]'); await page.click('text=Nova chamada');
-  await page.selectOption('#ls-class', { index: 1 });
-  const opt = await page.$eval('#ls-class', s => s.options[s.selectedIndex].text);
-  if (/07:00/.test(opt)) { await page.click(`#att-list .att >> nth=0`); await clear(); await page.click('[data-act=lesson-save]'); assert.match(await toastText(), /Já existe uma chamada/); }
+  // A turma de hoje é a única das 07:00 (a grade fixa nunca cai hoje): seleciona por ela, não pela posição na lista.
+  const v07 = await page.$$eval('#ls-class option', os => os.filter(o => / 07:00 /.test(o.text)).map(o => o.value));
+  assert.equal(v07.length, 1, 'uma única turma das 07:00 (a de hoje)');
+  await page.selectOption('#ls-class', v07[0]);
+  await page.click(`#att-list .att >> nth=0`); await clear(); await page.click('[data-act=lesson-save]'); assert.match(await toastText(), /Já existe uma chamada/);
   await page.click('[data-act=lesson-close]');
   // D6: chamada feita sem presentes (marcador roll_called) — a caixa só aparece enquanto ninguém está marcado
   await page.click('text=Nova chamada'); await page.waitForSelector('#lesson-screen');
