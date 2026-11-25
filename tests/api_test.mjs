@@ -108,7 +108,8 @@ ok(d.student.belt === 'branca' && d.student.degrees === 4, 'desfazer graduação
   ok(e.score === 340 && e.in_belt === 40, 'D3: editar as aulas importadas muda só a faixa atual; o histórico (300) fica');
   const undo = await call('DELETE', '/api/promotions/' + pr.body.promotions[0].id);
   ok(undo.body.student.metrics.experience.score === 300, 'D3: desfazer a graduação não duplica as aulas importadas');
-  await call('DELETE', '/api/students/' + im.id);
+  const delStudent = async id => { const pv = await call('GET', `/api/students/${id}/delete-preview`); return call('DELETE', '/api/students/' + id, { preview_token: pv.body.preview_token }); };
+  await delStudent(im.id);
 }
 // D4/D4b: início no futuro é dado inválido; aluno recém-cadastrado tem 14 dias de carência
 {
@@ -123,7 +124,7 @@ ok(d.student.belt === 'branca' && d.student.degrees === 4, 'desfazer graduação
   ok((await met(n0)).days_absent === 0 && !(await met(n0)).at_risk, 'D4b: aluno que começa hoje não está em risco');
   ok(!(await met(n13)).at_risk && (await met(n13)).days_absent === 13, 'D4b: 13 dias sem presença ainda é carência');
   ok((await met(n14)).at_risk && (await met(n14)).days_absent === 14, 'D4b: com 14 dias sem presença entra em risco');
-  for (const s of [fut, n13, n14, n0]) await call('DELETE', '/api/students/' + s.id);
+  for (const s of [fut, n13, n14, n0]) { const pv = await call('GET', `/api/students/${s.id}/delete-preview`); await call('DELETE', '/api/students/' + s.id, { preview_token: pv.body.preview_token }); }
 }
 // D5: novos no mês = só alunos ativos, início entre o dia 1 do mês e hoje
 {
@@ -139,7 +140,7 @@ ok(d.student.belt === 'branca' && d.student.degrees === 4, 'desfazer graduação
   const e = (await call('POST', '/api/students', { name: 'Veio Mês Passado', start_date: ago(0) })).body.student;
   DB.raw.prepare('UPDATE students SET start_date = ? WHERE id = ?').run(`${new Date(Date.now() - 40 * 864e5).toISOString().slice(0, 7)}-01`, e.id);
   ok(await novos() === base + 1, 'D5: início em outro mês não conta');
-  for (const s of [a, b, c, e]) await call('DELETE', '/api/students/' + s.id);
+  for (const s of [a, b, c, e]) { const pv = await call('GET', `/api/students/${s.id}/delete-preview`); await call('DELETE', '/api/students/' + s.id, { preview_token: pv.body.preview_token }); }
 }
 // D6: marcador de chamada (lessons.roll_called): sem chamada ≠ chamada com zero presentes
 {
@@ -180,7 +181,7 @@ ok(d.student.belt === 'branca' && d.student.degrees === 4, 'desfazer graduação
   ok(await wa(n14) === 2, 'D7: 6 aulas em 15 dias de cadastro (3 semanas) = 2,0 por semana (antes dividia por 12: 0,5)');
   ok(await wa(hoje) === 1, 'D7: aluno que começou hoje usa 1 semana (sem divisão por zero)');
   for (const l of ids) await call('DELETE', '/api/lessons/' + l);
-  for (const s of [n14, hoje]) await call('DELETE', '/api/students/' + s.id);
+  for (const s of [n14, hoje]) { const pv = await call('GET', `/api/students/${s.id}/delete-preview`); await call('DELETE', '/api/students/' + s.id, { preview_token: pv.body.preview_token }); }
 }
 // D1: sem data de nascimento não se presume idade nem trilha (infantil/adulta)
 {

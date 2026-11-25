@@ -288,7 +288,8 @@ ok(r.status === 200 && it.level.name === 'Roxa' && it.degree === 0 && it.since =
   'ficha: modalidade, faixa e grau atuais, data da última graduação, quem registrou, histórico, avaliações e observações');
 ok(r.body.available.map(s => s.id).join() === JUDO.id, 'ficha: sistemas em que o aluno ainda não está');
 ok((await call(prof, 'GET', '/api/students/00000000-0000-4000-8000-000000000000/evolution')).status === 404, 'aluno inexistente: 404');
-ok((await call(admin, 'DELETE', `/api/students/${LUCAS}`)).status === 409 && one('SELECT count(*) n FROM students WHERE id = ?', LUCAS).n === 1, 'aluno com trajetória de graduação não se exclui (409, inativar)');
+const pvLuc = await call(admin, 'GET', `/api/students/${LUCAS}/delete-preview`);
+ok((await call(admin, 'DELETE', `/api/students/${LUCAS}`, { preview_token: pvLuc.body.preview_token })).status === 409 && one('SELECT count(*) n FROM students WHERE id = ?', LUCAS).n === 1, 'aluno com trajetória de graduação não se exclui (409, inativar)');
 
 console.log('-- sessão, CSRF e Portal --');
 const routes = [['GET', '/api/grad/systems'], ['GET', `/api/grad/systems/${BJJ.id}`], ['GET', '/api/grad/overview'], ['GET', '/api/grad/records'], ['GET', '/api/grad/evaluations'],

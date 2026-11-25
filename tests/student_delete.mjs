@@ -29,8 +29,8 @@ function world() {
   };
   const env = { DB, ASSETS: { fetch: () => new Response('') } };
   let ipn = 1;
-  const call = async (method, path, body, { cookie = '' } = {}) => {
-    const r = await W.fetch(new Request('https://t.test' + path, { method, headers: { 'content-type': 'application/json', 'x-tatame': '1', cookie, 'cf-connecting-ip': '198.51.100.' + (ipn++ % 200 + 1) }, body: body === undefined ? undefined : JSON.stringify(body) }), env);
+  const call = async (method, path, body, { cookie = '', headers = {} } = {}) => {
+    const r = await W.fetch(new Request('https://t.test' + path, { method, headers: { 'content-type': 'application/json', 'x-tatame': '1', cookie, 'cf-connecting-ip': '198.51.100.' + (ipn++ % 200 + 1), ...headers }, body: body === undefined ? undefined : JSON.stringify(body) }), env);
     const text = await r.text(); let json = null; try { json = JSON.parse(text); } catch {}
     return { status: r.status, body: json, session: ((r.headers.getSetCookie?.() || []).find(c => c.startsWith('tatame_sid=')) || '').split(';')[0] };
   };
@@ -53,7 +53,13 @@ async function boot(w) {
 }
 const FULL = { nickname: 'Apelido', birth_date: '2001-02-03', sex: 'f', phone: '11 95555-4444', email: 'aluna@x.test', start_date: '2024-03-04', prior_months: 7, weight_kg: 61.5, goals: 'Competir', notes: 'Observação do professor', belt: 'azul', degrees: 2, belt_since: '2024-05-06', degree_since: '2024-09-10', imported_classes_belt: 30, imported_classes_degree: 12 };
 const mk = async (w, admin, name) => (await w.call('POST', '/api/students', { name, ...FULL }, { cookie: admin })).body.student.id;
-const del = (w, ck, id) => w.call('DELETE', '/api/students/' + id, undefined, { cookie: ck });
+const previewOf = (w, ck, id) => w.call('GET', `/api/students/${id}/delete-preview`, undefined, { cookie: ck });
+const delRaw = (w, ck, id, body, opts = {}) => w.call('DELETE', '/api/students/' + id, body, { cookie: ck, ...opts });
+const delWith = (w, ck, id, token) => w.call('DELETE', `/api/students/${id}`, token !== undefined ? { preview_token: token } : undefined, { cookie: ck });
+const del = async (w, ck, id) => {
+  const pv = await previewOf(w, ck, id);
+  return pv.status === 200 ? delWith(w, ck, id, pv.body.preview_token) : delRaw(w, ck, id);
+};
 
 // ================= sem histórico: exclusão permitida =================
 { const w = world(); const { admin, A1 } = await boot(w);
@@ -125,7 +131,8 @@ const del = (w, ck, id) => w.call('DELETE', '/api/students/' + id, undefined, { 
   w.ctl.lat = 6; const seen = new Set();
   for (let i = 0; i < 25; i++) {
     const S = await mk(w, admin, 'Aluno Paralelo ' + i), date = `2025-07-${String(i + 1).padStart(2, '0')}`;
-    const [l, d] = await Promise.all([w.call('POST', '/api/lessons', { date, start_time: '19:00', end_time: '20:00', student_ids: [S] }, { cookie: admin }), del(w, admin, S)]);
+    const pv = await previewOf(w, admin, S);
+    const [l, d] = await Promise.all([w.call('POST', '/api/lessons', { date, start_time: '19:00', end_time: '20:00', student_ids: [S] }, { cookie: admin }), delWith(w, admin, S, pv.body.preview_token)]);
     const alive = !!w.row('SELECT 1 x FROM students WHERE id = ?', S), att = w.row('SELECT count(*) n FROM attendance WHERE student_id = ?', S).n, ls = w.row('SELECT count(*) n FROM lessons WHERE date = ?', date).n, ev = w.deleted(S).length;
     const lessonWon = l.status === 201 && d.status === 409 && alive && att === 1 && ls === 1 && ev === 0;
     const deleteWon = d.status === 200 && l.status >= 400 && !alive && att === 0 && ls === 0 && ev === 1;
@@ -140,7 +147,8 @@ const del = (w, ck, id) => w.call('DELETE', '/api/students/' + id, undefined, { 
   w.ctl.lat = 6;
   for (let i = 0; i < 15; i++) {
     const S = await mk(w, admin, 'Aluno Duplo ' + i);
-    const st = (await Promise.all([del(w, admin, S), del(w, admin, S)])).map(r => r.status).sort();
+    const pv = await previewOf(w, admin, S);
+    const st = (await Promise.all([delWith(w, admin, S, pv.body.preview_token), delWith(w, admin, S, pv.body.preview_token)])).map(r => r.status).sort();
     assert.deepStrictEqual(st, [200, 404], `rodada ${i}: ${st}`);
     assert.strictEqual(w.deleted(S).length, 1, `rodada ${i}: eventos`);
   }
@@ -202,8 +210,6 @@ ok(errs.filter(e => !/falha simulada/.test(e)).length === 0, 'nenhum erro inespe
 // ================= P3-3 (Política A+): prévia, bloqueios ampliados, limpeza explícita, Portal e concorrência =================
 console.log('\n-- Política A+ (P3-3) --');
 const TODAY = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date());
-const previewOf = (w, ck, id) => w.call('GET', `/api/students/${id}/delete-preview`, undefined, { cookie: ck });
-const delWith = (w, ck, id, token) => w.call('DELETE', `/api/students/${id}`, token ? { preview_token: token } : undefined, { cookie: ck });
 const portalCall = async (w, method, path, body, cookie = '') => {
   const r = await W.fetch(new Request('https://t.test' + path, { method, headers: { 'content-type': 'application/json', 'x-tatame': '1', cookie, 'cf-connecting-ip': '198.51.100.77' }, body: body === undefined ? undefined : JSON.stringify(body) }), { DB: w.DB, ASSETS: { fetch: () => new Response('') } });
   const text = await r.text(); let json = null; try { json = JSON.parse(text); } catch {}
@@ -288,8 +294,9 @@ const activatePortal = async (w, admin, sid, kind, email, name, pw = 'portal-sen
     && !JSON.stringify(pv.body).includes('reuso.propria@x.test') && !JSON.stringify(pv.body).includes('Aluna Limpeza'),
     'prévia retorna contagens exatas, tarefas abertas, conta do Portal afetada, indicações e sem PII');
 
-  // Token malformado -> 400
-  ok((await delWith(w, admin, S, 'token-invalido')).status === 400, 'preview_token malformado: 400');
+  // Token malformado -> 400 preview_invalid
+  const badTok = await delWith(w, admin, S, 'token-invalido');
+  ok(badTok.status === 400 && badTok.body.code === 'preview_invalid' && badTok.body.requires_preview === true, 'preview_token malformado: 400 preview_invalid');
 
   // Estado muda entre prévia e confirmação (nova tarefa) -> 409 preview_stale exigindo nova prévia
   const tExtra = (await w.call('POST', '/api/crm/tasks', { student_id: S, title: 'Mudou depois da prévia', due_date: TODAY, assignee_id: P }, { cookie: admin })).body.task.id;
@@ -419,14 +426,15 @@ const activatePortal = async (w, admin, sid, kind, email, name, pw = 'portal-sen
   ok((await del(w, admin, sConf)).status === 409 && w.row('SELECT count(*) n FROM students WHERE id = ?', sConf).n === 1 && !w.deleted(sConf).length,
     'corrida com confirmação de check-in antes do batch: 409 e nada apagado');
 
-  // 5d. Interação CRM gravada antes do batch (com prévia -> 409; sem prévia -> limpa e audita interacoes: 1)
+  // 5d. Interação CRM gravada antes do batch (com prévia antiga -> 409 preview_stale; com nova prévia -> 200 e audita interacoes: 1)
   const sInt = await mk(w, admin, 'Aluno Corrida CRM');
   const pvInt = await previewOf(w, admin, sInt);
   w.ctl.beforeBatch = async () => { await w.call('POST', `/api/students/${sInt}/interactions`, { kind: 'nota', body: 'nota paralela', occurred_at: TODAY + 'T12:00' }, { cookie: admin }); };
   ok((await delWith(w, admin, sInt, pvInt.body.preview_token)).status === 409 && w.row('SELECT count(*) n FROM crm_interactions WHERE student_id = ?', sInt).n === 1,
     'corrida com interação CRM (com prévia): 409 preview_stale, interação preservada');
-  ok((await del(w, admin, sInt)).status === 200 && JSON.parse(w.deleted(sInt).pop().detail).interacoes === 1,
-    'exclusão subsequente sem prévia limpa a interação e audita interacoes: 1');
+  const pvInt2 = await previewOf(w, admin, sInt);
+  ok(pvInt2.body.counts.crm_interactions === 1 && (await delWith(w, admin, sInt, pvInt2.body.preview_token)).status === 200 && JSON.parse(w.deleted(sInt).pop().detail).interacoes === 1,
+    'exclusão subsequente com nova prévia limpa a interação e audita interacoes: 1');
 
   // 5e. Falha simulada no meio do batch (DELETE FROM portal_accounts) -> rollback integral
   const sFail = await mk(w, admin, 'Aluno Falha Meio Batch');
@@ -441,6 +449,117 @@ const activatePortal = async (w, admin, sid, kind, email, name, pw = 'portal-sen
     && !w.deleted(sFail).length,
     'falha simulada no DELETE FROM portal_accounts: 500 com rollback integral (aluno, conta, sessão, convite e auditoria intactos)');
   ok(w.DB.raw.prepare('PRAGMA foreign_key_check').all().length === 0 && w.DB.raw.prepare('PRAGMA integrity_check').get().integrity_check === 'ok', 'integridade final do banco após todos os cenários P3-3');
+}
+
+// 6. Hardening P3-3: obrigatoriedade do preview_token, vínculo criptográfico (HMAC + student_id + ator), expiração e anti-enumeração
+{ const w = world(); const { admin, prof, P } = await boot(w);
+  await w.call('POST', '/api/staff', { name: 'Admin Dois', email: 'a2h@x.test', password: 'kimono-azul-26', role: 'admin' }, { cookie: admin });
+  const admin2 = (await w.call('POST', '/api/login', { email: 'a2h@x.test', password: 'kimono-azul-26' })).session;
+  const sA = await mk(w, admin, 'Aluno A Hardening');
+  const sB = await mk(w, admin, 'Aluno B Hardening');
+  await w.call('POST', `/api/students/${sA}/interactions`, { kind: 'nota', body: 'registro auxiliar', occurred_at: TODAY + 'T09:00' }, { cookie: admin });
+
+  // 6a. DELETE sem preview_token (sem corpo, corpo vazio, string vazia, null): sempre recusado (400 preview_required), sem fallback
+  const a0 = w.audits();
+  for (const [label, body] of [['sem corpo', undefined], ['objeto vazio', {}], ['string vazia', { preview_token: '' }], ['nulo', { preview_token: null }]]) {
+    const r = await delRaw(w, admin, sA, body);
+    ok(r.status === 400 && r.body.code === 'preview_required' && r.body.requires_preview === true
+      && w.row('SELECT count(*) n FROM students WHERE id = ?', sA).n === 1
+      && w.row('SELECT count(*) n FROM crm_interactions WHERE student_id = ?', sA).n === 1
+      && !w.deleted(sA).length && w.audits() === a0,
+      `DELETE sem preview_token (${label}): 400 preview_required, aluno e auxiliares intactos, sem student_deleted`);
+  }
+
+  // 6b. Token inválido, formato legado v1, tipo errado e adulteração de campos/MAC -> 400 preview_invalid
+  const pvA = await previewOf(w, admin, sA);
+  const tokA = pvA.body.preview_token;
+  ok(/^v2\./.test(tokA) && tokA.split('.').length === 15, 'preview_token usa formato assinado v2');
+  const partsA = tokA.split('.');
+  const tamperCount = [...partsA]; tamperCount[4] = '99';
+  const tamperIssued = [...partsA]; tamperIssued[2] = String(Number(partsA[2]) + 1);
+  const tamperHash = [...partsA]; tamperHash[13] = (partsA[13][0] === '0' ? '1' : '0') + partsA[13].slice(1);
+  const tamperMac = [...partsA]; tamperMac[14] = (partsA[14][0] === '0' ? '1' : '0') + partsA[14].slice(1);
+  const legacyV1 = `v1.0.1.0.0.0.0.0.0.0.0.${'a'.repeat(16)}`;
+  for (const [label, tok] of [
+    ['malformado', 'invalido'],
+    ['legado v1', legacyV1],
+    ['tipo numérico', 12345],
+    ['contagem adulterada', tamperCount.join('.')],
+    ['timestamp adulterado', tamperIssued.join('.')],
+    ['stateHash adulterado', tamperHash.join('.')],
+    ['HMAC adulterado', tamperMac.join('.')]
+  ]) {
+    const r = await delWith(w, admin, sA, tok);
+    ok(r.status === 400 && r.body.code === 'preview_invalid' && r.body.requires_preview === true
+      && w.row('SELECT count(*) n FROM students WHERE id = ?', sA).n === 1 && !w.deleted(sA).length,
+      `preview_token inválido (${label}): 400 preview_invalid, nada excluído`);
+  }
+
+  // 6c. Token de outro aluno (intacto e com student_id reescrito para sA) -> 400 preview_invalid (vínculo criptográfico ao ID)
+  const pvB = await previewOf(w, admin, sB);
+  const tokB = pvB.body.preview_token;
+  const forgedId = tokB.replace(sB, sA);
+  for (const [label, tok] of [['token intacto de B em A', tokB], ['token de B com student_id trocado para A', forgedId]]) {
+    const r = await delWith(w, admin, sA, tok);
+    ok(r.status === 400 && r.body.code === 'preview_invalid' && r.body.requires_preview === true
+      && w.row('SELECT count(*) n FROM students WHERE id = ?', sA).n === 1
+      && w.row('SELECT count(*) n FROM students WHERE id = ?', sB).n === 1
+      && !w.deleted(sA).length && !w.deleted(sB).length,
+      `token de outro aluno (${label}): 400 preview_invalid, ambos os alunos intactos`);
+  }
+
+  // 6d. Token emitido por Admin 1 usado por Admin 2 -> 400 preview_invalid (vínculo ao ator + chave HKDF própria)
+  const rOtherAdm = await delWith(w, admin2, sA, tokA);
+  ok(rOtherAdm.status === 400 && rOtherAdm.body.code === 'preview_invalid'
+    && w.row('SELECT count(*) n FROM students WHERE id = ?', sA).n === 1 && !w.deleted(sA).length,
+    'preview_token de outro administrador: 400 preview_invalid, nada excluído');
+
+  // 6e. Token expirado (> 10 min) -> 409 preview_expired, nada excluído
+  const realNow = Date.now;
+  try {
+    Date.now = () => realNow() + 11 * 60 * 1000;
+    const rExp = await delWith(w, admin, sA, tokA);
+    ok(rExp.status === 409 && rExp.body.code === 'preview_expired' && rExp.body.requires_preview === true
+      && w.row('SELECT count(*) n FROM students WHERE id = ?', sA).n === 1 && !w.deleted(sA).length,
+      'preview_token expirado: 409 preview_expired, exige nova prévia, nada excluído');
+  } finally { Date.now = realNow; }
+
+  // 6f. Troca de senha do administrador invalida preview_token anterior (rotação automática da chave HKDF)
+  const pvAdm2 = await previewOf(w, admin2, sB);
+  const pwChg = await w.call('PUT', '/api/me/password', { current: 'kimono-azul-26', password: 'faixa-preta-nova-99' }, { cookie: admin2 });
+  ok(pwChg.status === 200 && pwChg.session, 'admin2 troca a própria senha');
+  const rRot = await delWith(w, pwChg.session, sB, pvAdm2.body.preview_token);
+  ok(rRot.status === 400 && rRot.body.code === 'preview_invalid'
+    && w.row('SELECT count(*) n FROM students WHERE id = ?', sB).n === 1 && !w.deleted(sB).length,
+    'troca de senha invalida preview_token anterior: 400 preview_invalid, nada excluído');
+
+  // 6g. Token aceito via cabeçalho x-delete-preview e via query ?preview_token=
+  const pvHdr = await previewOf(w, admin, sA);
+  const rHdr = await delRaw(w, admin, sA, undefined, { headers: { 'x-delete-preview': pvHdr.body.preview_token } });
+  ok(rHdr.status === 200 && !w.row('SELECT 1 x FROM students WHERE id = ?', sA) && w.deleted(sA).length === 1,
+    'preview_token via cabeçalho x-delete-preview: 200 e aluno excluído');
+  const pvQry = await previewOf(w, admin, sB);
+  const rQry = await w.call('DELETE', `/api/students/${sB}?preview_token=${encodeURIComponent(pvQry.body.preview_token)}`, undefined, { cookie: admin });
+  ok(rQry.status === 200 && !w.row('SELECT 1 x FROM students WHERE id = ?', sB) && w.deleted(sB).length === 1,
+    'preview_token via query ?preview_token=: 200 e aluno excluído');
+
+  // 6h. Ordem de autorização em GET /api/students/:id/delete-preview: 403 ANTES de 404 (sem enumeração de IDs)
+  const sEnum = await mk(w, admin, 'Aluno Anti Enum');
+  const fakeId = crypto.randomUUID();
+  const pvProfFake = await previewOf(w, prof, fakeId);
+  const denFake = w.rows("SELECT * FROM audit_log WHERE event = 'action_denied' AND actor_id = ?", P).pop();
+  ok(pvProfFake.status === 403 && denFake && denFake.target_type === 'student' && denFake.target_id === fakeId
+    && JSON.parse(denFake.detail).acao === 'student_delete',
+    'GET delete-preview por professor em ID inexistente: 403 (antes de 404) + action_denied, sem enumeração de IDs');
+  const pvProfReal = await previewOf(w, prof, sEnum);
+  ok(pvProfReal.status === 403, 'GET delete-preview por professor em ID existente: mesmo 403');
+  ok((await previewOf(w, '', fakeId)).status === 401 && (await previewOf(w, '', sEnum)).status === 401,
+    'GET delete-preview anônimo (ID inexistente ou existente): 401');
+  ok((await previewOf(w, admin, fakeId)).status === 404, 'GET delete-preview por admin em ID inexistente: 404');
+  ok((await delRaw(w, '', sEnum)).status === 401 && w.row('SELECT count(*) n FROM students WHERE id = ?', sEnum).n === 1,
+    'DELETE anônimo: 401, aluno intacto');
+  ok((await delRaw(w, prof, sEnum)).status === 403 && w.row('SELECT count(*) n FROM students WHERE id = ?', sEnum).n === 1,
+    'DELETE por professor (sem token): 403 antes da conferência de token, aluno intacto');
 }
 
 console.log('\nEXCLUSÃO DE ALUNOS (V12 + POLÍTICA A+) OK');

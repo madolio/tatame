@@ -245,10 +245,16 @@ remoção deve ser uma operação explícita e registrada (e alinhada à retenç
   `skills`, `skill_history`, `grad_enrollments`, `grad_records`, `grad_evaluations`, `stock_movements`, `crm_leads.student_id`
   ou `checkin_requests` com `status = 'confirmed'` (mesmo sem presença atual). Com histórico: **409** e nada é apagado; o caminho é
   **inativar** (situação "inativo"), que preserva tudo.
-- **Prévia (`GET /api/students/:id/delete-preview`):** consulta administrativa que informa `allowed`, `blockers`, contagens
-  dos registros auxiliares que serão removidos, contas do Portal afetadas (sem dados pessoais) e `preview_token`. Se o cliente
-  enviar `preview_token` no `DELETE /api/students/:id` e o estado tiver mudado desde a prévia, a API responde **409**
-  (`code: 'preview_stale'`) e exige nova prévia.
+- **Prévia (`GET /api/students/:id/delete-preview`):** consulta administrativa que valida a autorização (`admin`, **403** com
+  `action_denied` para professor) **antes** de verificar a existência do aluno (**404** só para administrador), impedindo
+  enumeração de IDs. Informa `allowed`, `blockers`, contagens dos registros auxiliares que serão removidos, contas do Portal
+  afetadas (sem dados pessoais) e um `preview_token` assinado (`v2`, validade de 10 minutos, HMAC-SHA256 derivado via
+  HKDF-SHA256 do `pass_hash` do administrador com separação de domínio, vinculando criptograficamente ator, `student_id`,
+  timestamp de emissão, contagens do snapshot e `stateHash`).
+- **Token obrigatório no `DELETE /api/students/:id`:** a ausência de `preview_token` é recusada com **400** (`preview_required`),
+  sem fallback para exclusão direta. Token malformado, adulterado, de outro aluno ou de outro administrador retorna **400**
+  (`preview_invalid`); token expirado retorna **409** (`preview_expired`); mudança de estado desde a prévia retorna **409**
+  (`preview_stale`). Em todos os casos, exige-se nova prévia e nenhuma alteração é feita no banco.
 - **Limpeza explícita e atomicidade:** tudo ocorre em um único `db.batch` (revalidando administrador ativo e ausência de bloqueios
   dentro da transação, sem depender de `ON DELETE CASCADE`): grava `student_deleted` com as contagens reais calculadas no banco,
   remove `checkin_requests`, `crm_interactions`, `crm_tasks`, `student_instructors`, zera `crm_leads.referred_student_id`, exclui

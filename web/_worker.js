@@ -2307,19 +2307,41 @@ function studentDeleteBlockMessage(blockers) {
   if (codes.has('checkin_confirmed') && codes.size === 1) return 'Este aluno tem check-in confirmado pela equipe e não pode ser excluído. Marque como inativo para preservar o histórico.';
   return 'Este aluno tem histórico (presenças, graduações, avaliações ou registros oficiais) e não pode ser excluído. Marque como inativo para preservar o histórico.';
 }
-function parseStudentDeleteToken(token) {
-  if (typeof token !== 'string') return null;
-  const m = token.match(/^v1\.(\d+)\.(\d+)\.(\d+)\.(\d+)\.(\d+)\.(\d+)\.(\d+)\.(\d+)\.(\d+)\.(\d+)\.[0-9a-f]{16}$/);
+// Token assinado de prévia de exclusão (v2): vincula criptograficamente (HMAC-SHA256 com chave derivada via HKDF-SHA256
+// do pass_hash do administrador, mesma separação de domínio de deviceMac) o ator, o student_id, o instante de emissão
+// (validade limitada a DELETE_PREVIEW_TTL_SEC), as 10 contagens verificadas no batch e o stateHash do snapshot completo.
+// Sem dados pessoais no token. Trocar a senha do admin invalida tokens anteriores automaticamente.
+const DELETE_PREVIEW_TTL_SEC = 600;
+async function studentDeleteTokenMac(staffAuth, studentId, payload) {
+  const ikm = await crypto.subtle.importKey('raw', Uint8Array.from(atob(staffAuth.pass_hash), c => c.charCodeAt(0)), 'HKDF', false, ['deriveKey']);
+  const key = await crypto.subtle.deriveKey(
+    { name: 'HKDF', hash: 'SHA-256', salt: enc.encode(staffAuth.id), info: enc.encode('tatame:student-delete-preview:v2') },
+    ikm, { name: 'HMAC', hash: 'SHA-256', length: 256 }, false, ['sign']
+  );
+  return hex(await crypto.subtle.sign('HMAC', key, enc.encode(`v2|${staffAuth.id}|${studentId}|${payload}`)));
+}
+function parseStudentDeleteToken(token, expectedStudentId) {
+  if (typeof token !== 'string' || typeof expectedStudentId !== 'string' || !UUID_RE.test(expectedStudentId)) return null;
+  const m = token.match(/^v2\.([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.(\d{9,11})\.(\d+)\.(\d+)\.(\d+)\.(\d+)\.(\d+)\.(\d+)\.(\d+)\.(\d+)\.(\d+)\.(\d+)\.([0-9a-f]{32})\.([0-9a-f]{64})$/);
   if (!m) return null;
-  const n = m.slice(1).map(Number);
+  const studentId = m[1];
+  if (!safeEqual(studentId, expectedStudentId)) return null;
+  const issued = Number(m[2]);
+  if (!Number.isSafeInteger(issued) || issued <= 0) return null;
+  const n = m.slice(3, 13).map(Number);
   if (n.some(x => !Number.isSafeInteger(x) || x < 0 || x > 1e7)) return null;
+  const stateHash = m[13], mac = m[14];
   return {
-    checkins: n[0], crm_interactions: n[1], crm_tasks_open: n[2], crm_tasks_done: n[3],
-    portal_links: n[4], portal_accounts_delete: n[5], portal_sessions: n[6], portal_invites: n[7],
-    crm_referrals: n[8], student_instructors: n[9]
+    studentId, issued, stateHash, mac,
+    payload: `${issued}.${n.join('.')}.${stateHash}`,
+    counts: {
+      checkins: n[0], crm_interactions: n[1], crm_tasks_open: n[2], crm_tasks_done: n[3],
+      portal_links: n[4], portal_accounts_delete: n[5], portal_sessions: n[6], portal_invites: n[7],
+      crm_referrals: n[8], student_instructors: n[9]
+    }
   };
 }
-async function studentDeletePreview(db, id) {
+async function studentDeleteSnapshot(db, id) {
   const blockers = await studentDeleteBlockers(db, id);
   const [checkins, interactions, tasks, links, referrals, instructors, accounts] = await Promise.all([
     all(db, 'SELECT id, status FROM checkin_requests WHERE student_id = ? ORDER BY id', id),
@@ -2354,14 +2376,21 @@ async function studentDeletePreview(db, id) {
     crm_referrals: referrals.length,
     student_instructors: instructors.length
   };
-  const digest = (await sha256(JSON.stringify({
+  const stateHash = (await sha256(JSON.stringify({
     id, blockers: blockers.map(b => [b.code, b.count]),
     checkins, interactions: interactions.map(x => x.id),
     tasks: tasks.map(t => [t.id, !!t.done_at]),
     links: links.map(l => [l.id, l.account_id, !!l.revoked_at]),
     affected, referrals: referrals.map(x => x.id), instructors: instructors.map(x => x.id)
-  }))).slice(0, 16);
-  const preview_token = `v1.${counts.checkins}.${counts.crm_interactions}.${counts.crm_tasks_open}.${counts.crm_tasks_done}.${counts.portal_links}.${counts.portal_accounts_delete}.${counts.portal_sessions}.${counts.portal_invites}.${counts.crm_referrals}.${counts.student_instructors}.${digest}`;
+  }))).slice(0, 32);
+  return { blockers, counts, affected, stateHash };
+}
+async function studentDeletePreview(db, id, staffAuth) {
+  const { blockers, counts, affected, stateHash } = await studentDeleteSnapshot(db, id);
+  const issued = Math.floor(Date.now() / 1000);
+  const payload = `${issued}.${counts.checkins}.${counts.crm_interactions}.${counts.crm_tasks_open}.${counts.crm_tasks_done}.${counts.portal_links}.${counts.portal_accounts_delete}.${counts.portal_sessions}.${counts.portal_invites}.${counts.crm_referrals}.${counts.student_instructors}.${stateHash}`;
+  const mac = await studentDeleteTokenMac(staffAuth, id, payload);
+  const preview_token = `v2.${id}.${payload}.${mac}`;
   return {
     student_id: id,
     allowed: blockers.length === 0,
@@ -2662,6 +2691,8 @@ async function route(req, env, url, ctx) {
     }
     if (method === 'DELETE') {
       await admin('student_delete', T);
+      const declared = Number(req.headers.get('content-length'));
+      if (Number.isFinite(declared) && declared > BODY_MAX) throw new HttpError(413, 'Requisição grande demais.');
       let reqBody = null;
       const rawText = await req.text().catch(() => '');
       if (rawText.trim()) {
@@ -2671,23 +2702,32 @@ async function route(req, env, url, ctx) {
       }
       const tokenIn = (reqBody && reqBody.preview_token !== undefined ? reqBody.preview_token : null)
         ?? req.headers.get('x-delete-preview') ?? url.searchParams.get('preview_token');
-      let preview = null;
-      if (tokenIn !== null && tokenIn !== undefined && tokenIn !== '') {
-        preview = parseStudentDeleteToken(tokenIn, id);
-        if (!preview) bad('Token de prévia de exclusão inválido. Gere uma nova prévia.');
+      if (tokenIn === null || tokenIn === undefined || tokenIn === '') {
+        return json({ error: 'Prévia de exclusão obrigatória. Gere uma prévia antes de confirmar a exclusão.', code: 'preview_required', requires_preview: true }, 400);
       }
+      const parsed = parseStudentDeleteToken(tokenIn, id);
+      if (!parsed) {
+        return json({ error: 'Token de prévia de exclusão inválido. Gere uma nova prévia.', code: 'preview_invalid', requires_preview: true }, 400);
+      }
+      const staffAuth = await first(db, 'SELECT id, role, active, pass_hash FROM staff WHERE id = ?', me.id);
+      if (!staffAuth || !staffAuth.active) throw new HttpError(401, 'Sessão expirada. Entre novamente.');
+      if (staffAuth.role !== 'admin') { await auditDenied(db, me.id, 'student_delete', 'requer_admin', T); throw new HttpError(403, 'Apenas o administrador pode fazer isso.'); }
+      const expectedMac = await studentDeleteTokenMac(staffAuth, id, parsed.payload);
+      if (!safeEqual(expectedMac, parsed.mac)) {
+        return json({ error: 'Token de prévia de exclusão inválido. Gere uma nova prévia.', code: 'preview_invalid', requires_preview: true }, 400);
+      }
+      const nowSec = Math.floor(Date.now() / 1000);
+      if (parsed.issued > nowSec + 60 || nowSec - parsed.issued > DELETE_PREVIEW_TTL_SEC) {
+        return json({ error: 'A prévia de exclusão expirou. Gere uma nova prévia antes de confirmar a exclusão.', code: 'preview_expired', requires_preview: true }, 409);
+      }
+      const preview = parsed.counts;
 
-      // Política A+: bloqueia exclusão se houver histórico oficial ou vínculo imutável; caso contrário limpa explicitamente
-      // registros auxiliares e exclui contas órfãs do Portal, tudo em um único batch atômico.
-      const blockers = await studentDeleteBlockers(db, id);
-      if (blockers.length) throw new HttpError(409, studentDeleteBlockMessage(blockers));
-
-      if (preview) {
-        const cur = await studentDeletePreview(db, id);
-        if (!cur.allowed) throw new HttpError(409, studentDeleteBlockMessage(cur.blockers));
-        if (cur.preview_token !== tokenIn) {
-          return json({ error: 'O estado deste aluno mudou desde a prévia. Gere uma nova prévia antes de confirmar a exclusão.', code: 'preview_stale', requires_preview: true }, 409);
-        }
+      // Política A+: bloqueia exclusão se houver histórico oficial ou vínculo imutável; caso contrário valida o snapshot
+      // da prévia obrigatória, limpa explicitamente registros auxiliares e exclui contas órfãs do Portal em um único batch atômico.
+      const cur = await studentDeleteSnapshot(db, id);
+      if (cur.blockers.length) throw new HttpError(409, studentDeleteBlockMessage(cur.blockers));
+      if (!safeEqual(cur.stateHash, parsed.stateHash)) {
+        return json({ error: 'O estado deste aluno mudou desde a prévia. Gere uma nova prévia antes de confirmar a exclusão.', code: 'preview_stale', requires_preview: true }, 409);
       }
 
       const ORPHAN = `SELECT DISTINCT l.account_id FROM portal_links l WHERE l.student_id = ? AND NOT EXISTS (SELECT 1 FROM portal_links o WHERE o.account_id = l.account_id AND o.student_id <> ? AND o.revoked_at IS NULL)`;
@@ -2706,25 +2746,23 @@ async function route(req, env, url, ctx) {
         AND NOT EXISTS (SELECT 1 FROM checkin_requests WHERE student_id = ? AND status = 'confirmed')`;
       const CP = [me.id, id, id, id, id, id, id, id, id, id, id, id];
 
-      const previewCond = preview
-        ? ` AND (SELECT count(*) FROM checkin_requests WHERE student_id = ?) = ?
-            AND (SELECT count(*) FROM crm_interactions WHERE student_id = ?) = ?
-            AND (SELECT count(*) FROM crm_tasks WHERE student_id = ? AND done_at IS NULL) = ?
-            AND (SELECT count(*) FROM crm_tasks WHERE student_id = ? AND done_at IS NOT NULL) = ?
-            AND (SELECT count(*) FROM portal_links WHERE student_id = ?) = ?
-            AND (SELECT count(*) FROM portal_accounts WHERE id IN (${ORPHAN})) = ?
-            AND (SELECT count(*) FROM portal_sessions WHERE account_id IN (${ORPHAN})) = ?
-            AND (SELECT count(*) FROM portal_invites WHERE account_id IN (${ORPHAN})) = ?
-            AND (SELECT count(*) FROM crm_leads WHERE referred_student_id = ?) = ?
-            AND (SELECT count(*) FROM student_instructors WHERE student_id = ?) = ?`
-        : '';
-      const PP = preview ? [
+      const previewCond = ` AND (SELECT count(*) FROM checkin_requests WHERE student_id = ?) = ?
+        AND (SELECT count(*) FROM crm_interactions WHERE student_id = ?) = ?
+        AND (SELECT count(*) FROM crm_tasks WHERE student_id = ? AND done_at IS NULL) = ?
+        AND (SELECT count(*) FROM crm_tasks WHERE student_id = ? AND done_at IS NOT NULL) = ?
+        AND (SELECT count(*) FROM portal_links WHERE student_id = ?) = ?
+        AND (SELECT count(*) FROM portal_accounts WHERE id IN (${ORPHAN})) = ?
+        AND (SELECT count(*) FROM portal_sessions WHERE account_id IN (${ORPHAN})) = ?
+        AND (SELECT count(*) FROM portal_invites WHERE account_id IN (${ORPHAN})) = ?
+        AND (SELECT count(*) FROM crm_leads WHERE referred_student_id = ?) = ?
+        AND (SELECT count(*) FROM student_instructors WHERE student_id = ?) = ?`;
+      const PP = [
         id, preview.checkins, id, preview.crm_interactions,
         id, preview.crm_tasks_open, id, preview.crm_tasks_done,
         id, preview.portal_links, ...OP, preview.portal_accounts_delete,
         ...OP, preview.portal_sessions, ...OP, preview.portal_invites,
         id, preview.crm_referrals, id, preview.student_instructors
-      ] : [];
+      ];
 
       const audited = "EXISTS (SELECT 1 FROM audit_log WHERE event = 'student_deleted' AND target_type = 'student' AND target_id = ?)";
       const detailSql = `json_object(
@@ -2769,17 +2807,20 @@ async function route(req, env, url, ctx) {
         if (!(await first(db, 'SELECT 1 x FROM students WHERE id = ?', id))) throw new HttpError(404, 'Aluno não encontrado.');
         const bNow = await studentDeleteBlockers(db, id);
         if (bNow.length) throw new HttpError(409, studentDeleteBlockMessage(bNow));
-        if (preview) return json({ error: 'O estado deste aluno mudou desde a prévia. Gere uma nova prévia antes de confirmar a exclusão.', code: 'preview_stale', requires_preview: true }, 409);
-        throw new HttpError(409, 'Este aluno tem histórico e não pode ser excluído. Marque como inativo para preservar o histórico.');
+        return json({ error: 'O estado deste aluno mudou desde a prévia. Gere uma nova prévia antes de confirmar a exclusão.', code: 'preview_stale', requires_preview: true }, 409);
       }
       return json({ ok: true });
     }
   }
   if ((m = path.match(/^\/api\/students\/([0-9a-f-]{36})\/delete-preview$/)) && method === 'GET') {
     const id = m[1];
-    if (!(await first(db, 'SELECT 1 x FROM students WHERE id = ?', id))) throw new HttpError(404, 'Aluno não encontrado.');
+    // Autorização ANTES da verificação de existência: impede enumeração de IDs por professores.
     await admin('student_delete', ['student', id]);
-    return json(await studentDeletePreview(db, id));
+    const staffAuth = await first(db, 'SELECT id, role, active, pass_hash FROM staff WHERE id = ?', me.id);
+    if (!staffAuth || !staffAuth.active) throw new HttpError(401, 'Sessão expirada. Entre novamente.');
+    if (staffAuth.role !== 'admin') { await auditDenied(db, me.id, 'student_delete', 'requer_admin', ['student', id]); throw new HttpError(403, 'Apenas o administrador pode fazer isso.'); }
+    if (!(await first(db, 'SELECT 1 x FROM students WHERE id = ?', id))) throw new HttpError(404, 'Aluno não encontrado.');
+    return json(await studentDeletePreview(db, id, staffAuth));
   }
   if ((m = path.match(/^\/api\/students\/([0-9a-f-]{36})\/promote$/)) && method === 'POST') {
     await promote(db, me, m[1], await body());

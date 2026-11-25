@@ -199,7 +199,8 @@ ok(leak.count === 0, 'anonimização: sem vazamento de título nem descrição' 
 const at = anon.prepare('SELECT title, notes, due_date, due_time, assignee_id FROM crm_tasks WHERE id = ?').get(T_ALUNO);
 ok(at.title !== 'Conversar sobre a volta aos treinos' && at.notes === null && at.due_date === addD(today, 10) && at.due_time === '19:30' && at.assignee_id === BETO, 'anonimização: textos substituídos (descrição vazia fica vazia); datas e responsável preservados');
 const T_PS = (await T(admin, { student_id: ps, title: 'Tarefa de quem sai', due_date: today, assignee_id: ANA })).body.task.id;
-const delStu = await call(admin, 'DELETE', '/api/students/' + ps);
+const pvPs = await call(admin, 'GET', `/api/students/${ps}/delete-preview`);
+const delStu = await call(admin, 'DELETE', '/api/students/' + ps, { preview_token: pvPs.body.preview_token });
 ok(T_PS && delStu.status === 200 && !one('SELECT 1 x FROM crm_tasks WHERE id = ?', T_PS), 'aluno com tarefa e sem aulas ainda é excluído; a tarefa vai junto (tarefa não é histórico de aula)');
 
 console.log(fails ? `\n${fails} FALHA(S)` : '\nCRM TAREFAS OK');
