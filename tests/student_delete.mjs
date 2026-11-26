@@ -210,6 +210,8 @@ ok(errs.filter(e => !/falha simulada/.test(e)).length === 0, 'nenhum erro inespe
 // ================= P3-3 (Política A+): prévia, bloqueios ampliados, limpeza explícita, Portal e concorrência =================
 console.log('\n-- Política A+ (P3-3) --');
 const TODAY = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date());
+// Interação é o que JÁ aconteceu (a API recusa horário futuro): ontem às 10:00 vale a qualquer hora do dia (hoje às 10:00 falhava antes das 10:05).
+const ONTEM_10H = new Date(Date.parse(TODAY + 'T12:00:00Z') - 864e5).toISOString().slice(0, 10) + 'T10:00';
 const portalCall = async (w, method, path, body, cookie = '') => {
   const r = await W.fetch(new Request('https://t.test' + path, { method, headers: { 'content-type': 'application/json', 'x-tatame': '1', cookie, 'cf-connecting-ip': '198.51.100.77' }, body: body === undefined ? undefined : JSON.stringify(body) }), { DB: w.DB, ASSETS: { fetch: () => new Response('') } });
   const text = await r.text(); let json = null; try { json = JSON.parse(text); } catch {}
@@ -276,7 +278,7 @@ const activatePortal = async (w, admin, sid, kind, email, name, pw = 'portal-sen
   w.DB.raw.prepare(`INSERT INTO checkin_requests (id, student_id, account_id, date, slot, name, start_time, end_time, status, decided_by, decided_at) VALUES (?, ?, ?, '2025-06-11', 'c:2', 'Tarde', '14:00', '15:00', 'rejected', ?, '2025-06-11T14:05:00.000Z')`).run(crypto.randomUUID(), S, own.account_id, A1);
   w.DB.raw.prepare(`INSERT INTO checkin_requests (id, student_id, account_id, date, slot, name, start_time, end_time, status, decided_at) VALUES (?, ?, ?, '2025-06-11', 'c:3', 'Noite', '19:00', '20:00', 'cancelled', '2025-06-11T18:50:00.000Z')`).run(crypto.randomUUID(), S, own.account_id);
   // CRM: 1 interação, 1 tarefa aberta, 1 tarefa concluída, 1 lead com referred_student_id
-  await w.call('POST', `/api/students/${S}/interactions`, { kind: 'whatsapp', body: 'contato sigiloso', occurred_at: TODAY + 'T10:00' }, { cookie: admin });
+  await w.call('POST', `/api/students/${S}/interactions`, { kind: 'whatsapp', body: 'contato sigiloso', occurred_at: ONTEM_10H }, { cookie: admin });
   const tOpen = (await w.call('POST', '/api/crm/tasks', { student_id: S, title: 'Tarefa aberta', due_date: TODAY, assignee_id: P }, { cookie: admin })).body.task.id;
   const tDone = (await w.call('POST', '/api/crm/tasks', { student_id: S, title: 'Tarefa concluída', due_date: TODAY, assignee_id: P }, { cookie: admin })).body.task.id;
   await w.call('POST', `/api/crm/tasks/${tDone}/done`, {}, { cookie: admin });
@@ -376,7 +378,7 @@ const activatePortal = async (w, admin, sid, kind, email, name, pw = 'portal-sen
   const S = await mk(w, admin, 'Aluno Sem FK');
   const acc = await activatePortal(w, admin, S, 'student', 'semfk@x.test');
   w.DB.raw.prepare(`INSERT INTO checkin_requests (id, student_id, account_id, date, slot, name, start_time, end_time, status) VALUES (?, ?, ?, '2025-06-15', 'c:fk', 'Noite', '19:00', '20:00', 'pending')`).run(crypto.randomUUID(), S, acc.account_id);
-  await w.call('POST', `/api/students/${S}/interactions`, { kind: 'nota', body: 'nota sem fk', occurred_at: TODAY + 'T10:00' }, { cookie: admin });
+  await w.call('POST', `/api/students/${S}/interactions`, { kind: 'nota', body: 'nota sem fk', occurred_at: ONTEM_10H }, { cookie: admin });
   await w.call('POST', '/api/crm/tasks', { student_id: S, title: 'Tarefa sem fk', due_date: TODAY, assignee_id: P }, { cookie: admin });
   w.DB.raw.prepare(`INSERT INTO student_instructors (id, student_id, staff_id, since, created_by) VALUES (?, ?, ?, '2025-01-01', ?)`).run(crypto.randomUUID(), S, P, A1);
   const lead = (await w.call('POST', '/api/crm/leads', { name: 'Ind FK', phone: '11 96666-5555', source: 'indicacao', referred_student_id: S }, { cookie: admin })).body.lead.id;
@@ -429,7 +431,7 @@ const activatePortal = async (w, admin, sid, kind, email, name, pw = 'portal-sen
   // 5d. Interação CRM gravada antes do batch (com prévia antiga -> 409 preview_stale; com nova prévia -> 200 e audita interacoes: 1)
   const sInt = await mk(w, admin, 'Aluno Corrida CRM');
   const pvInt = await previewOf(w, admin, sInt);
-  w.ctl.beforeBatch = async () => { await w.call('POST', `/api/students/${sInt}/interactions`, { kind: 'nota', body: 'nota paralela', occurred_at: TODAY + 'T12:00' }, { cookie: admin }); };
+  w.ctl.beforeBatch = async () => { await w.call('POST', `/api/students/${sInt}/interactions`, { kind: 'nota', body: 'nota paralela', occurred_at: ONTEM_10H }, { cookie: admin }); };
   ok((await delWith(w, admin, sInt, pvInt.body.preview_token)).status === 409 && w.row('SELECT count(*) n FROM crm_interactions WHERE student_id = ?', sInt).n === 1,
     'corrida com interação CRM (com prévia): 409 preview_stale, interação preservada');
   const pvInt2 = await previewOf(w, admin, sInt);
@@ -457,7 +459,7 @@ const activatePortal = async (w, admin, sid, kind, email, name, pw = 'portal-sen
   const admin2 = (await w.call('POST', '/api/login', { email: 'a2h@x.test', password: 'kimono-azul-26' })).session;
   const sA = await mk(w, admin, 'Aluno A Hardening');
   const sB = await mk(w, admin, 'Aluno B Hardening');
-  await w.call('POST', `/api/students/${sA}/interactions`, { kind: 'nota', body: 'registro auxiliar', occurred_at: TODAY + 'T09:00' }, { cookie: admin });
+  await w.call('POST', `/api/students/${sA}/interactions`, { kind: 'nota', body: 'registro auxiliar', occurred_at: ONTEM_10H }, { cookie: admin });
 
   // 6a. DELETE sem preview_token (sem corpo, corpo vazio, string vazia, null): sempre recusado (400 preview_required), sem fallback
   const a0 = w.audits();
