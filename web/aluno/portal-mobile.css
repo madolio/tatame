@@ -20,3 +20,84 @@
 .l-top { flex-wrap: wrap; align-items: baseline; column-gap: 10px; row-gap: 0; min-width: 0; }
 .l-top b { flex: 1 1 auto; min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
 .l-top .time { flex: none; }
+
+/* ---------- Início: atalho de check-in de hoje, cabeçalhos e avisos longos ---------- */
+.sec-head-r { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: flex-end; }
+.home-ci { border-left: 3px solid var(--line-2); }
+.home-ci.is-open { border-color: rgba(229,56,59,.45); border-left-color: var(--red); background: radial-gradient(120% 140% at 100% 0%, rgba(229,56,59,.18) 0%, rgba(229,56,59,0) 60%), var(--surface); }
+.home-ci.is-wait { border-color: rgba(232,180,76,.4); border-left-color: var(--warn); background: radial-gradient(120% 140% at 100% 0%, rgba(232,180,76,.14) 0%, rgba(232,180,76,0) 60%), var(--surface); }
+.home-ci.is-good { border-color: rgba(60,192,142,.4); border-left-color: var(--good); background: radial-gradient(120% 140% at 100% 0%, rgba(60,192,142,.13) 0%, rgba(60,192,142,0) 60%), var(--surface); }
+.home-ci.is-soon { border-left-color: var(--text-2); }
+.home-ci-top { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.home-ci-badge { font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--text-2); margin-bottom: 2px; }
+.home-ci.is-open .home-ci-badge { color: var(--red-fg); }
+.home-ci.is-wait .home-ci-badge { color: #F5D88F; }
+.home-ci.is-good .home-ci-badge { color: #9BE8C9; }
+.home-ci-name { display: block; font-size: 16.5px; font-weight: 800; font-stretch: 86%; line-height: 1.25; overflow-wrap: anywhere; }
+.home-ci-cta { text-decoration: none; white-space: nowrap; flex: none; }
+.home-ci-note { margin-top: 10px; }
+@media (max-width: 420px) { .home-ci-cta { width: 100%; } }
+
+/* Avisos longos: ao expandir "Ler tudo", esconde o trecho truncado para não duplicar o texto. */
+.notice .n-more-close { display: none; }
+.notice .n-more[open] .n-more-open { display: none; }
+.notice .n-more[open] .n-more-close { display: inline; }
+.notice:has(.n-more[open]) .n-preview { display: none; }
+
+/* ---------- Agenda: faixa rápida dos 7 dias, filtros da semana e atalho de check-in ---------- */
+.day-strip { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 5px; margin-top: 10px; }
+.ds-btn { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-width: 0; padding: 8px 2px 7px;
+  border-radius: 10px; border: 1px solid var(--line); background: var(--surface); color: var(--text-2); cursor: pointer; transition: border-color .15s, background .15s, color .15s; }
+.ds-btn:hover { border-color: var(--line-2); background: var(--surface-2); color: var(--text); }
+.ds-btn span { font-size: 10px; font-weight: 700; font-stretch: 80%; letter-spacing: .03em; color: var(--muted); }
+.ds-btn b { font-size: 15px; font-weight: 800; font-variant-numeric: tabular-nums; line-height: 1.1; }
+.ds-dot { width: 5px; height: 5px; border-radius: 50%; background: transparent; margin-top: 2px; }
+.ds-btn.has .ds-dot { background: var(--text-2); opacity: .6; }
+.ds-btn.mine .ds-dot { background: var(--good); opacity: 1; }
+.ds-btn.today { border-color: rgba(229,56,59,.6); background: var(--red-soft); color: var(--text); }
+.ds-btn.today span { color: var(--red-fg); }
+.ag-filters { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.f-chip { display: inline-flex; align-items: center; height: 32px; padding: 0 11px; border-radius: 999px; border: 1px solid var(--line-2);
+  background: var(--surface); color: var(--text-2); font-size: 12.5px; font-weight: 600; cursor: pointer; transition: background .15s, border-color .15s, color .15s; }
+.f-chip:hover { background: var(--surface-2); color: var(--text); }
+.f-chip.on { background: var(--red-soft); border-color: rgba(229,56,59,.55); color: var(--text); }
+.week { grid-template-columns: minmax(0, 1fr); }
+.day { min-width: 0; scroll-margin-top: calc(134px + env(safe-area-inset-top)); }
+.day.day-flash { animation: dayFlash 1.1s var(--ease); }
+@keyframes dayFlash { 0% { border-color: var(--red); box-shadow: 0 0 0 2px rgba(229,56,59,.35); } 100% { box-shadow: none; } }
+.slot { min-width: 0; }
+.slot .l-meta { overflow-wrap: anywhere; }
+.slot-ci { font-size: 12px; font-weight: 700; color: var(--red-fg); text-decoration: none; white-space: nowrap; padding: 2px 0; }
+.slot-ci:hover { text-decoration: underline; }
+@media (max-width: 359px) {
+  .day { padding: 10px 10px; }
+  .slot { gap: 8px; padding: 8px; }
+  .slot-time { width: 40px; font-size: 14px; }
+  .slot-tags .pill { padding: 0 7px; font-size: 11px; }
+}
+@media (max-width: 340px) { .day-strip { gap: 3px; } .ds-btn { padding: 7px 1px 6px; } .ds-btn span { font-size: 9.5px; } .ds-btn b { font-size: 14px; } }
+
+/* ---------- Presença: calendário interativo (filtro por dia e indicador de treino duplo) ---------- */
+button.cal-d { position: relative; border: 0; padding: 0; width: 100%; cursor: pointer; transition: transform .1s, box-shadow .15s, background .15s; }
+button.cal-d:active { transform: scale(.94); }
+button.cal-d.sel { background: rgba(60,192,142,.34); color: #fff; box-shadow: inset 0 0 0 2px var(--good); }
+.cal-mul { position: absolute; right: 3px; top: 2px; font-style: normal; font-size: 9.5px; font-weight: 800; line-height: 1; color: #052016;
+  background: var(--good); border-radius: 999px; min-width: 14px; height: 14px; padding: 0 3px; display: grid; place-items: center; }
+.att-day.focused { border-radius: 10px; background: rgba(60,192,142,.06); padding: 10px 8px; margin: 0 -8px; }
+
+/* ---------- Diário: busca por aula/técnica, barra de resultado e rodapé do detalhe ---------- */
+.j-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
+.j-search { flex: 1 1 200px; min-width: 0; height: 42px; font-size: 16px; }
+.j-res-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 4px 2px 10px; font-size: 13px; color: var(--text-2); }
+.j-foot { display: flex; justify-content: center; margin-top: 16px; }
+.j-foot .btn { text-decoration: none; }
+
+/* ---------- Família e barra superior: atalhos rápidos por filho e seletor evidente ---------- */
+.topbar .brand { flex: 1; min-width: 0; }
+.who-chip.is-picker { border-color: rgba(229,56,59,.35); background: linear-gradient(135deg, rgba(229,56,59,.1), var(--surface-2) 60%); }
+.who-chip.is-picker .caret { color: var(--red-fg); }
+.kid-quick { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.kq-btn { height: 34px; padding: 0 4px; border-radius: 8px; border: 1px solid var(--line-2); background: var(--surface-2); color: var(--text-2);
+  font-size: 12px; font-weight: 600; font-stretch: 85%; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: background .15s, border-color .15s, color .15s; }
+.kq-btn:hover { background: var(--surface-3); border-color: rgba(229,56,59,.45); color: var(--text); }
+@media (max-width: 340px) { .kid-quick { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
