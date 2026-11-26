@@ -120,8 +120,8 @@ Falta (cada item precisa de autorização do usuário):
 8. Provar o publicado (`docs/lancamento.md` §3.4): `/api/status`, `/preview-version.json` = commit, `check --env preview`,
    roteiro no celular, e `https://tatame-2rx.pages.dev` inalterado.
 
-Dependência conhecida: o login local do wrangler mostrou escopo de leitura do usuário; se `d1 create` ou `pages project create`
-recusarem, o usuário refaz `wrangler login`.
+Login do wrangler neste PC (conferido em 26/11 com `wrangler whoami`, só leitura): tem `d1 (write)`, `pages (write)` e
+`zone (read)` — suficiente para criar o D1 e o projeto Pages; não precisa refazer o login. O binding e o domínio são pelo painel.
 
 ## 7. Produção (depois do preview)
 

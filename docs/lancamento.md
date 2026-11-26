@@ -55,7 +55,7 @@ produção (intocada):  tatame-2rx.pages.dev ──> Pages "tatame" ──> D1 "
 
 | Recurso | Como | Dependência |
 |---|---|---|
-| D1 `tatame-preview` | `wrangler d1 create` | login do wrangler com permissão de D1 (o login atual deste PC mostrou escopo de leitura do usuário; se o `create` recusar, `wrangler login` de novo) |
+| D1 `tatame-preview` | `wrangler d1 create` | login do wrangler com `d1 (write)` — o deste PC tem (conferido em 26/11), junto com `pages (write)` |
 | Pages `tatame-preview` | `wrangler pages project create` | idem, permissão de Pages |
 | Binding `DB` → `tatame-preview` | **painel** (Pages › tatame-preview › Settings › Bindings); sem `wrangler.toml` por decisão do projeto | — |
 | `preview.tatame.com.br` | painel (Pages › Custom domains) | a zona `tatame.com.br` já usa o DNS da Cloudflare (`eve`/`watson.ns.cloudflare.com`, conferido em 25/11); se estiver nesta mesma conta, o CNAME é criado sozinho; se estiver em outra conta, criar lá um CNAME `preview` → `tatame-preview.pages.dev`. O domínio raiz hoje aponta para outra hospedagem (responde 406) e não é tocado |
