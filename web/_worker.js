@@ -295,7 +295,7 @@ const AUD_LESSON = AUD_OBJ({ id: AUD_KEY, class_id: AUD_NULL(AUD_KEY), date: AUD
 const lessonForAudit = ({ title, notes, ...meta }) => meta;   // retira o texto livre da aula antes de auditar
 const AUD_GRAD = AUD_OBJ({ belt_since: AUD_NULL(AUD_TXT(10)), degree_since: AUD_NULL(AUD_TXT(10)), imported_classes_belt: AUD_NULL(AUD_INT(0, 1e6)), imported_classes_degree: AUD_NULL(AUD_INT(0, 1e6)) });
 const STUDENT_EDIT_FIELDS = ['name', 'nickname', 'birth_date', 'sex', 'phone', 'email', 'start_date', 'prior_months', 'weight_kg', 'goals', 'notes'];
-const CLASS_EDIT_FIELDS = ['name', 'weekday', 'start_time', 'end_time', 'level', 'modality', 'instructor_id', 'active'];
+const CLASS_EDIT_FIELDS = ['name', 'weekday', 'start_time', 'end_time', 'level', 'modality', 'instructor_id', 'active', 'max_capacity'];
 const TECH_EDIT_FIELDS = ['name', 'category', 'min_belt', 'difficulty', 'description', 'active'];
 // CRM (CRM-02): domínios fechados, usados na validação e no catálogo de auditoria.
 const CRM_SOURCES = ['indicacao', 'instagram', 'whatsapp', 'site', 'passou_na_porta', 'evento', 'ex_aluno', 'outro'];
@@ -370,6 +370,11 @@ const AUDIT_EVENTS = {
     modalidade: AUD_ONE('gi', 'nogi', 'livre'), ativa: AUD_ONE(0, 1), instrutor: AUD_NULL(AUD_ID) } },
   class_updated: { target: ['class'], outcomes: ['ok'], detail: { campos: AUD_LIST(AUD_ONE(...CLASS_EDIT_FIELDS), CLASS_EDIT_FIELDS.length) } },
   class_deleted: { target: ['class'], outcomes: ['ok'] },
+  // ----- Turmas e matrículas (migração 012). Só ids, estado e posição: sem nome do aluno nem observações livres. -----
+  class_enrollment_created: { target: ['class'], outcomes: ['ok'], detail: { matricula: AUD_ID, aluno: AUD_ID } },
+  class_enrollment_waitlisted: { target: ['class'], outcomes: ['ok'], detail: { matricula: AUD_ID, aluno: AUD_ID, posicao: AUD_INT(1, 10000) } },
+  class_enrollment_promoted: { target: ['class'], outcomes: ['ok'], detail: { matricula: AUD_ID, aluno: AUD_ID, automatica: AUD_BOOL } },
+  class_enrollment_cancelled: { target: ['class'], outcomes: ['ok'], detail: { matricula: AUD_ID, aluno: AUD_ID, de: AUD_ONE('enrolled', 'waitlist') } },
   technique_created: { target: ['technique'], outcomes: ['ok'], detail: { categoria: AUD_ONE(...CATEGORIES), faixa_minima: AUD_ONE(...ADULT), ativa: AUD_ONE(0, 1) } },
   technique_updated: { target: ['technique'], outcomes: ['ok'], detail: { campos: AUD_LIST(AUD_ONE(...TECH_EDIT_FIELDS), TECH_EDIT_FIELDS.length) } },
   technique_deleted: { target: ['technique'], outcomes: ['ok'] },
@@ -1291,20 +1296,107 @@ const STUDENT_FIELDS = async (b, existing, canFixGraduation = true) => {
   return o;
 };
 
+const timeToMin = t => { const [h, m] = String(t).split(':').map(Number); return h * 60 + m; };
+const minToTime = n => `${String(Math.floor(n / 60)).padStart(2, '0')}:${String(n % 60).padStart(2, '0')}`;
+const classDurationMin = c => (c && isTime(c.start_time) && isTime(c.end_time)) ? Math.max(0, timeToMin(c.end_time) - timeToMin(c.start_time)) : null;
+
+const enrollSeen = new WeakSet();
+async function hasEnrollments(db) {
+  if (enrollSeen.has(db)) return true;
+  const r = await first(db, "SELECT 1 x FROM sqlite_master WHERE type = 'table' AND name = 'class_enrollments'");
+  if (r) enrollSeen.add(db);
+  return !!r;
+}
+
 const CLASS_FIELDS = b => {
+  const start_time = b.start_time;
+  if (!isTime(start_time)) bad('Informe o horário de início no formato HH:MM.');
+  const durIn = b.duration_min === undefined || b.duration_min === null || b.duration_min === '' ? null : int(b.duration_min, 15, 360, 'Duração (minutos)', true);
+  let end_time = b.end_time;
+  if ((!end_time || end_time === '') && durIn !== null) {
+    const endMin = timeToMin(start_time) + durIn;
+    if (endMin > 23 * 60 + 59) bad('O horário de término ultrapassa 23:59.');
+    end_time = minToTime(endMin);
+  }
+  if (!isTime(end_time)) bad('Informe os horários no formato HH:MM.');
+  if (end_time <= start_time) bad('O horário de término deve ser depois do início.');
+  if (durIn !== null && (timeToMin(end_time) - timeToMin(start_time)) !== durIn) bad('A duração informada não confere com o horário de início e término.');
+  const max_capacity = b.max_capacity === undefined || b.max_capacity === null || b.max_capacity === '' ? null : int(b.max_capacity, 1, 500, 'Capacidade máxima', true);
   const o = {
     name: str(b.name, { min: 2, max: 60, field: 'Nome da turma', required: true }),
     weekday: int(b.weekday, 0, 6, 'Dia da semana', true),
-    start_time: b.start_time, end_time: b.end_time,
+    start_time, end_time,
     level: oneOf(b.level, ['todos', 'iniciante', 'intermediario', 'avancado', 'kids', 'competicao'], 'Nível', 'todos'),
     modality: oneOf(b.modality, ['gi', 'nogi', 'livre'], 'Modalidade', 'gi'),
     instructor_id: idOf(b.instructor_id, 'Instrutor'),
-    active: flag(b.active, 'Ativo', 1)
+    active: flag(b.active, 'Ativo', 1),
+    max_capacity
   };
-  if (!isTime(o.start_time) || !isTime(o.end_time)) bad('Informe os horários no formato HH:MM.');
-  if (o.end_time <= o.start_time) bad('O horário de término deve ser depois do início.');
   return o;
 };
+
+async function classCountsMap(db) {
+  if (!(await hasEnrollments(db))) return { counts: new Map(), enrolledIds: new Map() };
+  const rows = await all(db, "SELECT class_id, student_id, status FROM class_enrollments WHERE status IN ('enrolled', 'waitlist') ORDER BY enrolled_at, id");
+  const counts = new Map(), enrolledIds = new Map();
+  for (const r of rows) {
+    const c = counts.get(r.class_id) || { enrolled: 0, waitlist: 0 };
+    if (r.status === 'enrolled') {
+      c.enrolled++;
+      const arr = enrolledIds.get(r.class_id) || []; arr.push(r.student_id); enrolledIds.set(r.class_id, arr);
+    } else c.waitlist++;
+    counts.set(r.class_id, c);
+  }
+  return { counts, enrolledIds };
+}
+
+function attachClassMetrics(c, counts, enrolledIds = null) {
+  const ct = counts.get(c.id) || { enrolled: 0, waitlist: 0 };
+  const cap = c.max_capacity ?? null;
+  const spots = cap === null ? null : Math.max(0, cap - ct.enrolled);
+  const out = { ...c, max_capacity: cap, duration_min: classDurationMin(c), enrolled_count: ct.enrolled, waitlist_count: ct.waitlist, spots_left: spots, is_full: cap !== null && ct.enrolled >= cap };
+  if (enrolledIds) out.enrolled_ids = enrolledIds.get(c.id) || [];
+  return out;
+}
+
+async function checkClassInstructorConflict(db, o, excludeId = '') {
+  if (!o.active || !o.instructor_id) return;
+  const clash = await first(db, `SELECT id, name, start_time, end_time FROM classes
+    WHERE active = 1 AND instructor_id = ? AND weekday = ? AND id <> ? AND start_time < ? AND end_time > ? ORDER BY start_time LIMIT 1`,
+    o.instructor_id, o.weekday, excludeId, o.end_time, o.start_time);
+  if (clash) throw new HttpError(409, `Este professor já tem outra turma ativa neste dia (${clash.name}, ${clash.start_time}–${clash.end_time}).`);
+}
+
+async function checkClassStudentsConflict(db, classId, o) {
+  if (!o.active || !(await hasEnrollments(db))) return;
+  const clash = await first(db, `SELECT count(DISTINCT e1.student_id) n FROM class_enrollments e1
+    JOIN class_enrollments e2 ON e2.student_id = e1.student_id AND e2.status = 'enrolled' AND e2.class_id <> e1.class_id
+    JOIN classes c2 ON c2.id = e2.class_id AND c2.active = 1
+    WHERE e1.class_id = ? AND e1.status = 'enrolled' AND c2.weekday = ? AND c2.start_time < ? AND c2.end_time > ?`,
+    classId, o.weekday, o.end_time, o.start_time);
+  if (clash && clash.n > 0) throw new HttpError(409, `Não foi possível alterar o horário: ${clash.n} aluno${clash.n === 1 ? '' : 's'} matriculado${clash.n === 1 ? '' : 's'} já ${clash.n === 1 ? 'tem' : 'têm'} outra turma neste dia e horário.`);
+}
+
+async function classDetailView(db, classId) {
+  const c = await first(db, 'SELECT c.*, s.name instructor_name FROM classes c LEFT JOIN staff s ON s.id = c.instructor_id WHERE c.id = ?', classId);
+  if (!c) throw new HttpError(404, 'Turma não encontrada.');
+  const ext = await hasEnrollments(db);
+  if (!ext) return { class: attachClassMetrics(c, new Map()), enrolled: [], waitlist: [], cancelled: [], capabilities: { enrollments: false } };
+  const rows = await all(db, `SELECT e.id, e.class_id, e.student_id, e.status, e.waitlist_pos, e.notes, e.enrolled_at, e.cancelled_at,
+    st.name student_name, st.nickname student_nickname, st.belt student_belt, st.degrees student_degrees, st.status student_status,
+    eb.name enrolled_by_name, cb.name cancelled_by_name
+    FROM class_enrollments e
+    JOIN students st ON st.id = e.student_id
+    LEFT JOIN staff eb ON eb.id = e.enrolled_by
+    LEFT JOIN staff cb ON cb.id = e.cancelled_by
+    WHERE e.class_id = ?
+    ORDER BY CASE e.status WHEN 'enrolled' THEN 0 WHEN 'waitlist' THEN 1 ELSE 2 END, COALESCE(e.waitlist_pos, 999999), e.enrolled_at ASC, e.cancelled_at DESC`, classId);
+  const enrolled = rows.filter(r => r.status === 'enrolled');
+  const waitlist = rows.filter(r => r.status === 'waitlist').map((r, i) => ({ ...r, position: i + 1 }));
+  const cancelled = rows.filter(r => r.status === 'cancelled').sort((a, b) => String(b.cancelled_at || '').localeCompare(String(a.cancelled_at || ''))).slice(0, 20);
+  const counts = new Map([[c.id, { enrolled: enrolled.length, waitlist: waitlist.length }]]);
+  return { class: attachClassMetrics(c, counts), enrolled, waitlist, cancelled, capabilities: { enrollments: true } };
+}
 
 // Estado de uma chamada (campos da aula e listas de presença e técnicas): usado na edição e, sem o texto livre (lessonForAudit), na auditoria.
 async function lessonSnapshot(db, id) {
@@ -1442,6 +1534,22 @@ async function agenda(db, from, to) {
       if (c.weekday !== wd || have.has(c.id + '|' + d) || String(c.created_at).slice(0, 10) > d) continue;
       items.push({ kind: 'planned', class_id: c.id, date: d, start_time: c.start_time, end_time: c.end_time, modality: c.modality, level: c.level,
         instructor_id: c.instructor_id, instructor_name: c.instructor_name, name: c.name });
+    }
+  }
+  const hasEnr = await hasEnrollments(db);
+  if (hasEnr) {
+    const { counts } = await classCountsMap(db);
+    const clsMap = new Map(classes.map(c => [c.id, c]));
+    for (const it of items) {
+      if (!it.class_id) continue;
+      const cl = clsMap.get(it.class_id);
+      const ct = counts.get(it.class_id) || { enrolled: 0, waitlist: 0 };
+      const cap = cl ? (cl.max_capacity ?? null) : null;
+      it.max_capacity = cap;
+      it.enrolled_count = ct.enrolled;
+      it.waitlist_count = ct.waitlist;
+      it.spots_left = cap === null ? null : Math.max(0, cap - ct.enrolled);
+      it.is_full = cap !== null && ct.enrolled >= cap;
     }
   }
   items.sort((a, b) => a.date.localeCompare(b.date) || a.start_time.localeCompare(b.start_time) || a.end_time.localeCompare(b.end_time));
@@ -2642,9 +2750,10 @@ async function route(req, env, url, ctx) {
   // Estado completo para o app
   if (path === '/api/state' && method === 'GET') {
     const C = await computeAll(db);
-    const [staff, settings] = await Promise.all([all(db, 'SELECT id, name, email, role, belt, active FROM staff ORDER BY name'), getSettings(db)]);
+    const [staff, settings, cm] = await Promise.all([all(db, 'SELECT id, name, email, role, belt, active FROM staff ORDER BY name'), getSettings(db), classCountsMap(db)]);
+    const classesOut = C.core.classes.map(c => attachClassMetrics(c, cm.counts, cm.enrolledIds));
     return json({
-      me, settings, today: C.today, students: C.students, classes: C.core.classes, techniques: techniqueStats(C),
+      me, settings, today: C.today, students: C.students, classes: classesOut, techniques: techniqueStats(C),
       rules: Object.values(C.core.rules), staff: me.role === 'admin' ? staff : staff.map(({ email, ...s }) => s),
       retention: { risk_days: C.core.riskDays }, dashboard: await dashboard(db, C), labels: { skills: SKILL_LABELS, experience: EXPERIENCE, learning: LEARNING }
     });
@@ -2664,9 +2773,20 @@ async function route(req, env, url, ctx) {
   if ((m = path.match(/^\/api\/students\/([0-9a-f-]{36})$/))) {
     const id = m[1];
     if (method === 'GET') {
-      const crm_lead = await first(db, `SELECT l.id, l.name, l.converted_at, cb.name converted_by_name FROM crm_leads l LEFT JOIN staff cb ON cb.id = l.converted_by
-        WHERE l.student_id = ?`, id);   // CRM-06: o interessado convertido neste aluno, se houver
-      return json({ ...(await studentDetail(db, id)), crm_lead: crm_lead || null });
+      const [detail, crm_lead, enrollments] = await Promise.all([
+        studentDetail(db, id),
+        first(db, `SELECT l.id, l.name, l.converted_at, cb.name converted_by_name FROM crm_leads l LEFT JOIN staff cb ON cb.id = l.converted_by
+          WHERE l.student_id = ?`, id),   // CRM-06: o interessado convertido neste aluno, se houver
+        (await hasEnrollments(db))
+          ? all(db, `SELECT e.id, e.class_id, e.status, e.waitlist_pos, e.notes, e.enrolled_at,
+              c.name class_name, c.weekday, c.start_time, c.end_time, c.modality, c.level, c.active class_active, c.max_capacity,
+              s.name instructor_name
+              FROM class_enrollments e JOIN classes c ON c.id = e.class_id LEFT JOIN staff s ON s.id = c.instructor_id
+              WHERE e.student_id = ? AND e.status IN ('enrolled', 'waitlist')
+              ORDER BY CASE e.status WHEN 'enrolled' THEN 0 ELSE 1 END, c.weekday, c.start_time`, id)
+          : Promise.resolve([])
+      ]);
+      return json({ ...detail, crm_lead: crm_lead || null, enrollments });
     }
     const ex = await first(db, 'SELECT * FROM students WHERE id = ?', id);
     if (!ex) throw new HttpError(404, 'Aluno não encontrado.');
@@ -2782,6 +2902,7 @@ async function route(req, env, url, ctx) {
         'indicacoes', (SELECT count(*) FROM crm_leads WHERE referred_student_id = ?),
         'professores', (SELECT count(*) FROM student_instructors WHERE student_id = ?)
       )`;
+      const hasEnr = await hasEnrollments(db);
       const res = await db.batch([
         // 1. Auditoria com contagens reais calculadas DENTRO da transação, antes de qualquer remoção.
         audit(db, 'student_deleted', { actor: me.id, target: T }, {
@@ -2789,6 +2910,7 @@ async function route(req, env, url, ctx) {
           where: `${cond}${previewCond}`, params: [...CP, ...PP]
         }),
         // 2–6. Limpeza explícita dos registros auxiliares do aluno (sem depender de ON DELETE CASCADE/SET NULL).
+        ...(hasEnr ? [db.prepare(`DELETE FROM class_enrollments WHERE student_id = ? AND ${cond} AND ${audited}`).bind(id, ...CP, id)] : []),
         db.prepare(`DELETE FROM checkin_requests WHERE student_id = ? AND ${cond} AND ${audited}`).bind(id, ...CP, id),
         db.prepare(`DELETE FROM crm_interactions WHERE student_id = ? AND ${cond} AND ${audited}`).bind(id, ...CP, id),
         db.prepare(`DELETE FROM crm_tasks WHERE student_id = ? AND ${cond} AND ${audited}`).bind(id, ...CP, id),
@@ -3022,33 +3144,238 @@ async function route(req, env, url, ctx) {
     return json(await studentDetail(db, p.student_id));
   }
 
-  // ---------- turmas / horários ----------
+  // ---------- turmas / horários e matrículas (migração 012) ----------
+  if (path === '/api/classes' && method === 'GET') {
+    const activeP = url.searchParams.get('active');
+    const modP = url.searchParams.get('modality');
+    const instP = url.searchParams.get('instructor_id');
+    const wdP = url.searchParams.get('weekday');
+    const qP = (url.searchParams.get('q') || '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    const [rows, cm] = await Promise.all([
+      all(db, 'SELECT c.*, s.name instructor_name FROM classes c LEFT JOIN staff s ON s.id = c.instructor_id ORDER BY c.weekday, c.start_time, c.name'),
+      classCountsMap(db)
+    ]);
+    let items = rows.map(c => attachClassMetrics(c, cm.counts));
+    if (activeP === '1' || activeP === '0') items = items.filter(c => c.active === Number(activeP));
+    if (modP && ['gi', 'nogi', 'livre'].includes(modP)) items = items.filter(c => c.modality === modP);
+    if (instP && UUID_RE.test(instP)) items = items.filter(c => c.instructor_id === instP);
+    if (wdP !== null && wdP !== '' && /^[0-6]$/.test(wdP)) items = items.filter(c => c.weekday === Number(wdP));
+    if (qP) {
+      const normQ = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+      items = items.filter(c => normQ(c.name).includes(qP) || normQ(c.instructor_name).includes(qP));
+    }
+    const activeAll = rows.map(c => attachClassMetrics(c, cm.counts)).filter(c => c.active === 1);
+    const summary = {
+      total_active: activeAll.length,
+      total_enrolled: activeAll.reduce((t, c) => t + c.enrolled_count, 0),
+      total_waitlist: activeAll.reduce((t, c) => t + c.waitlist_count, 0),
+      spots_available: activeAll.reduce((t, c) => t + (c.spots_left ?? 0), 0),
+      full_classes: activeAll.filter(c => c.is_full).length
+    };
+    return json({ items, summary, capabilities: { enrollments: await hasEnrollments(db) } });
+  }
   if (path === '/api/classes' && method === 'POST') {
-    const o = CLASS_FIELDS(await body()); await instructorExists(db, o.instructor_id); const id = uuid();
+    const o = CLASS_FIELDS(await body()); await instructorExists(db, o.instructor_id);
+    await checkClassInstructorConflict(db, o);
+    const id = uuid(), ext = await hasEnrollments(db);
     await db.batch([
-      db.prepare('INSERT INTO classes (id, name, weekday, start_time, end_time, level, modality, instructor_id, active) VALUES (?,?,?,?,?,?,?,?,?)').bind(id, o.name, o.weekday, o.start_time, o.end_time, o.level, o.modality, o.instructor_id, o.active),
+      ext
+        ? db.prepare('INSERT INTO classes (id, name, weekday, start_time, end_time, level, modality, instructor_id, active, max_capacity) VALUES (?,?,?,?,?,?,?,?,?,?)').bind(id, o.name, o.weekday, o.start_time, o.end_time, o.level, o.modality, o.instructor_id, o.active, o.max_capacity)
+        : db.prepare('INSERT INTO classes (id, name, weekday, start_time, end_time, level, modality, instructor_id, active) VALUES (?,?,?,?,?,?,?,?,?)').bind(id, o.name, o.weekday, o.start_time, o.end_time, o.level, o.modality, o.instructor_id, o.active),
       audit(db, 'class_created', { actor: me.id, target: ['class', id], detail: { dia: o.weekday, inicio: o.start_time, fim: o.end_time, nivel: o.level, modalidade: o.modality, ativa: o.active, instrutor: o.instructor_id } })
     ]);
-    return json(await first(db, 'SELECT * FROM classes WHERE id = ?', id), 201);
+    const row = await first(db, 'SELECT * FROM classes WHERE id = ?', id);
+    return json(attachClassMetrics(row, new Map()), 201);
   }
   if ((m = path.match(/^\/api\/classes\/([0-9a-f-]{36})$/))) {
+    if (method === 'GET') return json(await classDetailView(db, m[1]));
     const ex = await first(db, 'SELECT * FROM classes WHERE id = ?', m[1]);
     if (!ex) throw new HttpError(404, 'Turma não encontrada.');
     const T = ['class', ex.id], alive = { where: 'EXISTS (SELECT 1 FROM classes WHERE id = ?)', params: [ex.id] };
     if (method === 'PUT') {
       const o = CLASS_FIELDS(await body()); await instructorExists(db, o.instructor_id);
-      const campos = CLASS_EDIT_FIELDS.filter(k => (o[k] ?? null) !== (ex[k] ?? null));
+      await checkClassInstructorConflict(db, o, ex.id);
+      const ext = await hasEnrollments(db);
+      if (ext && o.max_capacity !== null) {
+        const curEnr = (await first(db, "SELECT count(*) n FROM class_enrollments WHERE class_id = ? AND status = 'enrolled'", ex.id)).n;
+        if (o.max_capacity < curEnr) throw new HttpError(409, `Esta turma já tem ${curEnr} aluno${curEnr === 1 ? '' : 's'} matriculado${curEnr === 1 ? '' : 's'}. Cancele matrículas antes de reduzir a capacidade para ${o.max_capacity}.`);
+      }
+      const timeChanged = o.weekday !== ex.weekday || o.start_time !== ex.start_time || o.end_time !== ex.end_time || (o.active === 1 && ex.active === 0);
+      if (timeChanged) await checkClassStudentsConflict(db, ex.id, o);
+      const campos = (ext ? CLASS_EDIT_FIELDS : CLASS_EDIT_FIELDS.filter(k => k !== 'max_capacity')).filter(k => (o[k] ?? null) !== (ex[k] ?? null));
       await db.batch([
-        db.prepare('UPDATE classes SET name=?, weekday=?, start_time=?, end_time=?, level=?, modality=?, instructor_id=?, active=? WHERE id=?').bind(o.name, o.weekday, o.start_time, o.end_time, o.level, o.modality, o.instructor_id, o.active, m[1]),
+        ext
+          ? db.prepare('UPDATE classes SET name=?, weekday=?, start_time=?, end_time=?, level=?, modality=?, instructor_id=?, active=?, max_capacity=? WHERE id=?').bind(o.name, o.weekday, o.start_time, o.end_time, o.level, o.modality, o.instructor_id, o.active, o.max_capacity, m[1])
+          : db.prepare('UPDATE classes SET name=?, weekday=?, start_time=?, end_time=?, level=?, modality=?, instructor_id=?, active=? WHERE id=?').bind(o.name, o.weekday, o.start_time, o.end_time, o.level, o.modality, o.instructor_id, o.active, m[1]),
         ...(campos.length ? [audit(db, 'class_updated', { actor: me.id, target: T, detail: { campos } }, alive)] : [])
       ]);
-      return json(await first(db, 'SELECT * FROM classes WHERE id = ?', m[1]));
+      const [row, cm] = await Promise.all([first(db, 'SELECT * FROM classes WHERE id = ?', m[1]), classCountsMap(db)]);
+      return json(attachClassMetrics(row, cm.counts));
     }
     if (method === 'DELETE') {
       await admin('class_delete', T);
       await db.batch([audit(db, 'class_deleted', { actor: me.id, target: T }, alive), db.prepare('DELETE FROM classes WHERE id = ?').bind(ex.id)]);
       return json({ ok: true });
     }
+  }
+  // Matrículas e lista de espera por turma (migração 012)
+  if ((m = path.match(/^\/api\/classes\/([0-9a-f-]{36})\/enrollments$/))) {
+    if (!(await hasEnrollments(db))) throw new HttpError(501, 'Gestão de matrículas ainda não está disponível nesta instalação.');
+    const classId = m[1];
+    if (method === 'GET') return json(await classDetailView(db, classId));
+    if (method === 'POST') {
+      const b = await body();
+      const studentId = idOf(b.student_id, 'Aluno', true);
+      const allowWaitlist = flag(b.allow_waitlist, 'Lista de espera', 0) === 1;
+      const notes = str(b.notes, { max: 300, field: 'Observação' });
+      const [cls, stu, existing] = await Promise.all([
+        first(db, 'SELECT * FROM classes WHERE id = ?', classId),
+        first(db, 'SELECT id, name, status FROM students WHERE id = ?', studentId),
+        first(db, "SELECT id, status FROM class_enrollments WHERE class_id = ? AND student_id = ? AND status IN ('enrolled', 'waitlist')", classId, studentId)
+      ]);
+      if (!cls) throw new HttpError(404, 'Turma não encontrada.');
+      if (!cls.active) throw new HttpError(409, 'Turma desativada não aceita novas matrículas.');
+      if (!stu) throw new HttpError(404, 'Aluno não encontrado.');
+      if (stu.status !== 'ativo') throw new HttpError(409, 'Apenas alunos ativos podem ser matriculados em turmas.');
+      if (existing) throw new HttpError(409, existing.status === 'enrolled' ? 'Este aluno já está matriculado nesta turma.' : 'Este aluno já está na lista de espera desta turma.');
+      const clash = await first(db, `SELECT c2.id, c2.name, c2.start_time, c2.end_time FROM class_enrollments e2
+        JOIN classes c2 ON c2.id = e2.class_id
+        WHERE e2.student_id = ? AND e2.status = 'enrolled' AND c2.active = 1 AND c2.id <> ? AND c2.weekday = ? AND c2.start_time < ? AND c2.end_time > ? LIMIT 1`,
+        studentId, classId, cls.weekday, cls.end_time, cls.start_time);
+      if (clash) throw new HttpError(409, `Conflito de horário: este aluno já está matriculado em ${clash.name} (${clash.start_time}–${clash.end_time}).`);
+
+      // Inserção atômica de matrícula: valida turma ativa, aluno ativo, ausência de conflito e capacidade disponível dentro da mesma transação.
+      const eid = uuid();
+      const validRefs = "EXISTS (SELECT 1 FROM classes WHERE id = ? AND active = 1) AND EXISTS (SELECT 1 FROM students WHERE id = ? AND status = 'ativo')";
+      const noConflict = `NOT EXISTS (SELECT 1 FROM class_enrollments e2 JOIN classes c2 ON c2.id = e2.class_id
+        WHERE e2.student_id = ? AND e2.status = 'enrolled' AND c2.active = 1 AND c2.id <> ? AND c2.weekday = ? AND c2.start_time < ? AND c2.end_time > ?)`;
+      const hasSlot = "((SELECT max_capacity FROM classes WHERE id = ?) IS NULL OR (SELECT count(*) FROM class_enrollments WHERE class_id = ? AND status = 'enrolled') < (SELECT max_capacity FROM classes WHERE id = ?))";
+      const created = 'EXISTS (SELECT 1 FROM class_enrollments WHERE id = ?)';
+      let res;
+      try {
+        res = await db.batch([
+          db.prepare(`INSERT INTO class_enrollments (id, class_id, student_id, status, waitlist_pos, notes, enrolled_by)
+            SELECT ?, ?, ?, 'enrolled', NULL, ?, ?
+            WHERE ${validRefs} AND ${noConflict} AND ${hasSlot}`).bind(
+            eid, classId, studentId, notes, me.id,
+            classId, studentId,
+            studentId, classId, cls.weekday, cls.end_time, cls.start_time,
+            classId, classId, classId
+          ),
+          audit(db, 'class_enrollment_created', { actor: me.id, target: ['class', classId], detail: { matricula: eid, aluno: studentId } }, { where: created, params: [eid] })
+        ]);
+      } catch (e) {
+        if (/UNIQUE/i.test(String(e && e.message))) throw new HttpError(409, 'Este aluno já possui vínculo ativo nesta turma.');
+        throw e;
+      }
+      if (res?.[0]?.meta?.changes === 1) {
+        const detail = await classDetailView(db, classId);
+        return json({ enrollment: detail.enrolled.find(x => x.id === eid), ...detail }, 201);
+      }
+      // Se não inseriu: confere se a turma lotou (inclusive por corrida concorrente) ou se houve conflito de horário concorrente.
+      const clashNow = await first(db, `SELECT c2.name, c2.start_time, c2.end_time FROM class_enrollments e2 JOIN classes c2 ON c2.id = e2.class_id
+        WHERE e2.student_id = ? AND e2.status = 'enrolled' AND c2.active = 1 AND c2.id <> ? AND c2.weekday = ? AND c2.start_time < ? AND c2.end_time > ? LIMIT 1`,
+        studentId, classId, cls.weekday, cls.end_time, cls.start_time);
+      if (clashNow) throw new HttpError(409, `Conflito de horário: este aluno já está matriculado em ${clashNow.name} (${clashNow.start_time}–${clashNow.end_time}).`);
+      const clsNow = await first(db, 'SELECT active, max_capacity FROM classes WHERE id = ?', classId);
+      if (!clsNow || !clsNow.active) throw new HttpError(409, 'Turma desativada não aceita novas matrículas.');
+      if (!allowWaitlist) {
+        return json({ error: 'Turma lotada. Você pode adicionar o aluno à lista de espera.', code: 'class_full', waitlist_available: true }, 409);
+      }
+      // Entra na lista de espera em posição FIFO atômica.
+      const wid = uuid();
+      try {
+        const wres = await db.batch([
+          db.prepare(`INSERT INTO class_enrollments (id, class_id, student_id, status, waitlist_pos, notes, enrolled_by)
+            SELECT ?, ?, ?, 'waitlist', COALESCE((SELECT max(waitlist_pos) FROM class_enrollments WHERE class_id = ? AND status = 'waitlist'), 0) + 1, ?, ?
+            WHERE ${validRefs} AND ${noConflict}`).bind(
+            wid, classId, studentId, classId, notes, me.id,
+            classId, studentId,
+            studentId, classId, cls.weekday, cls.end_time, cls.start_time
+          ),
+          audit(db, 'class_enrollment_waitlisted', { actor: me.id, target: ['class', classId] }, {
+            detailSql: "json_object('matricula', ?, 'aluno', ?, 'posicao', (SELECT waitlist_pos FROM class_enrollments WHERE id = ?))",
+            detailParams: [wid, studentId, wid],
+            where: 'EXISTS (SELECT 1 FROM class_enrollments WHERE id = ?)', params: [wid]
+          })
+        ]);
+        if (wres?.[0]?.meta?.changes !== 1) throw new HttpError(409, 'Não foi possível incluir o aluno na lista de espera. Atualize e tente novamente.');
+      } catch (e) {
+        if (/UNIQUE/i.test(String(e && e.message))) throw new HttpError(409, 'Este aluno já possui vínculo ativo nesta turma.');
+        throw e;
+      }
+      const detail = await classDetailView(db, classId);
+      return json({ enrollment: detail.waitlist.find(x => x.id === wid), ...detail }, 201);
+    }
+    throw new HttpError(405, 'Método não permitido.');
+  }
+  if ((m = path.match(/^\/api\/classes\/([0-9a-f-]{36})\/enrollments\/([0-9a-f-]{36})\/(cancel|promote)$/))) {
+    if (method !== 'POST') throw new HttpError(405, 'Método não permitido.');
+    if (!(await hasEnrollments(db))) throw new HttpError(501, 'Gestão de matrículas ainda não está disponível nesta instalação.');
+    const [, classId, eid, action] = m;
+    const [cls, enr] = await Promise.all([
+      first(db, 'SELECT * FROM classes WHERE id = ?', classId),
+      first(db, 'SELECT * FROM class_enrollments WHERE id = ? AND class_id = ?', eid, classId)
+    ]);
+    if (!cls) throw new HttpError(404, 'Turma não encontrada.');
+    if (!enr) throw new HttpError(404, 'Matrícula não encontrada nesta turma.');
+    if (action === 'cancel') {
+      if (enr.status === 'cancelled') throw new HttpError(409, 'Esta matrícula já foi cancelada.');
+      let b = {}; try { b = await body(); } catch { b = {}; }
+      const promoteNext = flag(b.promote_waitlist, 'Promover lista de espera', 0) === 1;
+      const activeCond = "EXISTS (SELECT 1 FROM class_enrollments WHERE id = ? AND class_id = ? AND status IN ('enrolled', 'waitlist'))";
+      const cres = await db.batch([
+        audit(db, 'class_enrollment_cancelled', { actor: me.id, target: ['class', classId], detail: { matricula: enr.id, aluno: enr.student_id, de: enr.status } }, { where: activeCond, params: [enr.id, classId] }),
+        db.prepare("UPDATE class_enrollments SET status = 'cancelled', waitlist_pos = NULL, cancelled_by = ?, cancelled_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ? AND class_id = ? AND status IN ('enrolled', 'waitlist')").bind(me.id, enr.id, classId)
+      ]);
+      if (cres?.[1]?.meta?.changes !== 1) throw new HttpError(409, 'Esta matrícula já foi alterada. Atualize a turma.');
+      let promoted = null;
+      if (enr.status === 'enrolled' && promoteNext && cls.active) {
+        const candidates = await all(db, `SELECT e.id, e.student_id FROM class_enrollments e JOIN students s ON s.id = e.student_id
+          WHERE e.class_id = ? AND e.status = 'waitlist' AND s.status = 'ativo' ORDER BY e.waitlist_pos ASC, e.enrolled_at ASC LIMIT 20`, classId);
+        for (const cand of candidates) {
+          const hasSlot = "((SELECT max_capacity FROM classes WHERE id = ?) IS NULL OR (SELECT count(*) FROM class_enrollments WHERE class_id = ? AND status = 'enrolled') < (SELECT max_capacity FROM classes WHERE id = ?))";
+          const noConflict = `NOT EXISTS (SELECT 1 FROM class_enrollments e2 JOIN classes c2 ON c2.id = e2.class_id
+            WHERE e2.student_id = ? AND e2.status = 'enrolled' AND c2.active = 1 AND c2.id <> ? AND c2.weekday = ? AND c2.start_time < ? AND c2.end_time > ?)`;
+          const pres = await db.batch([
+            db.prepare(`UPDATE class_enrollments SET status = 'enrolled', waitlist_pos = NULL, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+              WHERE id = ? AND class_id = ? AND status = 'waitlist' AND ${hasSlot} AND ${noConflict}`).bind(
+              cand.id, classId, classId, classId, classId, cand.student_id, classId, cls.weekday, cls.end_time, cls.start_time
+            ),
+            audit(db, 'class_enrollment_promoted', { actor: me.id, target: ['class', classId], detail: { matricula: cand.id, aluno: cand.student_id, automatica: true } }, {
+              where: "EXISTS (SELECT 1 FROM class_enrollments WHERE id = ? AND status = 'enrolled')", params: [cand.id]
+            })
+          ]);
+          if (pres?.[0]?.meta?.changes === 1) { promoted = cand.id; break; }
+        }
+      }
+      const detail = await classDetailView(db, classId);
+      return json({ ok: true, cancelled_id: enr.id, promoted: promoted ? detail.enrolled.find(x => x.id === promoted) || null : null, ...detail });
+    }
+    // action === 'promote'
+    if (enr.status !== 'waitlist') throw new HttpError(409, enr.status === 'enrolled' ? 'Este aluno já está matriculado.' : 'Esta inscrição já foi cancelada.');
+    if (!cls.active) throw new HttpError(409, 'Turma desativada não aceita promoções da lista de espera.');
+    const stu = await first(db, 'SELECT id, status FROM students WHERE id = ?', enr.student_id);
+    if (!stu || stu.status !== 'ativo') throw new HttpError(409, 'Apenas alunos ativos podem ser promovidos da lista de espera.');
+    const clash = await first(db, `SELECT c2.name, c2.start_time, c2.end_time FROM class_enrollments e2 JOIN classes c2 ON c2.id = e2.class_id
+      WHERE e2.student_id = ? AND e2.status = 'enrolled' AND c2.active = 1 AND c2.id <> ? AND c2.weekday = ? AND c2.start_time < ? AND c2.end_time > ? LIMIT 1`,
+      enr.student_id, classId, cls.weekday, cls.end_time, cls.start_time);
+    if (clash) throw new HttpError(409, `Conflito de horário: este aluno já está matriculado em ${clash.name} (${clash.start_time}–${clash.end_time}).`);
+    const hasSlot = "((SELECT max_capacity FROM classes WHERE id = ?) IS NULL OR (SELECT count(*) FROM class_enrollments WHERE class_id = ? AND status = 'enrolled') < (SELECT max_capacity FROM classes WHERE id = ?))";
+    const noConflict = `NOT EXISTS (SELECT 1 FROM class_enrollments e2 JOIN classes c2 ON c2.id = e2.class_id
+      WHERE e2.student_id = ? AND e2.status = 'enrolled' AND c2.active = 1 AND c2.id <> ? AND c2.weekday = ? AND c2.start_time < ? AND c2.end_time > ?)`;
+    const pres = await db.batch([
+      db.prepare(`UPDATE class_enrollments SET status = 'enrolled', waitlist_pos = NULL, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+        WHERE id = ? AND class_id = ? AND status = 'waitlist' AND ${hasSlot} AND ${noConflict}`).bind(
+        enr.id, classId, classId, classId, classId, enr.student_id, classId, cls.weekday, cls.end_time, cls.start_time
+      ),
+      audit(db, 'class_enrollment_promoted', { actor: me.id, target: ['class', classId], detail: { matricula: enr.id, aluno: enr.student_id, automatica: false } }, {
+        where: "EXISTS (SELECT 1 FROM class_enrollments WHERE id = ? AND status = 'enrolled')", params: [enr.id]
+      })
+    ]);
+    if (pres?.[0]?.meta?.changes !== 1) throw new HttpError(409, 'Não há vaga disponível nesta turma.');
+    const detail = await classDetailView(db, classId);
+    return json({ ok: true, enrollment: detail.enrolled.find(x => x.id === enr.id), ...detail });
   }
 
   // ---------- aulas e chamada ----------

@@ -60,9 +60,12 @@ function agCard(it) {
   const st = agState(it), len = hm(it.end_time) - hm(it.start_time);
   const meta = [MOD[it.modality], it.instructor_name && esc(it.instructor_name), dur(len)].filter(Boolean).join(' · ');
   const sub = it.kind === 'lesson' && it.title && it.class_id ? `<span class="ag-sub">${esc(it.title)}</span>` : '';
+  const capInfo = it.class_id && (it.max_capacity != null || it.enrolled_count > 0)
+    ? `<span class="ag-cap${it.is_full ? ' full' : ''}">${it.max_capacity != null ? `${it.enrolled_count || 0}/${it.max_capacity} vagas${it.is_full ? ' · Lotada' : ''}` : `${it.enrolled_count} matriculado${it.enrolled_count === 1 ? '' : 's'}`}${it.waitlist_count ? ` · ${it.waitlist_count} na espera` : ''}</span>`
+    : '';
   return `<button class="ag-item" data-k="${st.k}" data-act="ag-open" data-key="${esc(agKey(it))}" aria-label="${esc(`${it.start_time}, ${it.name}, ${st.tag}`)}">
     <span class="ag-time"><b>${it.start_time}</b><span>${it.end_time}</span></span>
-    <span class="ag-main"><b class="ag-name">${esc(it.name)}</b>${sub}<span class="ag-meta">${meta}</span>
+    <span class="ag-main"><b class="ag-name">${esc(it.name)}</b>${sub}<span class="ag-meta">${meta}</span>${capInfo}
       ${it.conflict ? `<span class="ag-warn">${I('alert', 13)} Professor com aula sobreposta</span>` : ''}</span>
     <span class="ag-state"><span class="ag-pill"><i></i>${st.tag}</span>${st.t ? `<em>${st.t}</em>` : ''}</span></button>`;
 }
@@ -138,6 +141,7 @@ function agOpen(key) {
   if (own) acts.push(`<button class="btn ghost" data-act="ag-edit" data-id="${it.id}">${I('edit', 15)} Editar dados</button>`);
   if (own && !done) acts.push(`<button class="btn danger" data-act="ag-remove" data-id="${it.id}">${I('trash', 15)} Remover da agenda</button>`);
   if (!lesson) acts.push(`<button class="btn ghost" data-act="ag-class" data-id="${it.class_id}">${I('clock', 15)} Editar horário fixo</button>`);
+  if (it.class_id) acts.push(`<a class="btn ghost" href="#turma/${it.class_id}">${I('users', 15)} Matrículas e fila de espera</a>`);
   const w = sheet(`${sheetHead(esc(it.name))}
     <div class="ag-detail" data-k="${st.k}">
       <div class="ag-d-row"><span class="ag-pill"><i></i>${st.tag}</span><span class="muted small">${st.t}</span></div>
@@ -145,6 +149,7 @@ function agOpen(key) {
         <div><dt>Quando</dt><dd>${cap(WD[pd(it.date).getDay()])}, ${ld(it.date)}<br><b class="num">${it.start_time}–${it.end_time}</b> <span class="muted">(${dur(len)})</span></dd></div>
         <div><dt>Professor</dt><dd>${it.instructor_name ? esc(it.instructor_name) : '<span class="muted">Não definido</span>'}</dd></div>
         <div><dt>Tipo</dt><dd>${MOD[it.modality]}${it.level || it.class_level ? ` · ${LEVEL[it.level || it.class_level]}` : ''}${lesson && it.title ? `<br><span class="muted">${esc(it.title)}</span>` : ''}</dd></div>
+        ${it.class_id && (it.max_capacity != null || it.enrolled_count > 0 || it.waitlist_count > 0) ? `<div><dt>Turma</dt><dd><b class="num">${it.enrolled_count || 0}</b>${it.max_capacity != null ? ` / <b class="num">${it.max_capacity}</b> vagas${it.is_full ? ' <span class="tag bad">Lotada</span>' : ''}` : ' matriculados'}${it.waitlist_count ? ` · <span class="muted">${it.waitlist_count} na espera</span>` : ''}</dd></div>` : ''}
         ${lesson ? `<div><dt>Presença</dt><dd><b class="num">${it.attendees}</b> aluno${it.attendees === 1 ? '' : 's'}${it.roll_called === 0 && !it.attendees ? ' <span class="muted">· sem chamada</span>' : ''}</dd></div>` : ''}
       </dl>
       ${it.makeup_lesson_id ? `<p class="muted small" style="margin:12px 0 0">Reposição já marcada.</p>` : ''}${it.makeup_of_date ? `<p class="muted small" style="margin:12px 0 0">Reposição da aula de ${ld(it.makeup_of_date)}.</p>` : ''}

@@ -39,7 +39,7 @@ export const RULES = {
     sex: 'NULL', phone: 'NULL', email: 'NULL', start_date: 'keep', prior_months: 'keep', belt: 'keep', degrees: 'keep', belt_since: 'keep', degree_since: 'keep',
     imported_classes_belt: 'keep', imported_classes_degree: 'keep', weight_kg: 'NULL', status: 'keep', goals: 'NULL', notes: ifSet('notes', REDACTED),
     created_at: dayOnly('created_at'), updated_at: dayOnly('updated_at') } },
-  classes: { columns: { id: 'keep', name: 'scan', weekday: 'keep', start_time: 'keep', end_time: 'keep', level: 'keep', modality: 'keep', instructor_id: 'keep', active: 'keep', created_at: 'keep' } },
+  classes: { columns: { id: 'keep', name: 'scan', weekday: 'keep', start_time: 'keep', end_time: 'keep', level: 'keep', modality: 'keep', instructor_id: 'keep', active: 'keep', created_at: 'keep', max_capacity: 'keep' } },
   lessons: { columns: { id: 'keep', class_id: 'keep', date: 'keep', start_time: 'keep', end_time: 'keep', modality: 'keep', title: ifSet('title', "'Aula'"), notes: ifSet('notes', REDACTED),
     instructor_id: 'keep', created_by: 'keep', created_at: 'keep', roll_called: 'keep' } },
   // 004: o motivo do cancelamento é texto livre (pode citar uma pessoa): sempre substituído. O resto são ids, datas e tipos fechados.
@@ -96,6 +96,9 @@ export const RULES = {
   grad_evaluation_scores: { columns: { evaluation_id: 'keep', criterion_id: 'keep', criterion_name: 'scan', score: 'keep', comment: ifSet('comment', REDACTED) } },
   // 011 (mural de avisos): título e texto são livres e podem citar pessoas, sempre substituídos. Público, turma, datas e ids ficam.
   notices: { columns: { id: 'keep', title: REDACTED, body: REDACTED, audience: 'keep', class_id: 'keep', pinned: 'keep', starts_on: 'keep', ends_on: 'keep', created_by: 'keep', created_at: 'keep', updated_at: 'keep' } },
+  // 012 (turmas e matrículas): observação é texto livre (pode citar aluno/responsável), sempre substituída. Ids, estado, fila e datas ficam.
+  class_enrollments: { columns: { id: 'keep', class_id: 'keep', student_id: 'keep', status: 'keep', waitlist_pos: 'keep', notes: ifSet('notes', REDACTED),
+    enrolled_by: 'keep', enrolled_at: 'keep', cancelled_by: 'keep', cancelled_at: 'keep', updated_at: 'keep' } },
   student_instructors: { columns: { id: 'keep', student_id: 'keep', staff_id: 'keep', since: 'keep', ended_at: 'keep', created_by: 'keep', created_at: 'keep' } },
   attendance: { columns: { lesson_id: 'keep', student_id: 'keep' } },
   techniques: { columns: { id: 'keep', name: 'scan', category: 'keep', min_belt: 'keep', difficulty: 'keep', description: 'scan', active: 'keep' } },

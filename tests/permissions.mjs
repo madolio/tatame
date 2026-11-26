@@ -30,6 +30,9 @@ const staffId = (await call(admin, 'GET', '/api/state')).body.staff.find(s => s.
 const stu = (await call(admin, 'POST', '/api/students', { name: 'Aluno Base', belt: 'azul', degrees: 1, start_date: ago(400), belt_since: ago(400), degree_since: ago(200) })).body.student;
 const stuProf = (await call(prof, 'POST', '/api/students', { name: 'Aluno Do Prof', start_date: ago(30) })).body.student;
 const cls = (await call(admin, 'POST', '/api/classes', { name: 'Turma', weekday: 1, start_time: '19:00', end_time: '20:00' })).body;
+const clsEnr = (await call(admin, 'POST', '/api/classes', { name: 'Turma Matrícula Matriz', weekday: 3, start_time: '09:00', end_time: '10:00', max_capacity: 1 })).body;
+const enrMain = (await call(admin, 'POST', `/api/classes/${clsEnr.id}/enrollments`, { student_id: stu.id })).body.enrollment;
+const enrWait = (await call(admin, 'POST', `/api/classes/${clsEnr.id}/enrollments`, { student_id: stuProf.id, allow_waitlist: true })).body.enrollment;
 const lessonAdmin = (await call(admin, 'POST', '/api/lessons', { date: ago(3), start_time: '19:00', end_time: '20:00', student_ids: [stu.id] })).body;
 const lessonProf = (await call(prof, 'POST', '/api/lessons', { date: ago(2), start_time: '19:00', end_time: '20:00', student_ids: [stu.id] })).body;
 const lessonJournal = (await call(admin, 'POST', '/api/lessons', { date: ago(4), start_time: '18:00', end_time: '19:00', student_ids: [stu.id] })).body;   // Diário de Aulas: aula do admin, nunca excluída pela matriz
@@ -101,6 +104,12 @@ const T = [
   ['POST', `/api/students/${stu.id}/promote`, { kind: 'grau', override: true }, [401, 'ok', 'ok']],
   ['DELETE', `/api/promotions/${promoByProf.id}`, null, [401, 'ok', 'skip']],
   ['DELETE', `/api/promotions/${promoByAdmin.id}`, null, [401, 403, 'skip']],
+  ['GET', '/api/classes', null, [401, 'ok', 'ok']],
+  ['GET', `/api/classes/${clsEnr.id}`, null, [401, 'ok', 'ok']],
+  ['GET', `/api/classes/${clsEnr.id}/enrollments`, null, [401, 'ok', 'ok']],
+  ['POST', `/api/classes/${clsEnr.id}/enrollments`, { student_id: stuRet.id, allow_waitlist: true }, [401, 'ok', 'skip']],
+  ['POST', `/api/classes/${clsEnr.id}/enrollments/${enrMain.id}/cancel`, {}, [401, 'ok', 'skip']],
+  ['POST', `/api/classes/${clsEnr.id}/enrollments/${enrWait.id}/promote`, {}, [401, 'skip', 'ok']],
   ['POST', '/api/classes', { name: 'Outra', weekday: 2, start_time: '07:00', end_time: '08:00' }, [401, 'ok', 'ok']],
   ['PUT', `/api/classes/${cls.id}`, { name: 'Turma', weekday: 1, start_time: '19:00', end_time: '20:00' }, [401, 'ok', 'ok']],
   ['DELETE', `/api/classes/${cls.id}`, null, [401, 403, 'ok']],

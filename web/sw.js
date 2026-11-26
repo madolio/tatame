@@ -7,8 +7,8 @@
 //  3. Sem conexão, uma navegação cai em /offline.html (o app depende da API para mostrar dados), guardada sem redirecionamento.
 // Mudou a lista de arquivos ou a lógica? Suba VERSION: os caches antigos DA EQUIPE (tatame-pwa-*) são apagados na ativação;
 // os do portal (tatame-aluno-*) são do /aluno/sw.js e ficam.
-const VERSION = 'tatame-pwa-15';   // 15: tela offline guardada sem redirecionamento (o Pages responde 308 a /offline.html); 14: atualização garantida (sw.js sem cache, demais arquivos revalidados, updateViaCache 'none'); 13: redesign da experiência de acesso e primeiro acesso (acesso.css e acesso.js)
-const SHELL = ['/', '/app.css', '/acesso.css', '/app.js', '/acesso.js', '/charts.js', '/agenda.css', '/agenda.js', '/checkin.css', '/checkin.js', '/crm.css', '/crm.js', '/estoque.css', '/estoque.js', '/graduacao.css', '/graduacao.js', '/avisos.css', '/avisos.js', '/pwa.css', '/pwa.js', '/offline.html', '/manifest.webmanifest',
+const VERSION = 'tatame-pwa-16';   // 16: módulo de Gestão de Turmas e Matrículas (turmas.css e turmas.js); 15: tela offline guardada sem redirecionamento (o Pages responde 308 a /offline.html); 14: atualização garantida (sw.js sem cache, demais arquivos revalidados, updateViaCache 'none'); 13: redesign da experiência de acesso e primeiro acesso (acesso.css e acesso.js)
+const SHELL = ['/', '/app.css', '/acesso.css', '/app.js', '/acesso.js', '/charts.js', '/agenda.css', '/agenda.js', '/checkin.css', '/checkin.js', '/crm.css', '/crm.js', '/estoque.css', '/estoque.js', '/graduacao.css', '/graduacao.js', '/avisos.css', '/avisos.js', '/turmas.css', '/turmas.js', '/pwa.css', '/pwa.js', '/offline.html', '/manifest.webmanifest',
   '/icon.svg', '/icons/icon-192.png', '/icons/icon-512.png', '/icons/apple-touch-icon.png'];
 
 // Tela offline. O Cloudflare Pages publica cada .html no endereço sem extensão e responde 308 a /offline.html

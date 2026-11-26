@@ -117,6 +117,7 @@ CREATE TABLE IF NOT EXISTS classes (
   instructor_id TEXT REFERENCES staff (id) ON DELETE SET NULL,
   active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  max_capacity INTEGER CHECK (max_capacity IS NULL OR max_capacity BETWEEN 1 AND 500),
   CHECK (end_time > start_time)
 );
 
@@ -898,5 +899,25 @@ CREATE TABLE IF NOT EXISTS notices (
   updated_at TEXT
 );
 CREATE INDEX IF NOT EXISTS notices_live ON notices (starts_on, ends_on);
+
+-- ---------- Turmas e matrículas (migração 012) ----------
+CREATE TABLE IF NOT EXISTS class_enrollments (
+  id TEXT PRIMARY KEY,
+  class_id TEXT NOT NULL REFERENCES classes (id) ON DELETE CASCADE,
+  student_id TEXT NOT NULL REFERENCES students (id) ON DELETE CASCADE,
+  status TEXT NOT NULL CHECK (status IN ('enrolled', 'waitlist', 'cancelled')),
+  waitlist_pos INTEGER CHECK (waitlist_pos IS NULL OR waitlist_pos >= 1),
+  notes TEXT CHECK (notes IS NULL OR length(trim(notes)) <= 300),
+  enrolled_by TEXT REFERENCES staff (id) ON DELETE SET NULL,
+  enrolled_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  cancelled_by TEXT REFERENCES staff (id) ON DELETE SET NULL,
+  cancelled_at TEXT,
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  CHECK ((status = 'waitlist' AND waitlist_pos IS NOT NULL) OR (status <> 'waitlist' AND waitlist_pos IS NULL)),
+  CHECK ((status = 'cancelled' AND cancelled_at IS NOT NULL) OR (status <> 'cancelled' AND cancelled_at IS NULL))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS class_enrollments_active_unique ON class_enrollments (class_id, student_id) WHERE status IN ('enrolled', 'waitlist');
+CREATE INDEX IF NOT EXISTS class_enrollments_class_status ON class_enrollments (class_id, status, waitlist_pos, enrolled_at);
+CREATE INDEX IF NOT EXISTS class_enrollments_student_status ON class_enrollments (student_id, status);
 
 INSERT OR IGNORE INTO settings (key, value) VALUES ('academy_name', NULL), ('setup_done', '0');

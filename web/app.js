@@ -215,7 +215,7 @@ function renderShell() {
 }
 let lastRoute = '';
 function renderSide(r) {
-  $$('.nav a').forEach(a => { const on = a.dataset.tab === r || (ALUNOS_ROUTES.includes(r) && a.dataset.tab === 'alunos') || (['estoque', 'produto', 'graduacao', 'grad-sistema'].includes(r) && a.dataset.tab === 'ajustes'); a.classList.toggle('on', on); if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+  $$('.nav a').forEach(a => { const on = a.dataset.tab === r || (ALUNOS_ROUTES.includes(r) && a.dataset.tab === 'alunos') || (['turmas', 'turma'].includes(r) && a.dataset.tab === 'aulas') || (['estoque', 'produto', 'graduacao', 'grad-sistema'].includes(r) && a.dataset.tab === 'ajustes'); a.classList.toggle('on', on); if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
   const due = S.dashboard.todays.filter(c => !c.lesson).length;
   $('[data-count=alunos]').textContent = S.students.filter(s => s.status === 'ativo').length;
   const dc = $('[data-count=aulas]'); dc.textContent = due || ''; dc.classList.toggle('due', due > 0); dc.title = due ? `${due} chamada${due > 1 ? 's' : ''} pendente${due > 1 ? 's' : ''} hoje` : '';
@@ -471,6 +471,8 @@ VIEWS.aluno = id => {
     body = crmStudentTasks(s, detail.crm_lead);   // CRM (web/crm.js): tarefas e histórico comercial, separados das presenças
   } else if (tab === 'evolucao') {
     body = grdStudentSection(s);   // GRD-01 (web/graduacao.js): graduação por modalidade, separada da faixa de jiu-jitsu do cadastro
+  } else if (tab === 'turmas') {
+    body = tmStudentSection(s, detail.enrollments || []);   // Turmas e matrículas (web/turmas.js)
   } else if (tab === 'materiais') {
     body = stkStudentSection(s);   // EST-01 (web/estoque.js): materiais recebidos, separados de presença, tarefas e CRM
   } else if (tab === 'portal') {
@@ -490,7 +492,7 @@ VIEWS.aluno = id => {
       <div class="stat"><div class="stat-label">Frequência</div><div class="stat-value">${n1(m.weekly_avg)}<small>aulas/sem</small></div><div class="delta ${m.at_risk ? 'down' : ''}">${m.classes_last_30d} em 30 dias · última ${ago(m.last_attendance)}</div></div>
       <div class="stat"><div class="stat-label">No sistema</div><div class="stat-value">${m.classes_total}<small>aulas</small></div><div class="delta">${n1(m.mat_hours)} h de tatame${s.imported_classes_belt ? ` · +${s.imported_classes_belt} antes` : ''}</div></div>
     </div>
-    <div class="tabs" role="tablist">${[['graduacao', 'Graduação'], ['evolucao', 'Evolução'], ['tecnicas', 'Técnicas'], ['presencas', 'Presenças'], ['acompanhamento', 'Acompanhamento'], ['materiais', 'Materiais'], ['dados', 'Dados'], ['portal', 'Portal']].map(([k, l]) => `<button data-act="detail-tab" data-id="${k}" class="${tab === k ? 'on' : ''}" role="tab" aria-selected="${tab === k}">${l}</button>`).join('')}</div>
+    <div class="tabs" role="tablist">${[['graduacao', 'Graduação'], ['evolucao', 'Evolução'], ['turmas', 'Turmas'], ['tecnicas', 'Técnicas'], ['presencas', 'Presenças'], ['acompanhamento', 'Acompanhamento'], ['materiais', 'Materiais'], ['dados', 'Dados'], ['portal', 'Portal']].map(([k, l]) => `<button data-act="detail-tab" data-id="${k}" class="${tab === k ? 'on' : ''}" role="tab" aria-selected="${tab === k}">${l}</button>`).join('')}</div>
     <div class="tab-body">${body}</div>`,
     after() {
       if (tab === 'presencas') Charts.bars($('#ch-stu'), weekly.map(w => ({ label: sd(w.week), value: w.count, tip: `<b>${w.count} aula${w.count === 1 ? '' : 's'}</b> · semana de ${sd(w.week)}` })), { empty: 'Ainda sem presenças' });
@@ -615,14 +617,15 @@ VIEWS.aulas = () => {
     const wdToday = pd(S.today).getDay(), now = nowMin();
     const todayCls = S.classes.filter(c => c.active && c.weekday === wdToday).sort((a, b) => a.start_time.localeCompare(b.start_time));
     const live = todayCls.find(c => now >= hm(c.start_time) && now < hm(c.end_time)), soon = !live && todayCls.find(c => now < hm(c.start_time));
-    body = S.classes.length ? `<div class="week">${[1, 2, 3, 4, 5, 6, 0].map(w => {
+    body = `<div class="card tight tm-banner"><div><b class="small">Turmas, vagas e matrículas</b><div class="muted xs">Gerencie capacidade máxima, alunos matriculados e lista de espera por turma.</div></div><a class="btn ghost sm" href="#turmas">${I('users', 14)} Gerenciar turmas →</a></div>` + (S.classes.length ? `<div class="week">${[1, 2, 3, 4, 5, 6, 0].map(w => {
       const arr = S.classes.filter(c => c.weekday === w).sort((a, b) => a.start_time.localeCompare(b.start_time));
       return `<div class="wcol ${arr.length ? '' : 'none'} ${w === wdToday ? 'today' : ''}"><div class="wcol-h">${cap(WD[w])}${w === wdToday ? '<span class="tag accent">hoje</span>' : ''}</div>
-        ${arr.map(c => { const hl = c === live ? 'agora' : c === soon ? 'próxima' : ''; return `<button class="cls ${c.active ? '' : 'off'} ${hl ? 'now' : ''}" data-act="class-edit" data-id="${c.id}"><span class="cls-t num">${c.start_time}–${c.end_time}${hl ? ` <em>${hl}</em>` : ''}</span><b>${esc(c.name)}</b>
+        ${arr.map(c => { const hl = c === live ? 'agora' : c === soon ? 'próxima' : ''; const capTxt = c.max_capacity != null ? `${c.enrolled_count || 0}/${c.max_capacity} vagas${c.waitlist_count ? ` · ${c.waitlist_count} esp.` : ''}` : (c.enrolled_count ? `${c.enrolled_count} matriculados` : ''); return `<button class="cls ${c.active ? '' : 'off'} ${hl ? 'now' : ''}" data-act="class-edit" data-id="${c.id}"><span class="cls-t num">${c.start_time}–${c.end_time}${hl ? ` <em>${hl}</em>` : ''}</span><b>${esc(c.name)}</b>
           <span class="muted xs">${classMeta(c)}${c.active ? '' : ' · desativado'}</span>
+          ${capTxt ? `<span class="xs" style="color:${c.is_full ? 'var(--bad)' : 'var(--accent-fg)'}">${capTxt}</span>` : ''}
           <span class="cls-occ"><b class="num">${occ[c.id] ? n1(occ[c.id].avg) : '–'}</b> <span class="muted xs">alunos/aula</span></span></button>`; }).join('') || '<span class="wcol-none">Sem aula</span>'}</div>`;
     }).join('')}</div>`
-      : '<div class="card empty"><b>Nenhum horário cadastrado</b>Cadastre a grade da academia (dia, horário, nível). A chamada já vem preenchida com a turma certa.</div>';
+      : '<div class="card empty"><b>Nenhum horário cadastrado</b>Cadastre a grade da academia (dia, horário, nível). A chamada já vem preenchida com a turma certa.</div>');
   }
   return {
     html: `<div class="top"><div><h1>Agenda</h1><div class="sub">Aulas da semana, chamada e horários</div></div>
@@ -648,12 +651,13 @@ function renderLesson() {
   const L = S.ui.lesson, o = $('#overlay');
   const scroll = $('#lesson-screen') ? $('#lesson-screen').scrollTop : 0;
   const norm = s => (s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
-  // Quem costuma vir nesse horário aparece primeiro.
-  const freq = {};
-  if (L.class_id && lessonsCache) for (const l of lessonsCache.filter(x => x.class_id === L.class_id)) freq[l.id] = 1;
+  // Matriculados na turma aparecem primeiro na chamada (e podem ser marcados com 1 toque).
+  const curCls = L.class_id ? clsById(L.class_id) : null;
+  const enrolledSet = new Set(curCls && Array.isArray(curCls.enrolled_ids) ? curCls.enrolled_ids : []);
+  const activeEnrolledCount = S.students.filter(s => s.status === 'ativo' && enrolledSet.has(s.id)).length;
   const pool = S.students.filter(s => s.status === 'ativo' || L.student_ids.has(s.id))
     .filter(s => !L.q || norm(s.name).includes(norm(L.q)) || norm(s.nickname).includes(norm(L.q)))
-    .sort((a, b) => (L.student_ids.has(b.id) - L.student_ids.has(a.id)) || (b.metrics.weekly_avg - a.metrics.weekly_avg) || a.name.localeCompare(b.name));
+    .sort((a, b) => (L.student_ids.has(b.id) - L.student_ids.has(a.id)) || (enrolledSet.has(b.id) - enrolledSet.has(a.id)) || (b.metrics.weekly_avg - a.metrics.weekly_avg) || a.name.localeCompare(b.name));
   const techs = S.techniques.filter(t => t.active && (!L.tq || norm(t.name).includes(norm(L.tq)) || norm(t.category).includes(norm(L.tq))));
   o.innerHTML = `<div class="full-screen" id="lesson-screen"><div class="app">
     <div class="top"><button class="icon-btn" data-act="lesson-close" aria-label="Fechar">${I('left', 18)}</button><h1 style="font-size:20px">${L.id ? (canUndo(L.created_by, L.created_at) ? 'Editar chamada' : 'Chamada (só leitura)') : 'Chamada'}</h1>
@@ -667,10 +671,11 @@ function renderLesson() {
       <label class="field full"><span>Tema da aula</span><input class="input" id="ls-title" maxlength="120" value="${esc(L.title || '')}" placeholder="Ex.: passagem de guarda aberta"></label>
     </div>
     <div class="section-title"><h2>Presença</h2><span class="tag accent" id="att-count">${L.student_ids.size} presente${L.student_ids.size === 1 ? '' : 's'}</span></div>
+    ${activeEnrolledCount ? `<div class="ls-enr-bar"><span class="muted xs">${activeEnrolledCount} matriculado${activeEnrolledCount === 1 ? '' : 's'} nesta turma</span><button type="button" class="btn ghost sm" data-act="att-mark-enrolled">${I('check', 14)} Marcar matriculados</button></div>` : ''}
     <label class="field full row" id="ls-roll-row" style="gap:8px;margin-bottom:8px;${L.student_ids.size ? 'display:none' : ''}"><input type="checkbox" id="ls-roll" ${L.roll_called === 1 ? 'checked' : ''}> <span style="margin:0">Chamada feita: ninguém compareceu${L.id && L.roll_called == null ? ' <span class="muted xs">(chamada ainda não registrada)</span>' : ''}</span></label>
     <input class="input" id="ls-q" placeholder="Buscar aluno" value="${esc(L.q)}" style="margin-bottom:8px">
     <div class="list" id="att-list">${pool.map(s => `<button class="att ${L.student_ids.has(s.id) ? 'on' : ''}" data-act="att-toggle" data-id="${s.id}" aria-pressed="${L.student_ids.has(s.id)}">
-      <span class="box">${I('check', 15)}</span><div class="grow"><b class="small">${esc(s.name)}</b><div class="row" style="gap:6px;margin-top:3px">${belt(s.belt, s.degrees)}<span class="muted xs">${n1(s.metrics.weekly_avg)}/sem</span></div></div></button>`).join('') || '<div class="empty">Nenhum aluno ativo encontrado. Cadastre alunos primeiro.</div>'}</div>
+      <span class="box">${I('check', 15)}</span><div class="grow"><b class="small">${esc(s.name)}</b><div class="row" style="gap:6px;margin-top:3px;flex-wrap:wrap">${belt(s.belt, s.degrees)}${enrolledSet.has(s.id) ? '<span class="tag accent">Matriculado</span>' : ''}<span class="muted xs">${n1(s.metrics.weekly_avg)}/sem</span></div></div></button>`).join('') || '<div class="empty">Nenhum aluno ativo encontrado. Cadastre alunos primeiro.</div>'}</div>
     <div class="section-title"><h2>Técnicas passadas</h2><span class="tag">${L.technique_ids.size}</span></div>
     ${L.technique_ids.size ? `<div class="chips" style="flex-wrap:wrap;margin-bottom:10px">${[...L.technique_ids].map(id => techById(id)).filter(Boolean).map(t => `<button class="chip on" data-act="tech-toggle" data-id="${t.id}">${esc(t.name)} ${I('x', 12)}</button>`).join('')}</div>` : ''}
     <input class="input" id="ls-tq" placeholder="Buscar técnica ou categoria" value="${esc(L.tq)}" style="margin-bottom:8px">
@@ -701,30 +706,64 @@ async function saveLesson(btn) {
 }
 
 function openClass(id) {
-  const c = id ? clsById(id) : { weekday: 1, start_time: '19:00', end_time: '20:30', level: 'todos', modality: 'gi', active: 1 };
-  const w = sheet(`${sheetHead(id ? 'Editar horário' : 'Novo horário')}<form id="cls" class="form-grid" novalidate>
+  const c = id ? clsById(id) : { weekday: 1, start_time: '19:00', end_time: '20:30', level: 'todos', modality: 'gi', active: 1, max_capacity: null };
+  const curDur = (c.start_time && c.end_time && c.end_time > c.start_time) ? hm(c.end_time) - hm(c.start_time) : 90;
+  const durOpts = [...new Set([30, 45, 60, 75, 90, 120, curDur])].filter(n => n >= 15 && n <= 360).sort((a, b) => a - b);
+  const w = sheet(`${sheetHead(id ? 'Editar turma' : 'Nova turma')}<form id="cls" class="form-grid" novalidate>
     <label class="field full"><span>Nome da turma</span><input class="input" name="name" maxlength="60" value="${esc(c.name || '')}" placeholder="Ex.: Fundamentos, Avançada, Kids" autofocus required></label>
     <label class="field"><span>Dia da semana</span><select class="input" name="weekday">${[1, 2, 3, 4, 5, 6, 0].map(d => `<option value="${d}" ${+c.weekday === d ? 'selected' : ''}>${cap(WD[d])}</option>`).join('')}</select></label>
     <label class="field"><span>Nível</span><select class="input" name="level">${Object.entries(LEVEL).map(([k, l]) => `<option value="${k}" ${c.level === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
     <label class="field"><span>Início</span><input class="input" type="time" name="start_time" value="${c.start_time}" required></label>
     <label class="field"><span>Fim</span><input class="input" type="time" name="end_time" value="${c.end_time}" required></label>
+    <label class="field"><span>Duração</span><select class="input" name="duration_preset">${durOpts.map(n => `<option value="${n}" ${n === curDur ? 'selected' : ''}>${dur(n)}</option>`).join('')}<option value="">Personalizado</option></select></label>
+    <label class="field"><span>Capacidade máxima</span><input class="input" type="number" name="max_capacity" min="1" max="500" inputmode="numeric" value="${c.max_capacity ?? ''}" placeholder="Sem limite"></label>
     <label class="field"><span>Modalidade</span><select class="input" name="modality">${Object.entries(MOD).map(([k, l]) => `<option value="${k}" ${c.modality === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
     <label class="field"><span>Professor</span><select class="input" name="instructor_id"><option value="">–</option>${S.staff.filter(s => s.active).map(s => `<option value="${s.id}" ${c.instructor_id === s.id ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label>
-    ${id ? `<label class="field full row" style="gap:8px"><input type="checkbox" name="active" ${c.active ? 'checked' : ''}> <span style="margin:0">Horário ativo</span></label>` : ''}
+    ${!id ? `<div class="field full"><span>Repetir em outros dias (opcional)</span><div class="tm-days">${[1, 2, 3, 4, 5, 6, 0].map(d => `<label class="tm-day-chk"><input type="checkbox" name="extra_days" value="${d}"><span>${WDS[d]}</span></label>`).join('')}</div></div>` : ''}
+    ${id ? `<label class="field full row" style="gap:8px"><input type="checkbox" name="active" ${c.active ? 'checked' : ''}> <span style="margin:0">Turma ativa</span></label>` : ''}
+    ${id ? `<a class="btn ghost full" href="#turma/${id}">${I('users', 15)} Matrículas e lista de espera (${c.enrolled_count || 0}${c.max_capacity != null ? `/${c.max_capacity}` : ''}) →</a>` : ''}
     <div class="err full" id="cls-err"></div>
     ${id && isAdmin() ? `<button type="button" class="btn danger" id="cls-del">${I('trash', 15)} Excluir</button>` : ''}<button class="btn ${id && isAdmin() ? '' : 'full'}">Salvar</button></form>`);
-  $('#cls', w).onsubmit = async e => {
+  const f = $('#cls', w);
+  const syncEndFromDur = () => {
+    const mins = +f.duration_preset.value;
+    if (!mins || !f.start_time.value) return;
+    const endM = hm(f.start_time.value) + mins;
+    if (endM <= 23 * 60 + 59) f.end_time.value = `${String(Math.floor(endM / 60)).padStart(2, '0')}:${String(endM % 60).padStart(2, '0')}`;
+  };
+  const syncDurFromEnd = () => {
+    if (!f.start_time.value || !f.end_time.value || f.end_time.value <= f.start_time.value) return;
+    const mins = hm(f.end_time.value) - hm(f.start_time.value);
+    f.duration_preset.value = [...f.duration_preset.options].some(o => +o.value === mins) ? String(mins) : '';
+  };
+  f.duration_preset.onchange = syncEndFromDur;
+  f.start_time.onchange = () => { if (f.duration_preset.value) syncEndFromDur(); else syncDurFromEnd(); };
+  f.end_time.onchange = syncDurFromEnd;
+  f.onsubmit = async e => {
     e.preventDefault();
     const b = formObj(e.target); b.weekday = +b.weekday; b.active = id ? !!e.target.active.checked : true;
+    delete b.duration_preset; delete b.extra_days;
+    b.max_capacity = b.max_capacity === '' || b.max_capacity == null ? null : Number(b.max_capacity);
     if (String(b.name).trim().length < 2) return $('#cls-err', w).textContent = 'Informe o nome da turma.';
     if (!b.start_time || !b.end_time || b.end_time <= b.start_time) return $('#cls-err', w).textContent = 'O fim precisa ser depois do início.';
-    const r = await busy(e.target.querySelector('button:not([type=button])'), () => id ? api('PUT', '/api/classes/' + id, b) : api('POST', '/api/classes', b), 'Horário salvo.');
-    if (!r) return; closeSheet(); await refresh(); render();
+    if (b.max_capacity !== null && (!Number.isInteger(b.max_capacity) || b.max_capacity < 1 || b.max_capacity > 500)) return $('#cls-err', w).textContent = 'Capacidade deve ser entre 1 e 500.';
+    const extraDays = !id ? [...f.querySelectorAll('input[name=extra_days]:checked')].map(x => +x.value).filter(d => d !== b.weekday) : [];
+    const days = [b.weekday, ...new Set(extraDays)];
+    const btn = e.target.querySelector('button:not([type=button])');
+    const r = await busy(btn, async () => {
+      if (id) return api('PUT', '/api/classes/' + id, b);
+      let last = null;
+      for (const wd of days) last = await api('POST', '/api/classes', { ...b, weekday: wd });
+      return last;
+    }, days.length > 1 ? `${days.length} turmas salvas.` : 'Horário salvo.');
+    if (!r) return;
+    if (typeof TM !== 'undefined') { TM.list = null; TM.detail = null; }
+    closeSheet(); await refresh(); render();
   };
   if (id && isAdmin()) $('#cls-del', w).onclick = async () => {
     w._onClose = null;
     if (!(await confirmBox('Excluir horário?', 'As aulas já registradas continuam no histórico como aulas avulsas. Para só pausar, desative.', 'Excluir'))) return;
-    await busy(null, async () => { await api('DELETE', '/api/classes/' + id); await refresh(); render(); }, 'Horário excluído.');
+    await busy(null, async () => { await api('DELETE', '/api/classes/' + id); if (typeof TM !== 'undefined') { TM.list = null; TM.detail = null; } if (route()[0] === 'turma' && route()[1] === id) location.hash = '#turmas'; await refresh(); render(); }, 'Horário excluído.');
   };
 }
 
@@ -799,6 +838,7 @@ VIEWS.ajustes = () => {
   return {
     html: `<div class="top"><div><h1>Ajustes</h1><div class="sub">${esc(S.me.name)} · ${S.me.role === 'admin' ? 'Administrador' : 'Professor'}</div></div><button class="icon-btn" data-act="logout" aria-label="Sair">${I('logout', 18)}</button></div>
     ${adm ? `<form id="acad" class="card row" novalidate><label class="field grow"><span>Nome da academia</span><input class="input" name="academy_name" maxlength="80" value="${esc(S.settings.academy_name || '')}"></label><button class="btn" style="align-self:flex-end">Salvar</button></form>` : ''}
+    <a class="card row stk-entry tm-entry" href="#turmas">${I('users', 20)}<span class="grow"><b>Turmas e matrículas</b><span class="muted xs" style="display:block">Capacidade máxima, vagas disponíveis, alunos matriculados e lista de espera</span></span>${I('right', 16)}</a>
     <a class="card row stk-entry" href="#estoque">${I('book', 20)}<span class="grow"><b>Produtos e estoque</b><span class="muted xs" style="display:block">Quimonos, faixas e materiais: saldos, entradas, saídas e entregas aos alunos</span></span>${I('right', 16)}</a>
     <a class="card row stk-entry grd-entry" href="#graduacao">${I('medal', 20)}<span class="grow"><b>Graduação por modalidade</b><span class="muted xs" style="display:block">Sistemas de faixas de cada modalidade, promoções, avaliações técnicas e indicadores</span></span>${I('right', 16)}</a>
     <div class="section-title"><h2>Critérios de graduação</h2>${adm ? '' : '<span class="muted xs">só o administrador edita</span>'}</div>
@@ -1214,6 +1254,13 @@ const ACT = {
     const n = L.student_ids.size; $('#ls-roll-row').style.display = n ? 'none' : ''; $('#att-count').textContent = `${n} presente${n === 1 ? '' : 's'}`;
     const save = $('[data-act=lesson-save]'); if (save) save.innerHTML = `${I('check', 16)} Salvar chamada (${n})`;
   },
+  'att-mark-enrolled': () => {
+    const L = S.ui.lesson, c = L && L.class_id ? clsById(L.class_id) : null;
+    if (!L || !c || !Array.isArray(c.enrolled_ids)) return;
+    const activeIds = new Set(S.students.filter(s => s.status === 'ativo').map(s => s.id));
+    for (const sid of c.enrolled_ids) if (activeIds.has(sid)) L.student_ids.add(sid);
+    renderLesson();
+  },
   'tech-toggle': el => { const L = S.ui.lesson, id = +el.dataset.id; if (L.technique_ids.has(id)) L.technique_ids.delete(id); else L.technique_ids.add(id); renderLesson(); },
   'class-edit': el => openClass(el.dataset.id),
   'tech-cat': el => { S.ui.techCat = el.dataset.id; render(); },
@@ -1237,6 +1284,7 @@ window.addEventListener('hashchange', () => {
   crmOnNav();   // CRM-05: tarefas voltam do servidor ao trocar de tela (web/crm.js)
   stkOnNav();   // EST-01: produto e materiais voltam do servidor (web/estoque.js)
   grdOnNav();   // GRD-01: a evolução do aluno volta do servidor (web/graduacao.js)
+  tmOnNav();    // Turmas e matrículas (web/turmas.js)
   const [r, id] = route();
   if (r === 'aluno' && (!detail || detail.student.id !== id)) { S.ui.detailTab = 'graduacao'; detail = null; }
   if (r === 'aulas') lessonsCache = null;
