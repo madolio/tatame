@@ -251,6 +251,18 @@ console.log('-- anonimização da cópia --');
     && (() => { try { db.exec('DELETE FROM fin_payments'); return false; } catch (e) { return /pagamento_imutavel/.test(e.message); } })(), 'gatilhos de imutabilidade recriados na cópia');
   db.close(); }
 
+console.log('-- roteiro de fumaça do D1 de homologação (db/homologacao) --');
+{ // O mesmo script que será rodado no D1 real: aqui, no SQLite local, sobre o schema.sql, e precisa terminar com ok = 1.
+  const S = academy(), sql = readFileSync(P('../db/homologacao/financeiro_d1_smoke.sql'), 'utf8');
+  // Instrução = linhas até a que termina em ponto e vírgula; comentários (-- ...) são descartados.
+  const stmts = []; let cur = [];
+  for (const line of sql.split(/\r?\n/)) { if (/^\s*--/.test(line)) continue; cur.push(line); if (/;\s*$/.test(line)) { stmts.push(cur.join('\n').trim()); cur = []; } }
+  let row = null, err = null;
+  try { for (const s of stmts) { if (/^select/i.test(s)) row = S.raw.prepare(s).get(); else S.raw.exec(s); } } catch (e) { err = e.message; }
+  ok(!err && row && row.ok === 1 && row.c_idempotente === 1 && row.c_changes_condiciona_historico === 1 && row.c_gatilho_soma === 1 && row.c_gatilho_estorno === 1 && row.c_saldo_consistente === 1,
+    'fumaça do D1: idempotência, changes() e gatilhos de pagamento/estorno' + (err ? ' (' + err + ')' : ''));
+}
+
 console.log('-- sem a migração 013 --');
 const B = academy();
 B.raw.exec(readFileSync(P('../db/rollbacks/013_financeiro.down.sql'), 'utf8'));

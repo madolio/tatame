@@ -79,4 +79,5 @@ Situação da cobrança (derivada, nunca gravada): cancelada, paga, vencida (inc
 - Envio de cobrança/recibo por WhatsApp ou e-mail.
 - Integração com gateway (Pix/boleto/cartão), conciliação bancária e emissão de nota fiscal.
 - Pró-rata na entrada no meio do mês e reajuste agendado.
-- Ensaio em D1 real (só testado em `node:sqlite`; o uso de `changes()` encadeado no batch deve ser conferido no D1 antes da produção).
+- Ensaio em D1 real (só testado em `node:sqlite`; o `workerd` não roda nesta máquina). Roteiro pronto em `db/homologacao/financeiro_d1_smoke.sql` e `docs/financeiro-consolidacao.md` §3; só com autorização.
+- Consolidação: a migração 013 conflita em número com `013_eventos_campeonatos` (proposta: Financeiro → 014) e o Portal do Aluno ainda não mostra mensalidades e recibos. Plano em `docs/financeiro-consolidacao.md` §2 e §4.
