@@ -532,7 +532,7 @@
         <div class="who">${many ? `<label class="who-chip"><span class="avatar">${esc(initials(student.name))}</span><span class="nm">${esc(student.name)}</span><span class="caret">▼</span>
             <select id="pick" aria-label="Escolher aluno">${S.me.students.map(s => `<option value="${esc(s.id)}" ${s.id === student.id ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label>`
           : `<div class="who-chip"><span class="avatar">${esc(initials(student.name))}</span><span class="nm">${esc(student.name)}</span></div>`}</div></header>
-      <nav class="nav${navFor(S.me).length > 6 ? ' many' : ''}" aria-label="Seções" style="grid-template-columns:repeat(${navFor(S.me).length},1fr)"><div class="side-brand brand"><span class="mark" aria-hidden="true">T</span><div><b>Tatame</b><small>${esc(S.academy || 'Portal do Aluno')}</small></div></div>
+      <nav class="nav${navFor(S.me).length > 6 ? ' many' : ''}" aria-label="Seções" style="grid-template-columns:repeat(${navFor(S.me).length},minmax(0,1fr))"><div class="side-brand brand"><span class="mark" aria-hidden="true">T</span><div><b>Tatame</b><small>${esc(S.academy || 'Portal do Aluno')}</small></div></div>
         ${navFor(S.me).map(k => `<a href="#/${k}" ${k === r ? 'aria-current="page"' : ''}>${ICON[k]}<span>${VIEWS[k].label}</span></a>`).join('')}</nav>
       <main class="view${v.wide ? ' wide' : ''}" id="main"><div class="view-head"><h1>${v.title(ctx)}</h1><p>${v.sub(ctx)}</p></div>${noticeHtml()}<div id="view-body"><div class="skeleton"></div><div class="skeleton"></div></div></main></div>`;
     const pick = $('#pick');

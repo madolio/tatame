@@ -201,6 +201,10 @@ main.view { padding: 20px 16px 28px; max-width: 760px; margin: 0 auto; }
 .day-dt { color: var(--muted); font-size: 13px; }
 .day-empty { color: var(--muted); font-size: 13.5px; padding: 2px 0; }
 .slots { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+/* Listas de uma coluna com texto da academia (nome de aula, aviso, diário): a coluna pode encolher até a tela.
+   Com o 1fr implícito, um nome de aula longo em uma linha só (nowrap + reticências) virava a largura mínima da coluna e
+   alargava a página inteira no celular (Agenda com 627px numa tela de 390px, barra inferior junto). */
+.rows, .stack, .lessons, .week, .slots, .crits, .notes, .j-list, .j-moves, .notices .notice-list { grid-template-columns: minmax(0, 1fr); }
 .slot { display: flex; align-items: center; gap: 12px; padding: 10px; border-radius: 10px; background: var(--surface-2); border-left: 3px solid var(--line-2); }
 .slot.st-done { border-left-color: var(--text-2); }
 .slot.st-off { opacity: .62; background: transparent; border: 1px dashed var(--line-2); border-left-width: 3px; }

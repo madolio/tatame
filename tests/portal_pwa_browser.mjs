@@ -70,6 +70,9 @@ if (CHECKIN_OPEN) for (const name of ['Treino da manhã', 'Treino livre']) {
   DB.raw.prepare('UPDATE classes SET created_at = ? WHERE id = ?').run(TODAY + 'T03:00:00.000Z', id);
 }
 const pend = [];
+// Aula com nome longo em outro dia da semana: na Agenda do Portal ele fica numa linha só (com reticências) e já alargou a
+// página inteira no celular (627px numa tela de 390px). A navegação abaixo confere que não há rolagem lateral.
+await api('POST', '/api/classes', { name: 'Treino livre e revisão de técnicas de guarda (demonstração)', weekday: (WD + 1) % 7, start_time: '20:00', end_time: '21:30', level: 'todos' });
 
 const browser = await chromium.launch({ executablePath: process.env.TATAME_CHROME });
 const IPHONE_UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1';
