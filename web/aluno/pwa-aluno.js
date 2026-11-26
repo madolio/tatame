@@ -239,7 +239,7 @@
     // endereço (#/…): a recarga volta para a mesma tela, ainda conectado.
     let reloading = false;
     navigator.serviceWorker.addEventListener('controllerchange', () => { if (!updating || reloading) return; reloading = true; location.reload(); });
-    const start = () => navigator.serviceWorker.register('/aluno/sw.js', { scope: '/aluno/' }).then(reg => {
+    const start = () => navigator.serviceWorker.register('/aluno/sw.js', { scope: '/aluno/', updateViaCache: 'none' }).then(reg => {
       offerUpdate(reg);
       reg.addEventListener('updatefound', () => {
         const w = reg.installing; if (!w) return;

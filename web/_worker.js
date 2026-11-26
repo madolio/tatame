@@ -4743,6 +4743,22 @@ async function route(req, env, url, ctx) {
   throw new HttpError(404, 'Rota não encontrada.');
 }
 
+// Cache dos arquivos estáticos (o app não tem build nem hash no nome dos arquivos): depois de uma publicação, o celular tem de
+// pegar a versão nova na próxima abertura, sem ficar preso a arquivo antigo.
+//  - /sw.js e /aluno/sw.js: nunca guardados (no-store). São minúsculos e são eles que disparam a atualização do app instalado.
+//  - HTML, JS, CSS, manifest e JSON: no-cache = o navegador pode guardar, mas confere com o servidor a cada uso (ETag -> 304 sem
+//    reenviar o corpo quando nada mudou). Custo: uma requisição condicional leve por arquivo.
+//  - Imagens, ícones e o resto: ficam com o cabeçalho do Pages (não há por que revalidar ícone a cada abertura).
+// Só respostas de sucesso; erros e redirecionamentos seguem como o Pages entrega.
+const SW_PATHS = new Set(['/sw.js', '/aluno/sw.js']);
+function assetCacheControl(pathname, contentType = '') {
+  if (SW_PATHS.has(pathname)) return 'no-cache, no-store, must-revalidate';
+  const ct = String(contentType).toLowerCase();
+  if (pathname.endsWith('/') || /\.(html|js|mjs|css|webmanifest|json)$/i.test(pathname)
+    || /^(text\/html|text\/css|application\/(javascript|json|manifest\+json)|text\/javascript)\b/.test(ct)) return 'no-cache';
+  return null;
+}
+
 export default {
   async fetch(req, env) {
     const url = new URL(req.url);
@@ -4752,6 +4768,8 @@ export default {
       const res = await env.ASSETS.fetch(req);
       const h = new Headers(res.headers);
       for (const [k, v] of Object.entries(SECURITY_HEADERS)) h.set(k, v);
+      const cc = (res.status === 200 || res.status === 304) ? assetCacheControl(url.pathname, res.headers.get('content-type')) : null;
+      if (cc) h.set('cache-control', cc);
       return new Response(res.body, { status: res.status, statusText: res.statusText, headers: h });
     }
     try {

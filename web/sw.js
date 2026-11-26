@@ -7,7 +7,7 @@
 //  3. Sem conexão, uma navegação cai em /offline.html (o app depende da API para mostrar dados).
 // Mudou a lista de arquivos ou a lógica? Suba VERSION: os caches antigos DA EQUIPE (tatame-pwa-*) são apagados na ativação;
 // os do portal (tatame-aluno-*) são do /aluno/sw.js e ficam.
-const VERSION = 'tatame-pwa-13';   // 13: redesign da experiência de acesso e primeiro acesso (acesso.css e acesso.js)
+const VERSION = 'tatame-pwa-14';   // 14: atualização garantida (sw.js sem cache, demais arquivos revalidados, updateViaCache 'none'); 13: redesign da experiência de acesso e primeiro acesso (acesso.css e acesso.js)
 const SHELL = ['/', '/app.css', '/acesso.css', '/app.js', '/acesso.js', '/charts.js', '/agenda.css', '/agenda.js', '/checkin.css', '/checkin.js', '/crm.css', '/crm.js', '/estoque.css', '/estoque.js', '/graduacao.css', '/graduacao.js', '/avisos.css', '/avisos.js', '/pwa.css', '/pwa.js', '/offline.html', '/manifest.webmanifest',
   '/icon.svg', '/icons/icon-192.png', '/icons/icon-512.png', '/icons/apple-touch-icon.png'];
 

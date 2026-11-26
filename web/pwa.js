@@ -111,7 +111,7 @@
     let reloading = false;
     navigator.serviceWorker.addEventListener('controllerchange', () => { if (!updating || reloading) return; reloading = true; location.reload(); });
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('/sw.js').then(reg => {
+      navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).then(reg => {
         offerUpdate(reg);
         reg.addEventListener('updatefound', () => {
           const w = reg.installing; if (!w) return;

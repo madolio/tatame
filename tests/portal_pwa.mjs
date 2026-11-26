@@ -48,7 +48,8 @@ ok(/fetch\('\/aluno\/\?pa-probe=1', \{ cache: 'no-store', credentials: 'omit' \}
 ok(/hasArea\(it\.area\)/.test(pa) && /\^\[a-z\]\{2,24\}\$/.test(pa), 'abertura direta: só nome de área simples e só se o portal mostrar o link (sem tela paralela)');
 ok(/req\.method !== 'GET'\) return;/.test(sw), 'SW do portal ignora POST (entrar, ativar, senha)');
 ok(!/cache\.put|\.put\(/.test(sw), 'SW do portal nunca guarda o que passa pela rede (só o pré-cache da tela offline)');
-ok(/register\('\/aluno\/sw\.js', \{ scope: '\/aluno\/' \}\)/.test(read('aluno/pwa-aluno.js')), 'registro com escopo /aluno/');
+ok(/register\('\/aluno\/sw\.js', \{ scope: '\/aluno\/', updateViaCache: 'none' \}\)/.test(read('aluno/pwa-aluno.js')), 'registro com escopo /aluno/ e updateViaCache none (o sw.js nunca vem do cache HTTP)');
+ok(/register\('\/sw\.js', \{ updateViaCache: 'none' \}\)/.test(read('pwa.js')), 'SW da equipe registrado com updateViaCache none');
 ok(/startsWith\('\/aluno\/'\)\) return;/.test(root), 'SW da equipe não intercepta o portal');
 ok(/startsWith\('tatame-pwa-'\)/.test(root) && /startsWith\('tatame-aluno-'\)/.test(sw), 'cada SW apaga só os próprios caches');
 ok(/startsWith\('\/api\/'\)\) return;/.test(root), 'SW da equipe continua sem tocar em /api/');
