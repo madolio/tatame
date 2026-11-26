@@ -82,8 +82,14 @@ iex "$W pages project create tatame-preview --production-branch main"
 # 5. [ALTERA REMOTO: preview] primeira publicação (do commit, não da pasta)
 npm run preview:deploy -- --commit integracao-p3-3-acesso
 # 6. [PAINEL/DNS] Pages › tatame-preview › Custom domains › preview.tatame.com.br (aguardar "Active")
-# 7. [ALTERA REMOTO: preview] primeiro acesso: gera o código e cria a academia de teste em https://preview.tatame.com.br
-node tools\db.mjs setup-code --env preview
+# 7. [ALTERA REMOTO: preview] primeiro acesso + academia fictícia completa, só pela API (tools/preview-seed.mjs):
+node tools\db.mjs setup-code --env preview                                    # mostra o código de ativação
+npm run preview:seed -- --setup-code <código>                                 # cria e popula; mostra a senha UMA vez
+#    Recusa qualquer endereço que não seja o do preview e qualquer banco que já tenha academia (nunca duplica nem altera
+#    dados). Cria: academia "Academia Preview (dados fictícios)", administrador, professora, 70 técnicas, 4 turmas (duas
+#    hoje), 12 alunos, 4 semanas de aulas com presença, CRM (5 interessados, tarefas), estoque com uma entrega, graduação
+#    por modalidade (3 trajetórias, 1 avaliação agendada), um aviso e a conta do Portal aluno@preview.tatame.invalid.
+#    Contas: admin@ / professor@ / aluno@preview.tatame.invalid, todas com a senha mostrada (ou TATAME_PREVIEW_PASSWORD).
 ```
 
 ### 3.4 Prova de que o preview publicado funciona (não basta o deploy passar)

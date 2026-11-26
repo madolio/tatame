@@ -76,7 +76,9 @@ Commits da RC sobre `integracao-p3-3`:
 |---|---|
 | `npm test` (47 suítes) | exit 0, 3.106 verificações |
 | `npm run test:producao-compat` | OK (004–011 aditivas; código antigo funciona no banco novo; código novo **quebra** sem as migrações) |
-| `npm run test:preview` (`preview_deploy` + `preview_flag`) | OK |
+| `npm run test:preview` (`preview_deploy` + `preview_seed` + `preview_flag`) | OK (26/11) |
+| `e2e_checkin` às 09:5x de 26/11 (antes das 19:00) | OK, 22/22: a falha do dia 25 era só o horário |
+| `student_delete.mjs` antes das 12:05 | falhava (interação com hora de hoje no futuro); corrigido em `7e2b801` (ontem às 10:00) |
 | E2E: acesso, exclusão segura, principal, Portal, Portal no celular, PWA da equipe e do Portal, CRM (6), estoque, graduação, diário, check-in do Portal, mural | todos OK |
 | `e2e_checkin` | falha depois das 20:00 (asserção "aula das 19:00"); **falha igual na baseline `e7aedad`**: fragilidade antiga do teste, dependente do relógio, não regressão. Rode antes das 19:00 ou ignore esse passo |
 
@@ -112,7 +114,9 @@ Falta (cada item precisa de autorização do usuário):
 6. Painel: domínio `preview.tatame.com.br` no projeto. A zona `tatame.com.br` usa o DNS da Cloudflare
    (`eve`/`watson.ns.cloudflare.com`); confirmar se está nesta conta (senão, CNAME `preview` → `tatame-preview.pages.dev` na
    conta dona da zona). O domínio raiz aponta para outra hospedagem e não deve ser tocado.
-7. `node tools/db.mjs setup-code --env preview` e criar a academia de teste em `https://preview.tatame.com.br`.
+7. `node tools/db.mjs setup-code --env preview` e `npm run preview:seed -- --setup-code <código>`: academia fictícia completa
+   pela API (equipe, turmas, técnicas, alunos, aulas, CRM, estoque, graduação, mural e conta do Portal), testada em
+   `tests/preview_seed.mjs` e conferida visualmente no celular (26/11). Mostra a senha das contas fictícias uma vez.
 8. Provar o publicado (`docs/lancamento.md` §3.4): `/api/status`, `/preview-version.json` = commit, `check --env preview`,
    roteiro no celular, e `https://tatame-2rx.pages.dev` inalterado.
 
