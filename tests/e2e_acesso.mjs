@@ -47,6 +47,11 @@ const A = mkEnv();
 const C1 = await context(A); const p = C1.page;
 await step('primeiro acesso: criação da academia com o código de ativação e entrada no app', async () => {
   await p.goto('https://tatame.test/'); await p.waitForSelector('#auth [name=setup_code]');
+  // instalação nova: a entrada destaca "Criar minha academia" (sem promessa de teste grátis) e volta para o cadastro
+  await p.click('[data-ax=home]'); await p.waitForSelector('#ax-path-create');
+  assert.ok(await p.locator('#ax-path-create.primary').count() === 1 && /Criar minha academia/.test(await p.textContent('#ax-path-create')), 'instalação nova: criar academia em destaque');
+  assert.ok(!/grátis|gratuito|trial/i.test(await p.evaluate(() => document.body.innerText)), 'nenhuma promessa de teste grátis');
+  await p.click('#ax-path-create'); await p.waitForSelector('#auth [name=setup_code]');
   assert.ok(await noHScroll(p)); await shot(p, 'primeiro-acesso');
   await p.fill('#auth [name=setup_code]', A.code); await p.fill('#auth [name=academy_name]', 'Academia Leão');
   await p.fill('#auth [name=name]', 'Admin Bia'); await p.fill('#auth [name=email]', 'admin@x.test'); await p.fill('#auth [name=password]', 'cordafina-71');
@@ -70,6 +75,11 @@ const C2 = await context(A); const q = C2.page;
 await step('entrada: dois caminhos e o login; senha errada mostra o erro; certa entra (com CSRF)', async () => {
   await q.goto('https://tatame.test/'); await q.waitForSelector('#ax-path-create'); await q.waitForSelector('#ax-path-invite'); await q.waitForSelector('#auth [name=email]');
   assert.equal(await q.locator('#auth [name=setup_code]').count(), 0, 'instalação configurada: sem campo de código de ativação');
+  assert.ok(!/grátis|gratuito|trial/i.test(await q.evaluate(() => document.body.innerText)), 'instalação configurada: nenhuma promessa de teste grátis');
+  assert.ok(await q.locator('#ax-path-invite.primary').count() === 1 && await q.locator('#ax-path-create.primary').count() === 0, 'instalação configurada: convite em destaque; outra academia discreta');
+  assert.deepEqual(await q.$$eval('.ax-paths > .ax-path', els => els.map(e => e.id)), ['ax-path-invite', 'ax-path-create'], 'convite primeiro, "Outra academia?" por último');
+  assert.match(await q.textContent('#ax-path-create'), /Outra academia\?.*Academia Leão/s);
+  assert.ok(!/criando sua academia/i.test(await q.evaluate(() => document.body.innerText)), 'instalação configurada: o texto de abertura não convida a criar academia');
   assert.ok(await noHScroll(q)); await shot(q, 'entrada');
   await q.fill('#auth [name=email]', 'admin@x.test'); await q.fill('#auth [name=password]', 'senha-errada-123'); await q.click('#auth button[type=submit]');
   await q.waitForFunction(() => /incorret/i.test(document.body.textContent));

@@ -36,7 +36,8 @@
   function axShell(panelHtml, { heroTitle, heroLead, kicker } = {}) {
     const acad = S.academy || 'Gestão de academias';
     const title = heroTitle || 'Sua academia organizada <em>desde o primeiro treino.</em>';
-    const lead = heroLead || 'Comece criando sua academia ou entre usando o convite enviado pela sua equipe.';
+    const lead = heroLead || (S.setupNeeded ? 'Comece criando sua academia ou entre usando o convite enviado pela sua equipe.'
+      : 'Entre com a sua conta ou ative o convite enviado pela sua academia.');
     const kick = kicker || (S.setupNeeded ? 'Primeiro acesso · Nova instalação' : acad);
 
     $('#root').innerHTML = `<div class="ax-page"><div class="ax-shell">
@@ -137,17 +138,23 @@
     const bannerKind = msg ? kind : (note ? note.kind : 'err');
     const isSuccess = /Senha redefinida/i.test(bannerText);
 
-    axShell(`
-      <div class="ax-paths" role="navigation" aria-label="Como começar no Tatame">
-        <button type="button" class="ax-path primary" data-ax="path-create" id="ax-path-create">
-          <span class="ax-path-ic">${axIco('plus', 20)}</span>
+    // Instalação nova (setup_needed): criar a academia é o caminho principal. Instalação já configurada (produção): não existe
+    // criação de outra academia nem teste grátis (sem backend), então o caminho fica discreto e só explica; o destaque vai para
+    // o convite. Login e convite continuam iguais nos dois casos.
+    const fresh = !!S.setupNeeded;
+    const createPath = `
+        <button type="button" class="ax-path${fresh ? ' primary' : ''}" data-ax="path-create" id="ax-path-create">
+          <span class="ax-path-ic">${axIco(fresh ? 'plus' : 'info', 20)}</span>
           <span class="ax-path-body">
-            <span class="ax-path-top"><b>Criar minha academia e testar grátis</b><span class="ax-badge ${S.setupNeeded ? 'good' : ''}">${S.setupNeeded ? 'Disponível agora' : 'Nova academia'}</span></span>
-            <span>Configure sua academia e o primeiro acesso administrativo.</span>
+            <span class="ax-path-top"><b>${fresh ? 'Criar minha academia' : 'Outra academia?'}</b>${fresh ? '<span class="ax-badge good">Disponível agora</span>' : ''}</span>
+            <span>${fresh ? 'Configure sua academia e o primeiro acesso administrativo.' : `Este endereço atende só a ${esc(S.academy || 'academia configurada')}. Veja como funciona.`}</span>
           </span>
           <span class="ax-path-arr">${axIco('right', 18)}</span>
-        </button>
-        <button type="button" class="ax-path" data-ax="path-invite" id="ax-path-invite">
+        </button>`;
+    axShell(`
+      <div class="ax-paths" role="navigation" aria-label="Como começar no Tatame">
+        ${fresh ? createPath : ''}
+        <button type="button" class="ax-path${fresh ? '' : ' primary'}" data-ax="path-invite" id="ax-path-invite">
           <span class="ax-path-ic">${axIco('ticket', 20)}</span>
           <span class="ax-path-body">
             <span class="ax-path-top"><b>Já tenho convite</b><span class="ax-badge">Primeiro acesso</span></span>
@@ -155,6 +162,7 @@
           </span>
           <span class="ax-path-arr">${axIco('right', 18)}</span>
         </button>
+        ${fresh ? '' : createPath}
       </div>
 
       <div class="ax-divider">ou entre na sua conta</div>
@@ -279,18 +287,18 @@
     axShell(`
       <div class="ax-flow-head">
         <button type="button" class="ax-back" data-ax="home">${axIco('left', 16)} Voltar</button>
-        <h2>Criar nova academia</h2>
+        <h2>Outra academia</h2>
         <p>Esta instalação já pertence à academia <b>${esc(S.academy || 'configurada')}</b>.</p>
       </div>
 
-      <div class="ax-alert info" role="status">${axIco('info', 17)}<span>Por segurança e isolamento de dados, cada instalação atual do Tatame atende uma academia dedicada.</span></div>
+      <div class="ax-alert info" role="status">${axIco('info', 17)}<span>Por segurança e isolamento de dados, cada instalação do Tatame atende uma única academia.</span></div>
 
       <div class="ax-info-card">
-        <b>Como funciona hoje</b>
-        <p>O provisionamento autônomo de novas academias (multi-academia e início de teste grátis direto pela tela) depende de um novo endpoint no backend.</p>
+        <b>Como funciona</b>
+        <p>Não é possível criar outra academia por este endereço. Cada academia tem a sua própria instalação, preparada pela equipe do Tatame.</p>
         <ul class="ax-checklist">
-          <li>${axIco('check', 15)}<span>Em uma <b>nova instalação</b>, este caminho abre automaticamente o cadastro da academia e do administrador responsável.</span></li>
-          <li>${axIco('check', 15)}<span>Se você já faz parte de <b>${esc(S.academy || 'uma academia')}</b>, entre com sua conta ou ative seu convite.</span></li>
+          <li>${axIco('check', 15)}<span>Se você faz parte de <b>${esc(S.academy || 'uma academia')}</b>, entre com sua conta ou ative o convite que recebeu.</span></li>
+          <li>${axIco('check', 15)}<span>Quer o Tatame em outra academia? Fale com quem cuida desta instalação.</span></li>
         </ul>
       </div>
 
@@ -299,9 +307,9 @@
         <button type="button" class="btn ghost block ax-submit" data-ax="path-invite">Já tenho um convite</button>
       </div>
     `, {
-      kicker: 'Caminho A · Nova academia',
+      kicker: 'Outra academia',
       heroTitle: 'Isolamento total <em>por academia.</em>',
-      heroLead: 'Nenhum dado é misturado entre academias. Novas academias são criadas em ambiente próprio.'
+      heroLead: 'Nenhum dado é misturado entre academias: cada uma tem a sua própria instalação.'
     });
   }
 

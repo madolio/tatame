@@ -9,7 +9,7 @@ Redesign mobile-first da experiência inicial de entrada do Tatame (`/` e `/alun
 |---|---|---|---|
 | 1 | Entrada inicial com os dois caminhos + Login | `/` (`renderLogin`) | **Ponta a ponta** (`GET /api/status`, `POST /api/login`) |
 | 2 | Caminho A — Criar academia (instalação nova) | `/` quando `setup_needed = true` (`renderSetup`) | **Ponta a ponta** (`POST /api/setup` com `setup_code`) |
-| 3 | Caminho A — Nova academia (instalação já configurada) | `/` → *Criar minha academia e testar grátis* (`renderCreateInfo`) | **Interface transparente**; aguarda backend multi-academia |
+| 3 | Caminho A — Outra academia (instalação já configurada) | `/` → *Outra academia?* (discreto, depois do convite; `renderCreateInfo`) | **Só informação**: não cria academia nem anuncia teste grátis (não há backend multi-academia nem trial). Em instalação nova o mesmo botão é *Criar minha academia*, em destaque |
 | 4 | Caminho B — Convite de aluno ou responsável | `/` → *Já tenho convite* ou `/aluno/#/ativar` | **Ponta a ponta** (`POST /api/portal/activate` → `/aluno/`) |
 | 5 | Caminho B — Professor / equipe convidado | `/` → *Já tenho convite* → aba *Professor / equipe* | **Orientação real**; aguarda backend de convite de equipe |
 | 6 | Recuperação de senha da equipe | `/` → *Tenho um código de recuperação* (`renderReset`) | **Ponta a ponta** (`POST /api/reset`) |
