@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
 import { makeD1 } from './d1shim.mjs';
 import { generateCode, buildSetupSql } from '../tools/setup-token.mjs';
+import { pagesPath, redirect308 } from './pages_urls.mjs';
 
 if (!process.env.TATAME_CHROME) { console.error('Defina TATAME_CHROME.'); process.exit(2); }
 const W = (await import('../web/_worker.js')).default;
@@ -23,7 +24,10 @@ let alunoSwVersion = null;   // simula um deploy novo do portal
 const CUR = fs.readFileSync(path.join(WEB, 'aluno/sw.js'), 'utf8').match(/const VERSION = '([^']+)'/)[1];
 const NEXT = CUR.replace(/\d+$/, n => String(Number(n) + 1)), NEXT2 = CUR.replace(/\d+$/, n => String(Number(n) + 2));
 const env = { DB, ASSETS: { fetch: async req => {
-  const u = new URL(req.url); let p = u.pathname; if (p.endsWith('/')) p += 'index.html';
+  // Como o Cloudflare Pages: /aluno/offline.html e /aluno/index.html respondem 308 (ver tests/pages_urls.mjs).
+  const u = new URL(req.url); const pp = pagesPath(u.pathname, q => fs.existsSync(path.join(WEB, q)));
+  if (pp.redirect) return redirect308(pp.redirect, u.search);
+  const p = pp.file;
   const f = path.join(WEB, p);
   if (!fs.existsSync(f) || !fs.statSync(f).isFile() || f.endsWith('_worker.js')) return new Response(fs.readFileSync(path.join(WEB, 'index.html')), { headers: { 'content-type': TYPES['.html'] } }); // como o Pages (SPA)
   let body = fs.readFileSync(f); if (p === '/aluno/sw.js' && alunoSwVersion) body = body.toString().replace(CUR, alunoSwVersion);

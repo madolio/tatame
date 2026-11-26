@@ -47,7 +47,10 @@ ok(!/method:\s*'(POST|PUT|PATCH|DELETE)'/i.test(pa) && !/\/api\//.test(pa), 'pwa
 ok(/fetch\('\/aluno\/\?pa-probe=1', \{ cache: 'no-store', credentials: 'omit' \}\)/.test(pa), 'tela offline confere a volta pelo portal, sem cookie e sem cache');
 ok(/hasArea\(it\.area\)/.test(pa) && /\^\[a-z\]\{2,24\}\$/.test(pa), 'abertura direta: só nome de área simples e só se o portal mostrar o link (sem tela paralela)');
 ok(/req\.method !== 'GET'\) return;/.test(sw), 'SW do portal ignora POST (entrar, ativar, senha)');
-ok(!/cache\.put|\.put\(/.test(sw), 'SW do portal nunca guarda o que passa pela rede (só o pré-cache da tela offline)');
+// O único put é o da instalação, que guarda a tela offline sem a marca de redirecionada (o Pages responde 308 a
+// /aluno/offline.html); o tratamento de pedidos (fetch) não guarda nada.
+ok((sw.match(/\.put\(/g) || []).length === 1 && /await c\.put\(OFFLINE, await offlineCopy\(/.test(sw) && sw.indexOf('.put(') < sw.indexOf("addEventListener('activate'")
+  && !/\.put\(/.test(sw.slice(sw.indexOf("addEventListener('fetch'"))), 'SW do portal nunca guarda o que passa pela rede (só o pré-cache da tela offline, na instalação)');
 ok(/register\('\/aluno\/sw\.js', \{ scope: '\/aluno\/', updateViaCache: 'none' \}\)/.test(read('aluno/pwa-aluno.js')), 'registro com escopo /aluno/ e updateViaCache none (o sw.js nunca vem do cache HTTP)');
 ok(/register\('\/sw\.js', \{ updateViaCache: 'none' \}\)/.test(read('pwa.js')), 'SW da equipe registrado com updateViaCache none');
 ok(/startsWith\('\/aluno\/'\)\) return;/.test(root), 'SW da equipe não intercepta o portal');

@@ -4,15 +4,38 @@
 //     Sair da conta não deixa nada pessoal guardado no aparelho.
 //  2. Arquivos do app (HTML, CSS, JS, ícones): rede primeiro, cache como reserva. Depois de um deploy o aparelho
 //     recebe a versão nova na próxima abertura; o cache só é usado sem conexão.
-//  3. Sem conexão, uma navegação cai em /offline.html (o app depende da API para mostrar dados).
+//  3. Sem conexão, uma navegação cai em /offline.html (o app depende da API para mostrar dados), guardada sem redirecionamento.
 // Mudou a lista de arquivos ou a lógica? Suba VERSION: os caches antigos DA EQUIPE (tatame-pwa-*) são apagados na ativação;
 // os do portal (tatame-aluno-*) são do /aluno/sw.js e ficam.
-const VERSION = 'tatame-pwa-14';   // 14: atualização garantida (sw.js sem cache, demais arquivos revalidados, updateViaCache 'none'); 13: redesign da experiência de acesso e primeiro acesso (acesso.css e acesso.js)
+const VERSION = 'tatame-pwa-15';   // 15: tela offline guardada sem redirecionamento (o Pages responde 308 a /offline.html); 14: atualização garantida (sw.js sem cache, demais arquivos revalidados, updateViaCache 'none'); 13: redesign da experiência de acesso e primeiro acesso (acesso.css e acesso.js)
 const SHELL = ['/', '/app.css', '/acesso.css', '/app.js', '/acesso.js', '/charts.js', '/agenda.css', '/agenda.js', '/checkin.css', '/checkin.js', '/crm.css', '/crm.js', '/estoque.css', '/estoque.js', '/graduacao.css', '/graduacao.js', '/avisos.css', '/avisos.js', '/pwa.css', '/pwa.js', '/offline.html', '/manifest.webmanifest',
   '/icon.svg', '/icons/icon-192.png', '/icons/icon-512.png', '/icons/apple-touch-icon.png'];
 
+// Tela offline. O Cloudflare Pages publica cada .html no endereço sem extensão e responde 308 a /offline.html
+// (→ /offline). Uma resposta que chegou por redirecionamento não pode ser o documento de uma navegação: o navegador
+// a recusa (net::ERR_FAILED) e a pessoa vê o erro do navegador no lugar da tela offline. Por isso a tela é buscada seguindo
+// o redirecionamento, conferida (200 e HTML) e guardada como resposta nova, sem a marca de redirecionada, sempre sob o
+// nome OFFLINE. Sem uma tela válida a instalação falha, e a versão anterior do service worker continua valendo.
+const OFFLINE = '/offline.html';
+const DROP_HEADERS = new Set(['content-encoding', 'content-length', 'transfer-encoding']);   // o corpo copiado já vem decodificado
+async function offlineCopy(res) {
+  const type = res.headers.get('content-type') || '';
+  if (!res.ok || !/^text\/html/i.test(type)) throw new Error(`tela offline inválida (${res.status} ${type})`);
+  const headers = new Headers();
+  res.headers.forEach((v, k) => { if (!DROP_HEADERS.has(k)) headers.set(k, v); });   // mantém CSP e demais cabeçalhos de segurança
+  return new Response(await res.blob(), { status: 200, statusText: 'OK', headers });
+}
+async function offlinePage() {
+  const r = await caches.match(OFFLINE, { cacheName: VERSION });
+  if (!r) return Response.error();
+  return r.redirected ? offlineCopy(r) : r;   // defesa: uma resposta redirecionada nunca vira documento
+}
+
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(VERSION).then(c => c.addAll(SHELL.map(u => new Request(u, { cache: 'reload' })))));
+  e.waitUntil(caches.open(VERSION).then(async c => {
+    await c.addAll(SHELL.filter(u => u !== OFFLINE).map(u => new Request(u, { cache: 'reload' })));
+    await c.put(OFFLINE, await offlineCopy(await fetch(new Request(OFFLINE, { cache: 'reload' }))));
+  }));
 });
 
 self.addEventListener('activate', e => {
@@ -36,7 +59,7 @@ self.addEventListener('fetch', e => {
   if (url.pathname === '/aluno' || url.pathname.startsWith('/aluno/')) return;
 
   if (req.mode === 'navigate') {
-    e.respondWith(fetch(req).catch(async () => (await caches.match('/offline.html')) || Response.error()));
+    e.respondWith(fetch(req).catch(offlinePage));
     return;
   }
   e.respondWith(fetch(req).then(res => {

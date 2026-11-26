@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
 import { makeD1 } from './d1shim.mjs';
 import { generateCode, buildSetupSql } from '../tools/setup-token.mjs';
+import { pagesPath, redirect308 } from './pages_urls.mjs';
 
 if (!process.env.TATAME_CHROME) { console.error('Defina TATAME_CHROME.'); process.exit(2); }
 const W = (await import('../web/_worker.js')).default;
@@ -22,7 +23,11 @@ const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '
 const CUR = fs.readFileSync(path.join(WEB, 'sw.js'), 'utf8').match(/const VERSION = '([^']+)'/)[1];
 const NEXT = CUR.replace(/\d+$/, n => String(Number(n) + 1));
 let swVersion = null;
-const env = { DB, ASSETS: { fetch: async req => { const u = new URL(req.url); const f = path.join(WEB, u.pathname === '/' ? 'index.html' : u.pathname);
+// Arquivos servidos como no Cloudflare Pages: /offline.html e /index.html respondem 308 (ver tests/pages_urls.mjs).
+const env = { DB, ASSETS: { fetch: async req => { const u = new URL(req.url);
+  const pp = pagesPath(u.pathname, p => fs.existsSync(path.join(WEB, p)));
+  if (pp.redirect) return redirect308(pp.redirect, u.search);
+  const f = path.join(WEB, pp.file);
   if (!(fs.existsSync(f) && fs.statSync(f).isFile() && !f.endsWith('_worker.js'))) return new Response('nf', { status: 404 });
   let body = fs.readFileSync(f); if (u.pathname === '/sw.js' && swVersion) body = body.toString().replace(CUR, swVersion);
   return new Response(body, { headers: { 'content-type': TYPES[path.extname(f)] || 'application/octet-stream' } }); } } };
