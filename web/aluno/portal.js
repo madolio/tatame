@@ -32,7 +32,7 @@
     // Duas chamadas podem receber 401 juntas (a tela e a reconferência): só a primeira encerra, senão a segunda redesenha a
     // entrada e apaga o aviso que a primeira mostrou.
     if (!S.me) return;
-    S.me = null; S.sid = null; S.agFilter = 'all'; S.agCache = null; S.attDay = null; S.attCache = null; store.set('tp-sid', null);
+    S.me = null; S.sid = null; S.agFilter = 'all'; S.agCache = null; S.attDay = null; S.attCache = null; jCache = null; jQuery = ''; jOnlyGuide = false; store.set('tp-sid', null);
     S.notice = msg ? { kind: 'info', text: msg } : null;
     go('entrar');
   }
@@ -259,26 +259,27 @@
   // ---------- Diário de aulas (Portal) ----------
   // O servidor só devolve registros PUBLICADOS de aulas em que este aluno tem presença. Blocos de 180 dias, do mais recente.
   const J_BLOCK = 180;
-  let jBlocks = 1, jFor = null;
+  let jBlocks = 1, jFor = null, jCache = null, jQuery = '', jOnlyGuide = false;
   const MONTHS_L = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+  const normTxt = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
   const techGroups = list => { const g = new Map(); for (const t of list) { if (!g.has(t.category)) g.set(t.category, []); g.get(t.category).push(t.name); } return [...g.entries()]; };
-  async function journalView(c) {
-    if (jFor !== c.student.id) { jFor = c.student.id; jBlocks = 1; }
-    const today = todaySP(), calls = [];
-    for (let b = 0; b < jBlocks; b++) { const to = addDays(today, -J_BLOCK * b), from = addDays(to, -(J_BLOCK - 1)); calls.push(c.api('GET', `/api/portal/students/${encodeURIComponent(c.student.id)}/journal?from=${from}&to=${to}`)); }
-    const res = await Promise.all(calls);
-    if (stale(c)) return null;
-    const items = res.flatMap(r => r.items), oldest = res.at(-1).from;
-    if (!items.length && jBlocks === 1) return `<div class="card j-empty"><div class="ico">${ICON.diario}</div><h2>Nenhum registro ainda</h2>
-      <p>Quando o professor publicar o diário de uma aula em que ${c.me.students.length > 1 ? esc(c.student.name.split(' ')[0]) + ' esteve' : 'você esteve'}, ele aparece aqui: o conteúdo, as técnicas e as orientações.</p></div>
-      <div class="center"><button class="link-btn" data-act="j-more">Procurar em meses anteriores</button></div>`;
-    const tech = new Set(items.flatMap(i => i.techniques.map(t => t.name)));
-    const byMonth = new Map(); for (const i of items) { const k = i.date.slice(0, 7); if (!byMonth.has(k)) byMonth.set(k, []); byMonth.get(k).push(i); }
-    return `<section class="stats j-sum">
-        <div class="stat"><span class="stat-n">${items.length}</span><span class="stat-l">aula${items.length === 1 ? '' : 's'} com diário</span></div>
-        <div class="stat"><span class="stat-n">${tech.size}</span><span class="stat-l">técnica${tech.size === 1 ? '' : 's'} trabalhada${tech.size === 1 ? '' : 's'}</span></div>
-        <div class="stat"><span class="stat-n sm">${items[0] ? relDay(items[0].date, today).replace(/^(\w)/, x => x.toUpperCase()) : '—'}</span><span class="stat-l">último registro</span></div></section>
-      ${[...byMonth.entries()].map(([k, arr]) => `<h2 class="j-month">${cap(MONTHS_L[+k.slice(5) - 1])} <span>${k.slice(0, 4)}</span></h2>
+  function renderJournalResults(items, today, oldest) {
+    const q = normTxt(jQuery.trim());
+    const filtered = items.filter(i => {
+      if (jOnlyGuide && !i.guidance) return false;
+      if (!q) return true;
+      const hay = normTxt([i.name, i.objective, i.content, i.guidance, ...i.techniques.map(t => t.name)].filter(Boolean).join(' '));
+      return hay.includes(q);
+    });
+    const active = !!q || jOnlyGuide;
+    const status = active ? `<div class="j-res-bar"><span>${filtered.length} de ${items.length} registro${items.length === 1 ? '' : 's'}</span><button type="button" class="link-btn" data-act="j-clear">Limpar filtro</button></div>` : '';
+    if (!filtered.length) {
+      return `${status}<div class="card j-empty"><h2>Nenhum registro encontrado</h2>
+        <p>Tente outro termo ou limpe o filtro para ver todas as aulas com diário.</p>
+        <p style="margin-top:12px"><button type="button" class="btn ghost sm" data-act="j-clear">Limpar filtro</button></p></div>`;
+    }
+    const byMonth = new Map(); for (const i of filtered) { const k = i.date.slice(0, 7); if (!byMonth.has(k)) byMonth.set(k, []); byMonth.get(k).push(i); }
+    return `${status}${[...byMonth.entries()].map(([k, arr]) => `<h2 class="j-month">${cap(MONTHS_L[+k.slice(5) - 1])} <span>${k.slice(0, 4)}</span></h2>
         <div class="j-list">${arr.map(i => `<a class="j-card" href="#/diario/${encodeURIComponent(i.lesson_id)}">
           <div class="date-chip${i.date === today ? ' now' : ''}"><b>${dparts(i.date).day}</b><span>${WDS[dparts(i.date).wd]}</span></div>
           <div class="grow"><div class="l-top"><b>${esc(i.name)}</b><span class="time">${esc(i.start_time)}</span></div>
@@ -287,6 +288,30 @@
             <div class="j-tags">${i.techniques.slice(0, 3).map(t => `<span class="pill">${esc(t.name)}</span>`).join('')}${i.techniques.length > 3 ? `<span class="pill">+${i.techniques.length - 3}</span>` : ''}${i.guidance ? '<span class="pill red">Orientação</span>' : ''}</div></div>
           <span class="j-arrow" aria-hidden="true">›</span></a>`).join('')}</div>`).join('')}
       <div class="center" style="margin-top:14px">${jBlocks < 4 ? `<button class="btn ghost sm" data-act="j-more">Ver registros anteriores a ${dshort(oldest)}</button>` : '<span class="hint">Mostrando os últimos 2 anos.</span>'}</div>`;
+  }
+  async function journalView(c) {
+    if (jFor !== c.student.id) { jFor = c.student.id; jBlocks = 1; jQuery = ''; jOnlyGuide = false; }
+    const today = todaySP(), calls = [];
+    for (let b = 0; b < jBlocks; b++) { const to = addDays(today, -J_BLOCK * b), from = addDays(to, -(J_BLOCK - 1)); calls.push(c.api('GET', `/api/portal/students/${encodeURIComponent(c.student.id)}/journal?from=${from}&to=${to}`)); }
+    const res = await Promise.all(calls);
+    if (stale(c)) return null;
+    const items = res.flatMap(r => r.items), oldest = res.at(-1).from;
+    jCache = { sid: c.student.id, items, today, oldest };
+    if (!items.length && jBlocks === 1) return `<div class="card j-empty"><div class="ico">${ICON.diario}</div><h2>Nenhum registro ainda</h2>
+      <p>Quando o professor publicar o diário de uma aula em que ${c.me.students.length > 1 ? esc(c.student.name.split(' ')[0]) + ' esteve' : 'você esteve'}, ele aparece aqui: o conteúdo, as técnicas e as orientações.</p></div>
+      <div class="center"><button class="link-btn" data-act="j-more">Procurar em meses anteriores</button></div>`;
+    const tech = new Set(items.flatMap(i => i.techniques.map(t => t.name)));
+    const guideN = items.filter(i => i.guidance).length;
+    if (!guideN) jOnlyGuide = false;
+    const tools = items.length >= 2 ? `<div class="j-tools" role="search">
+        <input class="input j-search" id="j-q" type="search" inputmode="search" placeholder="Buscar aula, técnica ou objetivo…" value="${esc(jQuery)}" aria-label="Buscar no diário de aulas">
+        ${guideN ? `<button type="button" class="f-chip${jOnlyGuide ? ' on' : ''}" data-act="j-guide" aria-pressed="${jOnlyGuide}">Com orientação (${guideN})</button>` : ''}
+      </div>` : '';
+    return `<section class="stats j-sum">
+        <div class="stat"><span class="stat-n">${items.length}</span><span class="stat-l">aula${items.length === 1 ? '' : 's'} com diário</span></div>
+        <div class="stat"><span class="stat-n">${tech.size}</span><span class="stat-l">técnica${tech.size === 1 ? '' : 's'} trabalhada${tech.size === 1 ? '' : 's'}</span></div>
+        <div class="stat"><span class="stat-n sm">${items[0] ? relDay(items[0].date, today).replace(/^(\w)/, x => x.toUpperCase()) : '—'}</span><span class="stat-l">último registro</span></div></section>
+      ${tools}<div id="j-results">${renderJournalResults(items, today, oldest)}</div>`;
   }
   async function journalDetail(c, lessonId) {
     const e = await c.api('GET', `/api/portal/students/${encodeURIComponent(c.student.id)}/journal/${encodeURIComponent(lessonId)}`).catch(err => { if (err.status === 404) return null; throw err; });
@@ -304,6 +329,7 @@
       ${e.techniques.length ? `<section class="card"><h2>Técnicas</h2>${techGroups(e.techniques).map(([cat, names]) => `<div class="j-cat"><span class="eyebrow">${esc(cat)}</span><div class="j-tags">${names.map(n => `<span class="pill">${esc(n)}</span>`).join('')}</div></div>`).join('')}</section>` : ''}
       ${e.movements.length ? `<section class="card"><h2>Movimentos e detalhes</h2><ol class="j-moves">${e.movements.map(m => `<li>${esc(m)}</li>`).join('')}</ol></section>` : ''}
       ${e.guidance ? `<section class="card j-guide"><div class="j-guide-h">${ICON.perfil}<div><div class="eyebrow">Orientação do professor</div><b>Para treinar até a próxima aula</b></div></div><p class="j-text">${esc(e.guidance)}</p></section>` : ''}
+      <div class="j-foot"><a class="btn ghost sm" href="#/diario">‹ Voltar ao diário</a></div>
       <p class="hint note">Registro publicado em ${dshort(e.published_at.slice(0, 10))} de ${e.published_at.slice(0, 4)}.</p>`;
   }
   // A tela Família só existe para contas com dois ou mais alunos liberados pelo servidor.
@@ -356,6 +382,12 @@
         <div class="kid-next">${next ? `<span class="eyebrow">Próxima aula na academia</span><b>${relDay(next.date, today)}, ${esc(next.start_time)} · ${esc(next.name)}</b>` : '<span class="eyebrow">Próxima aula</span><b class="muted">Nenhuma nas próximas 2 semanas</b>'}</div>
         ${d.instructors.length ? `<div class="l-meta">Professor: ${d.instructors.map(esc).join(', ')}</div>` : ''}
         <button class="btn kid-open" data-act="open-kid" data-id="${esc(kid.id)}">Abrir portal de ${firstName(kid.name)} <span aria-hidden="true">→</span></button>
+        <div class="kid-quick" role="group" aria-label="Atalhos de ${esc(kid.name)}">
+          ${VIEWS.checkin ? `<button type="button" class="kq-btn" data-act="open-kid-area" data-id="${esc(kid.id)}" data-area="checkin">Check-in</button>` : ''}
+          <button type="button" class="kq-btn" data-act="open-kid-area" data-id="${esc(kid.id)}" data-area="agenda">Agenda</button>
+          <button type="button" class="kq-btn" data-act="open-kid-area" data-id="${esc(kid.id)}" data-area="diario">Diário</button>
+          <button type="button" class="kq-btn" data-act="open-kid-area" data-id="${esc(kid.id)}" data-area="progresso">Progresso</button>
+        </div>
       </article>`;
     };
     return nb + `<section class="fam-summary">
@@ -433,6 +465,15 @@
 
   // ---------- Progresso (P7): só o que /progress devolve. Critérios, percentual e "pronto" são os calculados pela academia. ----------
   const fmtNum = (v, unit) => unit === 'meses' || (typeof v === 'number' && v % 1) ? String(Math.round(v * 10) / 10).replace('.', ',') : String(v);
+  function critGap(x) {
+    if (x.met) return 'Cumprido';
+    const rem = Math.round(((Number(x.target) || 0) - (Number(x.current) || 0)) * 10) / 10;
+    if (!(rem > 0)) return 'Ainda não cumprido';
+    const u = String(x.unit || '').trim();
+    const sing = { meses: 'mês', aulas: 'aula', técnicas: 'técnica', anos: 'ano', dias: 'dia' };
+    if (rem === 1 && sing[u]) return `Falta 1 ${sing[u]}`;
+    return u ? `Faltam ${fmtNum(rem, u)} ${esc(u)}` : 'Ainda não cumprido';
+  }
   async function progressView(c) {
     const d = await c.api('GET', `/api/portal/students/${encodeURIComponent(c.student.id)}/progress`);
     if (stale(c)) return null;
@@ -441,7 +482,7 @@
       return `<li class="crit${x.met ? ' met' : ''}"><span class="crit-ico" aria-hidden="true">${x.met ? '✓' : ''}</span>
         <div class="grow"><div class="l-top"><b>${esc(x.label)}</b><span class="time">${fmtNum(x.current, x.unit)} / ${fmtNum(x.target, x.unit)} ${esc(x.unit || '')}</span></div>
           <div class="bar thin"><i style="width:${Math.max(2, pct)}%"></i></div>
-          <div class="l-meta">${x.met ? 'Cumprido' : 'Ainda não cumprido'}</div></div></li>`; }).join('');
+          <div class="l-meta">${critGap(x)}</div></div></li>`; }).join('');
     const promos = (d.promotions || []).map(p => `<li class="promo"><span class="promo-belt" style="--belt:${BELT[p.to_belt] || '#888'}"></span>
         <div class="grow"><b>${p.kind === 'grau' ? `${p.to_degrees}º grau na faixa ${esc(p.to_belt)}` : `Faixa ${esc(p.to_belt)}`}</b><div class="l-meta">${dshort(p.date)} de ${p.date.slice(0, 4)}</div></div></li>`).join('');
     return `<section class="card hero">
@@ -613,7 +654,7 @@
     const many = S.me.students.length > 1;
     root.innerHTML = `<div class="app">
       <header class="topbar"><div class="brand"><span class="mark" aria-hidden="true">T</span><div><b>Tatame</b><small>${esc(S.academy || 'Portal do Aluno')}</small></div></div>
-        <div class="who">${many ? `<label class="who-chip"><span class="avatar">${esc(initials(student.name))}</span><span class="nm">${esc(student.name)}</span><span class="caret">▼</span>
+        <div class="who">${many ? `<label class="who-chip is-picker"><span class="avatar">${esc(initials(student.name))}</span><span class="nm">${esc(student.name)}</span><span class="caret" aria-hidden="true">▼</span>
             <select id="pick" aria-label="Escolher aluno">${S.me.students.map(s => `<option value="${esc(s.id)}" ${s.id === student.id ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label>`
           : `<div class="who-chip"><span class="avatar">${esc(initials(student.name))}</span><span class="nm">${esc(student.name)}</span></div>`}</div></header>
       <nav class="nav${navFor(S.me).length > 6 ? ' many' : ''}" aria-label="Seções" style="grid-template-columns:repeat(${navFor(S.me).length},1fr)"><div class="side-brand brand"><span class="mark" aria-hidden="true">T</span><div><b>Tatame</b><small>${esc(S.academy || 'Portal do Aluno')}</small></div></div>
@@ -646,7 +687,25 @@
     if (act === 'peek') { const i = el.parentElement.querySelector('input'); const show = i.type === 'password'; i.type = show ? 'text' : 'password'; el.textContent = show ? 'Ocultar' : 'Mostrar'; el.setAttribute('aria-label', show ? 'Ocultar senha' : 'Mostrar senha'); return; }
     if (act === 'retry') return render();
     if (act === 'j-more') { if (jBlocks < 4) { jBlocks++; render(); } return; }
+    if (act === 'j-guide') {
+      if (jCache && jCache.sid === S.sid && route() === 'diario' && !routeArg()) {
+        jOnlyGuide = !jOnlyGuide;
+        el.classList.toggle('on', jOnlyGuide); el.setAttribute('aria-pressed', String(jOnlyGuide));
+        const resEl = $('#j-results'); if (resEl) resEl.innerHTML = renderJournalResults(jCache.items, jCache.today, jCache.oldest);
+      }
+      return;
+    }
+    if (act === 'j-clear') {
+      if (jCache && jCache.sid === S.sid && route() === 'diario' && !routeArg()) {
+        jQuery = ''; jOnlyGuide = false;
+        const qi = $('#j-q'); if (qi) qi.value = '';
+        const gb = $('[data-act="j-guide"]'); if (gb) { gb.classList.remove('on'); gb.setAttribute('aria-pressed', 'false'); }
+        const resEl = $('#j-results'); if (resEl) resEl.innerHTML = renderJournalResults(jCache.items, jCache.today, jCache.oldest);
+      }
+      return;
+    }
     if (act === 'open-kid') { const id = el.dataset.id; if (S.me && S.me.students.some(s => s.id === id)) { S.sid = id; store.set('tp-sid', id); go('inicio'); } return; }
+    if (act === 'open-kid-area') { const id = el.dataset.id, area = el.dataset.area; if (S.me && S.me.students.some(s => s.id === id) && VIEWS[area] && area !== 'familia') { S.sid = id; store.set('tp-sid', id); go(area); } return; }
     if (act === 'month') { const d = +el.dataset.d, cur = monthOf(todaySP()); const next = d === 0 ? cur : monthAdd(S.month || cur, d), off = monthDiff(next, cur);
       if (off <= 0 && off >= -MONTH_SPAN) { S.month = next; S.attDay = null; render(); } return; }
     if (act === 'week') { const d = +el.dataset.d, base = mondayOf(todaySP()); const next = d === 0 ? base : addDays(S.week || base, 7 * d);
@@ -665,6 +724,12 @@
       el.disabled = true;
       try { await api('POST', act === 'logout' ? '/api/portal/logout' : '/api/portal/logout-all'); } catch {}
       endSession(act === 'logout' ? 'Você saiu do portal.' : 'Você saiu de todos os aparelhos.');
+    }
+  });
+  document.addEventListener('input', e => {
+    if (e.target && e.target.id === 'j-q' && jCache && jCache.sid === S.sid && route() === 'diario' && !routeArg()) {
+      jQuery = e.target.value;
+      const resEl = $('#j-results'); if (resEl) resEl.innerHTML = renderJournalResults(jCache.items, jCache.today, jCache.oldest);
     }
   });
 
