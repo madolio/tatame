@@ -99,6 +99,34 @@ export const RULES = {
   // 012 (turmas e matrículas): observação é texto livre (pode citar aluno/responsável), sempre substituída. Ids, estado, fila e datas ficam.
   class_enrollments: { columns: { id: 'keep', class_id: 'keep', student_id: 'keep', status: 'keep', waitlist_pos: 'keep', notes: ifSet('notes', REDACTED),
     enrolled_by: 'keep', enrolled_at: 'keep', cancelled_by: 'keep', cancelled_at: 'keep', updated_at: 'keep' } },
+  // 013 (financeiro): valores, datas, situações, formas de pagamento e vínculos ficam (o comportamento depende deles).
+  // Textos livres (observações, motivos, descrições digitadas, descrição de despesa) são substituídos; a referência externa
+  // (futuro gateway) sai. As tabelas têm gatilhos de imutabilidade: na CÓPIA, suspendTriggers os desliga só durante o UPDATE
+  // desta transação e os recria com o mesmo SQL (o banco de produção nunca passa por aqui).
+  fin_plans: { columns: { id: 'keep', name: 'scan', description: ifSet('description', REDACTED), amount_cents: 'keep', period: 'keep', duration_months: 'keep',
+    due_day: 'keep', active: 'keep', created_by: 'keep', created_at: 'keep', updated_at: 'keep' } },
+  fin_subscriptions: { columns: { id: 'keep', student_id: 'keep', plan_id: 'keep', amount_cents: 'keep', discount_cents: 'keep', period: 'keep', due_day: 'keep',
+    start_date: 'keep', end_date: 'keep', status: 'keep', notes: ifSet('notes', REDACTED), created_by: 'keep', created_at: 'keep', ended_by: 'keep', ended_at: 'keep',
+    end_reason: ifSet('end_reason', REDACTED), updated_at: 'keep' } },
+  fin_charges: { suspendTriggers: true, columns: { id: 'keep', student_id: 'keep', subscription_id: 'keep', competence: 'keep', kind: 'keep',
+    description: "CASE WHEN kind = 'mensalidade' THEN description ELSE " + REDACTED + " END", due_date: 'keep', amount_cents: 'keep', discount_cents: 'keep', surcharge_cents: 'keep',
+    paid_cents: 'keep', cancelled_at: 'keep', cancelled_by: 'keep', cancel_reason: ifSet('cancel_reason', REDACTED), request_id: 'keep', external_ref: 'NULL',
+    created_by: 'keep', created_at: 'keep', updated_at: 'keep' } },
+  fin_payments: { suspendTriggers: true, columns: { id: 'keep', charge_id: 'keep', student_id: 'keep', amount_cents: 'keep', method: 'keep', paid_at: 'keep',
+    note: ifSet('note', REDACTED), receipt_no: 'keep', source: 'keep', external_ref: 'NULL', request_id: 'keep', staff_id: 'keep', created_at: 'keep',
+    reversed_at: 'keep', reversed_by: 'keep', reverse_reason: ifSet('reverse_reason', REDACTED) } },
+  // Categorias viram 'Categoria N': as criadas pela academia podem conter nomes, e até as padrão colidem com palavras comuns
+  // em dados pessoais ('Outros' × 'Outro responsável'), o que travaria a verificação de vazamento.
+  fin_expense_categories: { columns: { id: 'keep', name: "'Categoria ' || " + ord('fin_expense_categories'), active: 'keep', created_at: 'keep', updated_at: 'keep' } },
+  fin_expense_recurrences: { columns: { id: 'keep', description: REDACTED, category_id: 'keep', amount_cents: 'keep', due_day: 'keep', start_month: 'keep', end_month: 'keep',
+    active: 'keep', created_by: 'keep', created_at: 'keep', updated_at: 'keep' } },
+  fin_expenses: { suspendTriggers: true, columns: { id: 'keep', description: REDACTED, category_id: 'keep', amount_cents: 'keep', due_date: 'keep', recurrence_id: 'keep',
+    competence: 'keep', paid_at: 'keep', paid_method: 'keep', paid_by: 'keep', note: ifSet('note', REDACTED), cancelled_at: 'keep', cancelled_by: 'keep',
+    cancel_reason: ifSet('cancel_reason', REDACTED), request_id: 'keep', created_by: 'keep', created_at: 'keep', updated_at: 'keep' } },
+  // Histórico: valores e datas ficam; saem os textos (motivo, descrição, nome do plano, campos de texto alterados).
+  fin_history: { suspendTriggers: true, columns: { id: 'keep', entity: 'keep', entity_id: 'keep', student_id: 'keep', action: 'keep',
+    detail: "CASE WHEN detail IS NULL THEN NULL ELSE json_remove(detail, '$.motivo', '$.descricao', '$.nome', '$.plano', '$.campos.name', '$.campos.description', '$.campos.notes', '$.campos.note') END",
+    staff_id: 'keep', at: 'keep' } },
   student_instructors: { columns: { id: 'keep', student_id: 'keep', staff_id: 'keep', since: 'keep', ended_at: 'keep', created_by: 'keep', created_at: 'keep' } },
   attendance: { columns: { lesson_id: 'keep', student_id: 'keep' } },
   techniques: { columns: { id: 'keep', name: 'scan', category: 'keep', min_belt: 'keep', difficulty: 'keep', description: 'scan', active: 'keep' } },
@@ -167,7 +195,11 @@ export function anonymize(db) {
       if (rule.drop) { summary[t] = 'linhas removidas'; db.exec(`DELETE FROM "${t}"`); continue; }
       if (rule.deleteWhere) db.exec(`DELETE FROM "${t}" WHERE ${rule.deleteWhere}`);
       const changed = Object.entries(rule.columns).filter(([, e]) => e !== 'keep' && e !== 'scan');
+      // Gatilhos de imutabilidade (financeiro): suspensos só durante este UPDATE da cópia e recriados com o SQL original.
+      const trg = rule.suspendTriggers && changed.length ? db.prepare("SELECT name, sql FROM sqlite_schema WHERE type = 'trigger' AND tbl_name = ?").all(t) : [];
+      for (const x of trg) db.exec(`DROP TRIGGER "${x.name}"`);
       if (changed.length) db.exec(`UPDATE "${t}" SET ${changed.map(([c, e]) => `"${c}" = ${e}`).join(', ')}`);
+      for (const x of trg) db.exec(x.sql);
       const scanned = Object.entries(rule.columns).filter(([, e]) => e === 'scan').map(([c]) => c);
       summary[t] = [changed.length ? `tratadas: ${changed.map(([c]) => c).join(', ')}` : '', scanned.length ? `mantidas com varredura: ${scanned.join(', ')}` : ''].filter(Boolean).join('; ') || 'mantida';
     }

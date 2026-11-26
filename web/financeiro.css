@@ -1,0 +1,105 @@
+/* FIN-01: financeiro (web/financeiro.js). Mesmos tokens e peças do app (stats, list/item, chips, tag, sheet). */
+.fin-tabs { overflow-x: auto; scrollbar-width: none; flex-wrap: nowrap; }
+.fin-tabs::-webkit-scrollbar { display: none; }
+.fin-tabs a { flex: none; text-decoration: none; }
+.fin-month { display: flex; align-items: center; justify-content: center; gap: 10px; margin: 0 0 14px; }
+.fin-month b { min-width: 92px; text-align: center; font-variant-numeric: tabular-nums; }
+.fin-month.sm { margin: 0; gap: 2px; }
+.fin-stats { margin-bottom: 8px; }
+.fin-stats .stat-value { font-size: 22px; }
+.fin-k.good .stat-value { color: var(--good); }
+.fin-k.warn .stat-value { color: var(--warn); }
+.fin-k.bad .stat-value { color: var(--bad); }
+.fin-gen { display: flex; align-items: center; gap: 12px; border-color: rgba(74,132,245,.35); background: var(--accent-soft); }
+.fin-row { gap: 10px; }
+.fin-row .grow { min-width: 0; }
+.fin-amt { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; flex: none; text-align: right; }
+.fin-amt b { font-size: 14.5px; }
+.fin-rev { opacity: .62; }
+.fin-rev .fin-amt b { text-decoration: line-through; text-decoration-color: rgba(255,255,255,.35); }
+.fin-late { color: var(--bad); }
+.tag.fin-tag.bad { color: var(--bad); border-color: rgba(240,107,115,.35); background: var(--bad-soft); }
+.tag.fin-tag.off { color: var(--muted); border-color: var(--line-2); background: transparent; }
+.fin-sum { margin: 0 0 6px; }
+.fin-foot { margin-top: 18px; }
+.fin-tools { margin-bottom: 10px; }
+.fin-top-acts { gap: 8px; }
+.fin-plan-head { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
+.fin-buckets { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 12px 0 14px; }
+.fin-bucket { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r); background: var(--raised); min-width: 0; }
+.fin-bucket b { font-size: 15px; }
+/* Evolução: barras simples (recebido x despesas pagas), 12 meses. */
+.fin-bars { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 4px; align-items: end; height: 150px; padding: 6px 0 0; }
+.fin-bar { display: flex; flex-direction: column; align-items: center; gap: 4px; height: 100%; min-width: 0; }
+.fin-bar-c { flex: 1; width: 100%; display: flex; align-items: flex-end; justify-content: center; gap: 2px; }
+.fin-bar-c span { width: min(9px, 40%); border-radius: 3px 3px 0 0; min-height: 1px; }
+.fin-bar-c .in, .fin-legend .in { background: var(--good); }
+.fin-bar-c .out, .fin-legend .out { background: var(--bad); opacity: .8; }
+.fin-bar-l { font-size: 10.5px; color: var(--muted); }
+.fin-legend { display: flex; align-items: center; gap: 6px; margin-top: 8px; }
+.fin-legend span { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-left: 8px; }
+.fin-legend span:first-child { margin-left: 0; }
+/* Fluxo de caixa */
+.fin-table-wrap { overflow-x: auto; margin: 0 -2px; }
+.fin-flow { width: 100%; border-collapse: collapse; font-size: 13px; min-width: 520px; }
+.fin-flow th, .fin-flow td { padding: 9px 8px; border-bottom: 1px solid var(--line); text-align: right; vertical-align: top; white-space: nowrap; }
+.fin-flow th:first-child { text-align: left; font-weight: 500; }
+.fin-flow thead th { color: var(--muted); font-weight: 500; font-size: 12px; }
+.fin-flow td small { display: block; color: var(--muted); font-size: 11px; margin-top: 2px; }
+.fin-flow td.in { color: var(--good); }
+.fin-flow td.out { color: var(--text-2); }
+.fin-flow td.neg { color: var(--bad); }
+.fin-flow tr.cur th, .fin-flow tr.cur td { background: var(--surface-2); }
+.fin-flow tr.fut { color: var(--text-2); }
+.fin-csv { margin: 12px 0 0; }
+.fin-cols { display: grid; gap: 16px; }
+.fin-h3 { font-size: 13.5px; font-weight: 600; margin: 18px 0 6px; }
+/* Folhas */
+.fin-form { display: grid; gap: 12px; }
+.fin-form.row { display: flex; gap: 8px; margin-top: 12px; }
+.fin-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.fin-sub { margin: -4px 0 14px; }
+.fin-hint { margin: -4px 0 0; }
+.fin-mt { margin-top: 8px; }
+.fin-acts { gap: 8px; margin: 14px 0 4px; }
+.fin-methods { flex-wrap: wrap; }
+.fin-cs-who { display: flex; flex-direction: column; gap: 2px; margin: -4px 0 12px; }
+.fin-dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 16px; margin: 0 0 6px; }
+.fin-dl div { min-width: 0; }
+.fin-dl dt { color: var(--muted); font-size: 12px; }
+.fin-dl dd { margin: 2px 0 0; }
+.fin-gen-list { max-height: 240px; overflow: auto; }
+.fin-hist { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.fin-hist li { display: flex; flex-direction: column; gap: 2px; padding-left: 12px; border-left: 2px solid var(--line-2); min-width: 0; overflow-wrap: anywhere; }
+/* Recibo */
+.fin-rcpt { border: 1px solid var(--line-2); border-radius: var(--r-lg); padding: 18px; background: var(--raised); display: grid; gap: 12px; }
+.fin-rcpt header { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; border-bottom: 1px solid var(--line); padding-bottom: 10px; }
+.fin-rcpt p { margin: 0; line-height: 1.5; }
+.fin-rcpt-rev { color: var(--bad); font-weight: 600; }
+.fin-entry svg:first-child { color: var(--good); }
+@media (min-width: 900px) {
+  .fin-stats { grid-template-columns: repeat(3, 1fr); }
+  .fin-buckets { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .fin-cols { grid-template-columns: 1fr 1fr; }
+  .fin-bars { height: 190px; }
+}
+@media print {
+  body.fin-printing > *:not(#sheet) { display: none !important; }
+  body.fin-printing #sheet { position: static; background: #fff; }
+  body.fin-printing .sheet { position: static; max-height: none; box-shadow: none; background: #fff; color: #000; transform: none; }
+  body.fin-printing .sheet > *:not(#fin-rc), body.fin-printing .no-print, body.fin-printing .grab { display: none !important; }
+  body.fin-printing .fin-rcpt { border-color: #999; background: #fff; color: #000; }
+  body.fin-printing .fin-rcpt * { color: #000 !important; }
+}
+/* Celular: cada mês do fluxo de caixa vira um cartão (rótulo em cima do valor), sem rolagem lateral. */
+@media (max-width: 599px) {
+  .fin-flow { min-width: 0; }
+  .fin-flow thead { display: none; }
+  .fin-flow, .fin-flow tbody { display: block; }
+  .fin-flow tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; padding: 12px 8px; border-bottom: 1px solid var(--line); }
+  .fin-flow th, .fin-flow td { border: 0; padding: 0; text-align: left; white-space: normal; min-width: 0; }
+  .fin-flow th[scope=row] { grid-column: 1 / -1; font-weight: 600; }
+  .fin-flow td::before { content: attr(data-l); display: block; color: var(--muted); font-size: 11.5px; margin-bottom: 1px; }
+}
+/* Grade de 2 colunas no celular: indicador sozinho na última linha ocupa a largura toda (sem buraco). */
+@media (max-width: 899px) { .fin-stats > :last-child:nth-child(odd) { grid-column: 1 / -1; } }
