@@ -20,3 +20,26 @@
 .l-top { flex-wrap: wrap; align-items: baseline; column-gap: 10px; row-gap: 0; min-width: 0; }
 .l-top b { flex: 1 1 auto; min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
 .l-top .time { flex: none; }
+
+/* ---------- Início: atalho de check-in de hoje, cabeçalhos e avisos longos ---------- */
+.sec-head-r { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: flex-end; }
+.home-ci { border-left: 3px solid var(--line-2); }
+.home-ci.is-open { border-color: rgba(229,56,59,.45); border-left-color: var(--red); background: radial-gradient(120% 140% at 100% 0%, rgba(229,56,59,.18) 0%, rgba(229,56,59,0) 60%), var(--surface); }
+.home-ci.is-wait { border-color: rgba(232,180,76,.4); border-left-color: var(--warn); background: radial-gradient(120% 140% at 100% 0%, rgba(232,180,76,.14) 0%, rgba(232,180,76,0) 60%), var(--surface); }
+.home-ci.is-good { border-color: rgba(60,192,142,.4); border-left-color: var(--good); background: radial-gradient(120% 140% at 100% 0%, rgba(60,192,142,.13) 0%, rgba(60,192,142,0) 60%), var(--surface); }
+.home-ci.is-soon { border-left-color: var(--text-2); }
+.home-ci-top { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.home-ci-badge { font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--text-2); margin-bottom: 2px; }
+.home-ci.is-open .home-ci-badge { color: var(--red-fg); }
+.home-ci.is-wait .home-ci-badge { color: #F5D88F; }
+.home-ci.is-good .home-ci-badge { color: #9BE8C9; }
+.home-ci-name { display: block; font-size: 16.5px; font-weight: 800; font-stretch: 86%; line-height: 1.25; overflow-wrap: anywhere; }
+.home-ci-cta { text-decoration: none; white-space: nowrap; flex: none; }
+.home-ci-note { margin-top: 10px; }
+@media (max-width: 420px) { .home-ci-cta { width: 100%; } }
+
+/* Avisos longos: ao expandir "Ler tudo", esconde o trecho truncado para não duplicar o texto. */
+.notice .n-more-close { display: none; }
+.notice .n-more[open] .n-more-open { display: none; }
+.notice .n-more[open] .n-more-close { display: inline; }
+.notice:has(.n-more[open]) .n-preview { display: none; }

@@ -82,26 +82,70 @@
   const stale = c => c.student.id !== S.sid;
 
   // Mural de avisos (migração 011): os no ar hoje para o tipo desta conta (aluno ou responsável). Sem a migração (501) ou com erro,
-  // a seção não aparece e o resto da tela segue normal. Texto longo: começo visível e o resto em "Ler tudo".
+  // a seção não aparece e o resto da tela segue normal. Texto longo: começo visível e o resto em "Ler tudo" (sem duplicar ao abrir).
   async function noticesBlock(c) {
     let d; try { d = await c.api('GET', '/api/portal/notices'); } catch { return ''; }
     if (!d || !d.notices || !d.notices.length) return '';
-    const body = t => t.length > 280 ? `<p>${esc(t.slice(0, 240).trimEnd())}…</p><details class="n-more"><summary>Ler tudo</summary><p>${esc(t)}</p></details>` : `<p>${esc(t)}</p>`;
+    const body = t => t.length > 280 ? `<p class="n-preview">${esc(t.slice(0, 240).trimEnd())}…</p><details class="n-more"><summary><span class="n-more-open">Ler tudo</span><span class="n-more-close">Mostrar menos</span></summary><p>${esc(t)}</p></details>` : `<p>${esc(t)}</p>`;
     return `<section class="card notices" aria-label="Avisos da academia"><div class="sec-head"><h2>Avisos da academia</h2></div>
       <ul class="notice-list">${d.notices.map(n => `<li class="notice${n.pinned ? ' pinned' : ''}">
         <b>${n.pinned ? '<span class="pill">Fixado</span> ' : ''}${esc(n.title)}</b>${body(n.body)}
         <span class="n-meta">${n.class ? `Turma ${esc(n.class.name)} · ${WD[n.class.weekday]} ${esc(n.class.start_time)} · ` : ''}${n.ends_on ? `até ${dshort(n.ends_on)}` : `desde ${dshort(n.starts_on)}`}</span></li>`).join('')}</ul></section>`;
   }
 
+  // Atalho de check-in no Início: só leitura do que a API de check-in já devolve para hoje. Sem aulas hoje, sem migração (501)
+  // ou em erro transitório, o bloco não aparece e o Início segue normal. Nenhuma escrita sai daqui: a ação continua em #/checkin.
+  function ciStateOf(s) {
+    const r = s.request && s.request.status !== 'cancelled' ? s.request : null;
+    if (s.attended || (r && r.status === 'confirmed')) return 'confirmed';
+    if (r && r.status === 'pending') return 'pending';
+    if (s.cancelled) return 'cancelled';
+    if (r && r.status === 'rejected') return s.open ? 'rejected-open' : 'rejected';
+    if (s.open) return 'open';
+    return s.phase === 'em_breve' ? 'soon' : 'ended';
+  }
+  async function homeCheckinBlock(c) {
+    if (!VIEWS.checkin) return '';
+    let d;
+    try { d = await c.api('GET', `/api/portal/students/${encodeURIComponent(c.student.id)}/checkin`); }
+    catch (err) { if (err.status === 401) throw err; return ''; }
+    if (stale(c) || !d || !Array.isArray(d.slots) || !d.slots.length) return '';
+    const by = (k, f = () => true) => d.slots.find(s => ciStateOf(s) === k && f(s));
+    const slot = by('pending') || by('confirmed', s => s.open) || by('rejected-open') || by('open') || by('soon')
+      || d.slots.filter(s => ciStateOf(s) === 'confirmed').pop() || null;
+    if (!slot) return '';
+    const st = ciStateOf(slot);
+    const meta = `${esc(slot.start_time)}–${esc(slot.end_time)}${MOD[slot.modality] ? ' · ' + MOD[slot.modality] : ''}`;
+    const cfg = {
+      open: ['is-open', 'Check-in aberto agora', 'Fazer check-in', true, 'Chegou na academia? Avise o professor em um toque.'],
+      'rejected-open': ['is-open', 'Check-in disponível', 'Abrir check-in', true, 'A solicitação anterior foi recusada; você pode conferir ou pedir de novo.'],
+      pending: ['is-wait', 'Aguardando confirmação', 'Ver status', false, 'Pedido enviado. O professor confirma a presença na aula.'],
+      confirmed: ['is-good', 'Presença confirmada hoje', 'Ver check-in', false, 'Sua presença nesta aula já está registrada. Bom treino!'],
+      soon: ['is-soon', `Check-in abre às ${esc(slot.opens_at)}`, 'Ir para check-in', false, `Dá para avisar a partir de ${d.window_before_min} min antes da aula.`]
+    }[st];
+    if (!cfg) return '';
+    const [cls, badge, cta, solid, note] = cfg;
+    return `<section class="card home-ci ${cls}" aria-label="Check-in de hoje">
+      <div class="home-ci-top">
+        <div class="grow">
+          <div class="home-ci-badge">${badge}</div>
+          <b class="home-ci-name">${esc(slot.name)}</b>
+          <div class="l-meta">${meta}</div>
+        </div>
+        <a class="btn sm${solid ? '' : ' ghost'} home-ci-cta" href="#/checkin">${cta} <span aria-hidden="true">→</span></a>
+      </div>
+      <p class="hint home-ci-note">${note}</p></section>`;
+  }
+
   async function homeView(c) {
-    const [d, nb] = await Promise.all([c.api('GET', `/api/portal/students/${encodeURIComponent(c.student.id)}`), noticesBlock(c)]);
+    const [d, nb, ci] = await Promise.all([c.api('GET', `/api/portal/students/${encodeURIComponent(c.student.id)}`), noticesBlock(c), homeCheckinBlock(c)]);
     if (stale(c)) return null;
     const s = d.student, a = d.attendance, p = d.progress, today = d.today, nx = nextLabel(p.next);
     const lessons = d.next_lessons.map(l => `<li class="lesson">
         <div class="date-chip${l.date === today ? ' now' : ''}"><b>${dparts(l.date).day}</b><span>${WDS[dparts(l.date).wd]}</span></div>
         <div class="grow"><div class="l-top"><b>${esc(l.name)}</b><span class="time">${esc(l.start_time)}–${esc(l.end_time)}</span></div>
           <div class="l-meta">${relDay(l.date, today)}${lessonMeta(l) ? ' · ' + lessonMeta(l) : ''}</div></div></li>`).join('');
-    return nb + `<section class="card hero">
+    return ci + nb + `<section class="card hero">
         <div class="hero-row"><div><div class="eyebrow">Graduação atual</div><h2 class="hero-title">${esc(beltName(s.belt, s.degrees))}</h2></div>
           ${s.status === 'trancado' ? '<span class="pill warn">Matrícula trancada</span>' : ''}</div>
         ${beltBar(s.belt, s.degrees)}
@@ -114,7 +158,7 @@
         <div class="stat"><span class="stat-n sm">${ago(a.last, today)}</span><span class="stat-l">última aula</span></div>
       </section>
       <section class="card">
-        <div class="sec-head"><h2>Próxima graduação</h2>${p.ready ? '<span class="pill good">Critérios cumpridos</span>' : ''}</div>
+        <div class="sec-head"><h2>Próxima graduação</h2><div class="sec-head-r">${p.ready ? '<span class="pill good">Critérios cumpridos</span>' : ''}<a class="link-btn" href="#/progresso">Ver critérios</a></div></div>
         ${nx ? `<div class="prog"><div class="prog-top"><b>${esc(nx)}</b><span>${p.pct}%</span></div>
             <div class="bar" role="progressbar" aria-valuenow="${p.pct}" aria-valuemin="0" aria-valuemax="100" aria-label="Progresso até ${esc(nx)}"><i style="width:${Math.max(2, Math.min(100, p.pct))}%"></i></div>
             <p class="hint">${p.ready ? 'Você já cumpriu os critérios. A graduação é decidida pelo seu professor.' : 'Tempo de faixa, aulas e técnicas definidos pela academia.'}</p></div>`
@@ -522,7 +566,11 @@
     if (PUBLIC.includes(route())) go(hasFamily(S.me) ? 'familia' : 'inicio'); else render();
   }
 
+  let lastRouteKey = null;
   function renderShell(r) {
+    const routeKey = `${r}/${routeArg()}`;
+    if (lastRouteKey && lastRouteKey !== routeKey) window.scrollTo(0, 0);
+    lastRouteKey = routeKey;
     const v = VIEWS[r], student = S.me.students.find(s => s.id === S.sid) || S.me.students[0];
     const ctx = { me: S.me, student, api: authed };
     document.title = `${v.label} · Portal do Aluno`;
