@@ -1,7 +1,8 @@
 # Plano de lançamento em produção (release `integracao-p3-3-acesso` sobre `6eba6f6`)
 
-Estado em **26/11/2026**. Prioridade definida pelo usuário: **produção real**; o preview está **suspenso** (nada dele foi criado
-na Cloudflare). Este plano substitui a seção 4 de `docs/lancamento.md` como referência. Nenhuma operação remota de escrita foi
+Estado em **26/11/2026** (revisto no fim do dia). Direção definida pelo usuário: **produção real, sem ambientes intermediários**:
+staging e preview **não** são etapa nem destino de publicação (o preview nunca foi criado; o staging ficou como estava no ensaio
+de 26/11 e não recebe mais publicações). Este plano substitui a seção 4 de `docs/lancamento.md` como referência. Nenhuma operação remota de escrita foi
 feita para montá-lo. Legenda: **[LEITURA]**, **[LOCAL]**, **[ALTERA REMOTO]**, **[USUÁRIO]** (só o usuário pode fazer).
 
 ## 1. Estado real (com evidência)
@@ -15,9 +16,9 @@ feita para montá-lo. Legenda: **[LEITURA]**, **[LOCAL]**, **[ALTERA REMOTO]**, 
 | Backup existente | `C:\TatameBackups\production-20261116T124915Z` (feito **antes** da linha de base de 16/11; serve de histórico, **não** substitui o backup pré-lançamento) | pasta local |
 | Chave de backup | `C:\TatameKeys\tatame-prod.key` existe neste PC; `TATAME_BACKUP_KEY_FILE`, `TATAME_BACKUP_DIR` e `TATAME_EVIDENCE_DIR` definidas | leitura de nomes, 26/11 (conteúdo não lido) |
 | Disco `C:` | **BitLocker desligado** (propriedade do volume = 0; em 24/11: `FullyDecrypted`). Bloqueia exportar dados reais por regra do projeto (o export passa por SQL em claro no temporário) | 26/11 |
-| Staging | 000–008, `quick_check` ok, 0 FK; código `integracao-final` (24/11) | `check --env staging` 25/11 |
+| Staging (fora do roteiro) | 000–011 desde o ensaio de 26/11; código `41b55f8` (deployment `bbdcf021`). Revelou o 308 do Pages na tela offline, corrigido em `30f3277` | registro do wrapper 26/11 |
 | Restore-test | 000–003 | `check --env restore-test` 25/11 |
-| Release candidate | `integracao-p3-3-acesso`, `npm test` 3.106 OK (26/11), E2E todos OK (25/11; check-in 26/11), `producao_compat` OK | `docs/CONTINUIDADE.md` §4 |
+| Release candidate | ponta de `integracao-p3-3-acesso` (o commit exato vai no pedido de autorização); `npm test`, todos os E2E e `producao_compat` OK localmente em 26/11 | saída dos testes no relatório |
 
 **Ainda falta confirmar ao vivo** (só leitura, terminal interativo, pelo usuário): `check --env production` — ver §5, passo 1.
 
@@ -41,10 +42,8 @@ feita para montá-lo. Legenda: **[LEITURA]**, **[LOCAL]**, **[ALTERA REMOTO]**, 
 2. **Incidente das contas de teste** (senhas expostas numa conversa; escrita direta pelo conector): risco **ativo hoje**, com ou sem
    lançamento. Ver §4.
 3. **Estado ao vivo do `tatame-db` não lido desde 16/11** (o `check` só roda em terminal interativo).
-4. **Decisão de produto:** o botão principal da entrada diz **"Criar minha academia e testar grátis"** (`web/acesso.js`). Numa
-   instalação já configurada (a produção) ele só leva a uma tela explicativa; não existe teste grátis nem multi-academia. Proposta:
-   **mostrar esse caminho só quando a instalação ainda não tem academia** (`setup_needed`), ou trocar o texto. Correção pequena,
-   depois da sua escolha.
+4. ~~Decisão de produto do botão "Criar minha academia e testar grátis"~~: **resolvido** em `c592cd8` (instalação configurada
+   não anuncia teste grátis; o convite fica em destaque).
 
 Não bloqueia, mas registrar: o login do wrangler deste PC tem **escrita** em D1/Pages/Workers da conta inteira; e o conector da
 Cloudflare desta sessão tem consulta SQL em D1. Ambos alcançam a produção fora do wrapper. Recomendação no §4.
@@ -87,17 +86,14 @@ node tools\db.mjs check    --env production --confirm-production=tatame-db
 ```
 Esperado: 000–003 registradas, schema `94804b6c…`, `quick_check` ok, 0 FK. **Qualquer outra coisa: PARAR** e me mandar a saída.
 
-**Passo 2 — ensaio completo no staging [ALTERA REMOTO: staging]:**
+**Passo 2 — pacote da release [LOCAL]** (sem staging, por decisão do usuário em 26/11):
 ```powershell
-node tools\db.mjs migrate --env staging        # 009, 010, 011
-node tools\db.mjs check   --env staging        # 000..011, ok
 $D = Join-Path $env:TEMP "tatame-rel-$($REL.Substring(0,7))"; New-Item -ItemType Directory $D | Out-Null
 git archive --format=tar -o "$D\web.tar" $REL web; tar -xf "$D\web.tar" -C $D
-iex "$W pages deploy $D\web --project-name tatame-staging --branch main --commit-hash $REL --commit-message staging-$($REL.Substring(0,7))"
-node tools\db.mjs staging-check --env staging --confirm-destination=tatame-staging
 ```
-Depois, no celular, `https://tatame-staging.pages.dev`: entrar, Painel, Alunos (ficha, Interessados, Acompanhamento), Check-in,
-Agenda, Diário, Estoque, Graduação, Mural, exclusão segura de um aluno de teste, Portal em `/aluno/`. Staging verde = seguir.
+O pacote sai do commit, nunca da pasta de trabalho. O que o staging provou em 26/11 continua valendo (Pages + D1 reais com
+000–011, cabeçalhos de cache, service workers); o que ele não provou (fluxos com login no Pages real) passa a ser conferido nos
+testes controlados do §6, logo depois da publicação, com o plano de volta do §7 pronto.
 
 **Passo 3 — BitLocker ligado [USUÁRIO]** (ou outra máquina cifrada) e incidente do §4 resolvido.
 
@@ -153,6 +149,6 @@ backup do passo 4 como última linha.
 ## 8. Autorizações pendentes (resumo)
 
 1. Decisão do botão "Criar minha academia e testar grátis" (§3.4).
-2. Passo 2 (staging: migrar 009–011, publicar a release, `staging-check`).
+2. ~~Passo 2 (staging)~~: fora do roteiro desde 26/11; o pacote da release é local.
 3. Passos 4–7 (backup, restore-test com dados reais, migração 004–011, publicação), depois do passo 1 conferido, BitLocker ligado e
    incidente resolvido.
