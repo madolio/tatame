@@ -16,9 +16,10 @@
     "test:e2e:avisos": "node tests/with_dev_server.mjs 8794 tests/e2e_avisos.mjs avisos-capturas",
     "test:e2e:exclusao": "node tests/e2e_student_delete.mjs",
     "test:e2e:acesso": "node tests/e2e_acesso.mjs",
-    "test:preview": "node tests/preview_deploy.mjs && node tests/preview_flag.mjs",
+    "test:preview": "node tests/preview_deploy.mjs && node tests/preview_seed.mjs && node tests/preview_flag.mjs",
     "preview:deploy": "node tools/preview-deploy.mjs",
-    "test:producao-compat": "node tests/producao_compat.mjs"
+    "test:producao-compat": "node tests/producao_compat.mjs",
+    "preview:seed": "node tools/preview-seed.mjs"
   },
   "devDependencies": {
     "playwright-core": "^1.50.0",
