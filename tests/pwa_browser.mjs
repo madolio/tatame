@@ -102,9 +102,9 @@ const headerOk = async tab => {
     const R = e => e.getBoundingClientRect(), hr = R(h);
     const over = [...top.querySelectorAll(':scope > *, :scope > div:first-child > *')].filter(e => e !== h && !e.contains(h) && R(e).width > 0)
       .filter(e => { const x = R(e); return !(x.right <= hr.left + 1 || x.left >= hr.right - 1 || x.bottom <= hr.top + 1 || x.top >= hr.bottom - 1); });
-    return { w: Math.round(hr.width), over: over.map(e => e.tagName + '.' + e.className) };
+    return { w: Math.round(hr.width), lines: Math.round(hr.height / parseFloat(getComputedStyle(h).lineHeight)), over: over.map(e => e.tagName + '.' + e.className) };
   });
-  if (m) assert.ok(m.w >= 100 && !m.over.length, `cabeçalho de ${tab}: título com ${m.w}px; por cima dele: ${m.over}`);
+  if (m) assert.ok(m.w >= 100 && m.lines <= 2 && !m.over.length, `cabeçalho de ${tab}: título com ${m.w}px em ${m.lines} linhas; por cima dele: ${m.over}`);
 };
 for (const [tab, title] of [['painel', 'Academia Exemplo BJJ'], ['alunos', 'Alunos'], ['checkin', 'Check-in'], ['aulas', 'Agenda'], ['diario', 'Diário de aulas'], ['tecnicas', 'Técnicas'], ['ajustes', null]]) {
   await step(`tela ${tab}: barra inferior, cabeçalho legível, sem rolagem lateral`, async () => {
@@ -121,6 +121,12 @@ for (const [tab, title] of [['painel', 'Academia Exemplo BJJ'], ['alunos', 'Alun
     await noHScroll(); await shot('tela-' + tab);
   });
 }
+
+await step('Estoque (administrador): duas ações com texto vão para baixo do título', async () => {
+  await page.goto(BASE + '/#estoque'); await page.waitForSelector('#main h1:has-text("Produtos e estoque")');
+  await page.waitForSelector('[data-act=stk-prod-new]');
+  await headerOk('estoque'); await noHScroll(); await shot('tela-estoque');
+});
 
 await step('campos com 16px no celular (sem zoom do iPhone ao focar)', async () => {
   await page.click('.nav a[data-tab=alunos]'); await page.waitForSelector('#main input');

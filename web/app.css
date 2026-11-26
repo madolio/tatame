@@ -476,6 +476,9 @@ table.rules input { height: 32px; padding: 0 6px; text-align: center; font-varia
      Sem isto ele caía na coluna da ação e espremia o título até largura zero (letras por cima do texto). */
   .top:has(> div:first-child > h1) > div:first-child > :not(h1):not(.sub) { grid-column: 1 / -1; }
   .top:has(> div:first-child > h1) > :last-child:not(:first-child) { grid-column: 2; grid-row: 1; margin-left: 0; }
+  /* Dois botões com texto (ex.: Estoque do administrador: "Movimentar" e "Novo produto") não cabem ao lado do título:
+     espremiam "Produtos e estoque" a 30px em 320px. Vão para a linha de baixo, depois do subtítulo. */
+  .top:has(> div:first-child > h1) > :last-child:not(:first-child):has(> .btn + .btn) { grid-column: 1 / -1; grid-row: 3; justify-self: start; margin-top: 12px; }
 }
 
 
