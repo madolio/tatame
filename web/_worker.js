@@ -415,6 +415,13 @@ const AUDIT_EVENTS = {
   checkin_cancelled: { target: ['student'], outcomes: ['ok'], anon: true, detail: { conta: AUD_ID, solicitacao: AUD_ID } },
   checkin_confirmed: { target: ['student'], outcomes: ['ok'], detail: { solicitacao: AUD_ID, aula: AUD_ID } },
   checkin_rejected: { target: ['student'], outcomes: ['ok'], detail: { solicitacao: AUD_ID, aula: AUD_NULL(AUD_ID) } },
+  // ----- Autosserviço do Portal (Turmas e Eventos): conta do portal em detail.conta (actor_id NULL), reutilizando tabelas 012 e 013. -----
+  portal_class_enrolled: { target: ['class'], outcomes: ['ok'], anon: true, detail: { conta: AUD_ID, aluno: AUD_ID, matricula: AUD_ID, espera: AUD_BOOL } },
+  portal_class_cancelled: { target: ['class'], outcomes: ['ok'], anon: true, detail: { conta: AUD_ID, aluno: AUD_ID, matricula: AUD_ID, de: AUD_ONE('enrolled', 'waitlist') } },
+  portal_class_promoted: { target: ['class'], outcomes: ['ok'], anon: true, detail: { conta: AUD_ID, aluno: AUD_ID, matricula: AUD_ID } },
+  portal_event_registered: { target: ['student'], outcomes: ['ok'], anon: true, detail: { conta: AUD_ID, evento: AUD_ID, categoria: AUD_NULL(AUD_ID), inscricao: AUD_ID, espera: AUD_BOOL } },
+  portal_event_cancelled: { target: ['student'], outcomes: ['ok'], anon: true, detail: { conta: AUD_ID, evento: AUD_ID, inscricao: AUD_ID, de: AUD_ONE('registered', 'waitlist') } },
+  portal_event_promoted: { target: ['student'], outcomes: ['ok'], anon: true, detail: { conta: AUD_ID, evento: AUD_ID, inscricao: AUD_ID } },
   // ----- CRM (CRM-02, migração 008). O interessado não é tipo de alvo do audit_log (o CHECK da 003 é fechado e só se
   //       amplia reconstruindo a tabela): alvo nulo e o UUID em `lead` (decisão D1). NUNCA nome, telefone, e-mail ou texto livre. -----
   crm_lead_created: { target: [null], outcomes: ['ok'], detail: { lead: AUD_ID, origem: AUD_ONE(...CRM_SOURCES), duplicatas: AUD_INT(0, 100) } },
@@ -855,6 +862,219 @@ async function portalRoute(req, db, path, method, body, ctx) {
     return json(m[2] === 'agenda' ? await portalAgenda(db, sid, from, to) : await portalAttendance(db, sid, from, to));
   }
 
+  // ----- Autosserviço do Portal: Turmas e Matrículas (reutiliza classes e class_enrollments da 012) -----
+  if ((m = path.match(/^\/api\/portal\/students\/([^/]+)\/classes$/)) && method === 'GET') {
+    const sid = me.students.some(s => s.id === m[1]) ? m[1] : null;
+    if (!sid) throw new HttpError(404, 'Aluno não encontrado.');
+    if (!(await hasEnrollments(db))) throw new HttpError(501, 'Matrículas em turmas ainda não estão disponíveis nesta academia.');
+    return json(await portalClassesView(db, sid));
+  }
+  if ((m = path.match(/^\/api\/portal\/students\/([^/]+)\/classes\/([0-9a-f-]{36})\/enroll$/)) && method === 'POST') {
+    const sid = me.students.some(s => s.id === m[1]) ? m[1] : null;
+    if (!sid) throw new HttpError(404, 'Aluno não encontrado.');
+    if (!(await hasEnrollments(db))) throw new HttpError(501, 'Matrículas em turmas ainda não estão disponíveis nesta academia.');
+    const classId = m[2];
+    let b = {}; try { b = await body(); } catch { b = {}; }
+    const allowWaitlist = flag(b.allow_waitlist, 'Lista de espera', 0) === 1;
+    const [cls, stu, existing] = await Promise.all([
+      first(db, 'SELECT * FROM classes WHERE id = ?', classId),
+      first(db, 'SELECT id, status FROM students WHERE id = ?', sid),
+      first(db, "SELECT id, status FROM class_enrollments WHERE class_id = ? AND student_id = ? AND status IN ('enrolled', 'waitlist')", classId, sid)
+    ]);
+    if (!cls || !cls.active) throw new HttpError(404, 'Turma não encontrada ou indisponível.');
+    if (!stu || stu.status !== 'ativo') throw new HttpError(409, 'Apenas alunos com matrícula ativa podem se inscrever em turmas.');
+    if (existing) throw new HttpError(409, existing.status === 'enrolled' ? 'Você já está matriculado nesta turma.' : 'Você já está na lista de espera desta turma.');
+    const clash = await first(db, `SELECT c2.name, c2.start_time, c2.end_time FROM class_enrollments e2 JOIN classes c2 ON c2.id = e2.class_id
+      WHERE e2.student_id = ? AND e2.status = 'enrolled' AND c2.active = 1 AND c2.id <> ? AND c2.weekday = ? AND c2.start_time < ? AND c2.end_time > ? LIMIT 1`,
+      sid, classId, cls.weekday, cls.end_time, cls.start_time);
+    if (clash) throw new HttpError(409, `Conflito de horário: você já tem matrícula em ${clash.name} (${clash.start_time}–${clash.end_time}).`);
+    const eid = uuid();
+    const validRefs = "EXISTS (SELECT 1 FROM classes WHERE id = ? AND active = 1) AND EXISTS (SELECT 1 FROM students WHERE id = ? AND status = 'ativo')";
+    const noConflict = `NOT EXISTS (SELECT 1 FROM class_enrollments e2 JOIN classes c2 ON c2.id = e2.class_id
+      WHERE e2.student_id = ? AND e2.status = 'enrolled' AND c2.active = 1 AND c2.id <> ? AND c2.weekday = ? AND c2.start_time < ? AND c2.end_time > ?)`;
+    const hasSlot = "((SELECT max_capacity FROM classes WHERE id = ?) IS NULL OR (SELECT count(*) FROM class_enrollments WHERE class_id = ? AND status = 'enrolled') < (SELECT max_capacity FROM classes WHERE id = ?))";
+    let res;
+    try {
+      res = await db.batch([
+        db.prepare(`INSERT INTO class_enrollments (id, class_id, student_id, status, waitlist_pos)
+          SELECT ?, ?, ?, 'enrolled', NULL WHERE ${validRefs} AND ${noConflict} AND ${hasSlot}`).bind(
+          eid, classId, sid, classId, sid, sid, classId, cls.weekday, cls.end_time, cls.start_time, classId, classId, classId
+        ),
+        audit(db, 'portal_class_enrolled', { target: ['class', classId], detail: { conta: me.id, aluno: sid, matricula: eid, espera: false } }, { where: 'EXISTS (SELECT 1 FROM class_enrollments WHERE id = ?)', params: [eid] })
+      ]);
+    } catch (e) {
+      if (/UNIQUE/i.test(String(e && e.message))) throw new HttpError(409, 'Você já possui vínculo ativo nesta turma.');
+      throw e;
+    }
+    if (res?.[0]?.meta?.changes === 1) return json({ ...(await portalClassesView(db, sid)), action: 'enrolled' }, 201);
+    const clashNow = await first(db, `SELECT c2.name, c2.start_time, c2.end_time FROM class_enrollments e2 JOIN classes c2 ON c2.id = e2.class_id
+      WHERE e2.student_id = ? AND e2.status = 'enrolled' AND c2.active = 1 AND c2.id <> ? AND c2.weekday = ? AND c2.start_time < ? AND c2.end_time > ? LIMIT 1`,
+      sid, classId, cls.weekday, cls.end_time, cls.start_time);
+    if (clashNow) throw new HttpError(409, `Conflito de horário: você já tem matrícula em ${clashNow.name} (${clashNow.start_time}–${clashNow.end_time}).`);
+    if (!allowWaitlist) return json({ error: 'Turma lotada no momento. Você pode entrar na lista de espera.', code: 'class_full', waitlist_available: true }, 409);
+    const wid = uuid();
+    try {
+      const wres = await db.batch([
+        db.prepare(`INSERT INTO class_enrollments (id, class_id, student_id, status, waitlist_pos)
+          SELECT ?, ?, ?, 'waitlist', COALESCE((SELECT max(waitlist_pos) FROM class_enrollments WHERE class_id = ? AND status = 'waitlist'), 0) + 1
+          WHERE ${validRefs} AND ${noConflict}`).bind(wid, classId, sid, classId, classId, sid, sid, classId, cls.weekday, cls.end_time, cls.start_time),
+        audit(db, 'portal_class_enrolled', { target: ['class', classId], detail: { conta: me.id, aluno: sid, matricula: wid, espera: true } }, { where: 'EXISTS (SELECT 1 FROM class_enrollments WHERE id = ?)', params: [wid] })
+      ]);
+      if (wres?.[0]?.meta?.changes !== 1) throw new HttpError(409, 'Não foi possível entrar na lista de espera. Atualize e tente novamente.');
+    } catch (e) {
+      if (/UNIQUE/i.test(String(e && e.message))) throw new HttpError(409, 'Você já possui vínculo ativo nesta turma.');
+      throw e;
+    }
+    return json({ ...(await portalClassesView(db, sid)), action: 'waitlist' }, 201);
+  }
+  if ((m = path.match(/^\/api\/portal\/students\/([^/]+)\/classes\/([0-9a-f-]{36})\/cancel$/)) && method === 'POST') {
+    const sid = me.students.some(s => s.id === m[1]) ? m[1] : null;
+    if (!sid) throw new HttpError(404, 'Aluno não encontrado.');
+    if (!(await hasEnrollments(db))) throw new HttpError(501, 'Matrículas em turmas ainda não estão disponíveis nesta academia.');
+    const eid = m[2];
+    const enr = await first(db, 'SELECT * FROM class_enrollments WHERE id = ? AND student_id = ?', eid, sid);
+    if (!enr) throw new HttpError(404, 'Matrícula não encontrada.');
+    if (enr.status === 'cancelled') throw new HttpError(409, 'Esta matrícula já foi cancelada.');
+    const cls = await first(db, 'SELECT * FROM classes WHERE id = ?', enr.class_id);
+    const activeCond = "EXISTS (SELECT 1 FROM class_enrollments WHERE id = ? AND student_id = ? AND status IN ('enrolled', 'waitlist'))";
+    const cres = await db.batch([
+      audit(db, 'portal_class_cancelled', { target: ['class', enr.class_id], detail: { conta: me.id, aluno: sid, matricula: enr.id, de: enr.status } }, { where: activeCond, params: [enr.id, sid] }),
+      db.prepare("UPDATE class_enrollments SET status = 'cancelled', waitlist_pos = NULL, cancelled_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ? AND student_id = ? AND status IN ('enrolled', 'waitlist')").bind(enr.id, sid)
+    ]);
+    if (cres?.[1]?.meta?.changes !== 1) throw new HttpError(409, 'Esta matrícula foi alterada. Atualize a tela.');
+    if (enr.status === 'enrolled' && cls && cls.active) {
+      const cands = await all(db, `SELECT e.id, e.student_id FROM class_enrollments e JOIN students s ON s.id = e.student_id
+        WHERE e.class_id = ? AND e.status = 'waitlist' AND s.status = 'ativo' ORDER BY e.waitlist_pos ASC, e.enrolled_at ASC LIMIT 20`, cls.id);
+      for (const cand of cands) {
+        const hasSlot = "((SELECT max_capacity FROM classes WHERE id = ?) IS NULL OR (SELECT count(*) FROM class_enrollments WHERE class_id = ? AND status = 'enrolled') < (SELECT max_capacity FROM classes WHERE id = ?))";
+        const noConflict = `NOT EXISTS (SELECT 1 FROM class_enrollments e2 JOIN classes c2 ON c2.id = e2.class_id
+          WHERE e2.student_id = ? AND e2.status = 'enrolled' AND c2.active = 1 AND c2.id <> ? AND c2.weekday = ? AND c2.start_time < ? AND c2.end_time > ?)`;
+        const pres = await db.batch([
+          db.prepare(`UPDATE class_enrollments SET status = 'enrolled', waitlist_pos = NULL, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+            WHERE id = ? AND class_id = ? AND status = 'waitlist' AND ${hasSlot} AND ${noConflict}`)
+            .bind(cand.id, cls.id, cls.id, cls.id, cls.id, cand.student_id, cls.id, cls.weekday, cls.end_time, cls.start_time),
+          audit(db, 'portal_class_promoted', { target: ['class', cls.id], detail: { conta: me.id, aluno: cand.student_id, matricula: cand.id } }, { where: "EXISTS (SELECT 1 FROM class_enrollments WHERE id = ? AND status = 'enrolled')", params: [cand.id] })
+        ]);
+        if (pres?.[0]?.meta?.changes === 1) break;
+      }
+    }
+    return json({ ...(await portalClassesView(db, sid)), action: 'cancelled' });
+  }
+
+  // ----- Autosserviço do Portal: Eventos e Campeonatos (reutiliza tabelas 013; projeção fechada) -----
+  if ((m = path.match(/^\/api\/portal\/students\/([^/]+)\/events$/)) && method === 'GET') {
+    const sid = me.students.some(s => s.id === m[1]) ? m[1] : null;
+    if (!sid) throw new HttpError(404, 'Aluno não encontrado.');
+    if (!(await hasEvents(db))) throw new HttpError(501, 'Eventos e campeonatos ainda não estão disponíveis nesta academia.');
+    return json(await portalEventsView(db, sid));
+  }
+  if ((m = path.match(/^\/api\/portal\/students\/([^/]+)\/events\/([0-9a-f-]{36})\/register$/)) && method === 'POST') {
+    const sid = me.students.some(s => s.id === m[1]) ? m[1] : null;
+    if (!sid) throw new HttpError(404, 'Aluno não encontrado.');
+    if (!(await hasEvents(db))) throw new HttpError(501, 'Eventos e campeonatos ainda não estão disponíveis nesta academia.');
+    const eid = m[2];
+    let b = {}; try { b = await body(); } catch { b = {}; }
+    const categoryId = idOf(b.category_id, 'Categoria');
+    const allowWaitlist = flag(b.allow_waitlist, 'Lista de espera', 0) === 1;
+    const weightKg = b.weight_kg === undefined || b.weight_kg === null || b.weight_kg === '' ? null : real(b.weight_kg, 10, 250, 'Peso');
+    const [ev, stu, existing, catCount, cat] = await Promise.all([
+      first(db, "SELECT * FROM events WHERE id = ? AND status = 'published'", eid),
+      first(db, 'SELECT * FROM students WHERE id = ?', sid),
+      first(db, "SELECT id, status FROM event_registrations WHERE event_id = ? AND student_id = ? AND status IN ('registered', 'waitlist')", eid, sid),
+      first(db, 'SELECT count(*) n FROM event_categories WHERE event_id = ?', eid),
+      categoryId ? first(db, 'SELECT * FROM event_categories WHERE id = ? AND event_id = ?', categoryId, eid) : Promise.resolve(null)
+    ]);
+    if (!ev) throw new HttpError(404, 'Evento não encontrado ou não está aberto para inscrições.');
+    if (!stu || stu.status !== 'ativo') throw new HttpError(409, 'Apenas alunos com matrícula ativa podem se inscrever em eventos.');
+    if (existing) throw new HttpError(409, existing.status === 'registered' ? 'Você já está inscrito neste evento.' : 'Você já está na lista de espera deste evento.');
+    if (categoryId && !cat) bad('Categoria não encontrada neste evento.');
+    if (!categoryId && catCount.n > 0) bad('Escolha uma categoria para se inscrever.');
+    await validateStudentForCategory(db, ev, cat, stu, weightKg);
+
+    const rid = uuid();
+    const validRefs = "EXISTS (SELECT 1 FROM events WHERE id = ? AND status = 'published') AND EXISTS (SELECT 1 FROM students WHERE id = ? AND status = 'ativo')";
+    const hasEventSlot = "((SELECT max_participants FROM events WHERE id = ?) IS NULL OR (SELECT count(*) FROM event_registrations WHERE event_id = ? AND status = 'registered') < (SELECT max_participants FROM events WHERE id = ?))";
+    const hasCatSlot = cat
+      ? " AND ((SELECT max_participants FROM event_categories WHERE id = ?) IS NULL OR (SELECT count(*) FROM event_registrations WHERE category_id = ? AND status = 'registered') < (SELECT max_participants FROM event_categories WHERE id = ?))"
+      : '';
+    let res;
+    try {
+      res = await db.batch([
+        db.prepare(`INSERT INTO event_registrations (id, event_id, category_id, student_id, status, waitlist_pos, weight_kg)
+          SELECT ?, ?, ?, ?, 'registered', NULL, ? WHERE ${validRefs} AND ${hasEventSlot}${hasCatSlot}`).bind(
+          rid, eid, categoryId, sid, weightKg, eid, sid, eid, eid, eid, ...(cat ? [cat.id, cat.id, cat.id] : [])
+        ),
+        audit(db, 'portal_event_registered', { target: ['student', sid], detail: { conta: me.id, evento: eid, categoria: categoryId, inscricao: rid, espera: false } }, { where: 'EXISTS (SELECT 1 FROM event_registrations WHERE id = ?)', params: [rid] })
+      ]);
+    } catch (e) {
+      if (/UNIQUE/i.test(String(e && e.message))) throw new HttpError(409, 'Você já possui inscrição ativa neste evento.');
+      throw e;
+    }
+    if (res?.[0]?.meta?.changes === 1) return json({ ...(await portalEventsView(db, sid)), action: 'registered' }, 201);
+    if (!allowWaitlist) return json({ error: 'Sem vagas disponíveis no momento. Você pode entrar na lista de espera.', code: 'event_full', waitlist_available: true }, 409);
+    const wid = uuid();
+    try {
+      const wres = await db.batch([
+        db.prepare(`INSERT INTO event_registrations (id, event_id, category_id, student_id, status, waitlist_pos, weight_kg)
+          SELECT ?, ?, ?, ?, 'waitlist', COALESCE((SELECT max(waitlist_pos) FROM event_registrations WHERE event_id = ? AND status = 'waitlist'), 0) + 1, ?
+          WHERE ${validRefs}`).bind(wid, eid, categoryId, sid, eid, weightKg, eid, sid),
+        audit(db, 'portal_event_registered', { target: ['student', sid], detail: { conta: me.id, evento: eid, categoria: categoryId, inscricao: wid, espera: true } }, { where: 'EXISTS (SELECT 1 FROM event_registrations WHERE id = ?)', params: [wid] })
+      ]);
+      if (wres?.[0]?.meta?.changes !== 1) throw new HttpError(409, 'Não foi possível entrar na lista de espera. Atualize e tente novamente.');
+    } catch (e) {
+      if (/UNIQUE/i.test(String(e && e.message))) throw new HttpError(409, 'Você já possui inscrição ativa neste evento.');
+      throw e;
+    }
+    return json({ ...(await portalEventsView(db, sid)), action: 'waitlist' }, 201);
+  }
+  if ((m = path.match(/^\/api\/portal\/students\/([^/]+)\/events\/([0-9a-f-]{36})\/cancel$/)) && method === 'POST') {
+    const sid = me.students.some(s => s.id === m[1]) ? m[1] : null;
+    if (!sid) throw new HttpError(404, 'Aluno não encontrado.');
+    if (!(await hasEvents(db))) throw new HttpError(501, 'Eventos e campeonatos ainda não estão disponíveis nesta academia.');
+    const rid = m[2];
+    const reg = await first(db, 'SELECT * FROM event_registrations WHERE id = ? AND student_id = ?', rid, sid);
+    if (!reg) throw new HttpError(404, 'Inscrição não encontrada.');
+    if (reg.status === 'cancelled') throw new HttpError(409, 'Esta inscrição já foi cancelada.');
+    const ev = await first(db, 'SELECT * FROM events WHERE id = ?', reg.event_id);
+    if (!ev || ev.status !== 'published') throw new HttpError(409, 'O cancelamento só é permitido enquanto o evento estiver aberto (publicado).');
+    if (reg.checked_in) throw new HttpError(409, 'Sua presença neste evento já foi confirmada pela equipe. Fale com a academia.');
+    if (await first(db, 'SELECT 1 x FROM event_results WHERE registration_id = ?', rid)) {
+      throw new HttpError(409, 'Já existe resultado registrado para esta inscrição.');
+    }
+    const cond = "id = ? AND student_id = ? AND status IN ('registered', 'waitlist') AND checked_in = 0 AND NOT EXISTS (SELECT 1 FROM event_results WHERE registration_id = ?) AND EXISTS (SELECT 1 FROM events WHERE id = ? AND status = 'published')";
+    const cp = [rid, sid, rid, ev.id];
+    const cres = await db.batch([
+      audit(db, 'portal_event_cancelled', { target: ['student', sid], detail: { conta: me.id, evento: ev.id, inscricao: rid, de: reg.status } }, { where: `EXISTS (SELECT 1 FROM event_registrations WHERE ${cond})`, params: cp }),
+      db.prepare(`UPDATE event_registrations SET status = 'cancelled', waitlist_pos = NULL, cancelled_at = ${EVENT_NOW}, updated_at = ${EVENT_NOW} WHERE ${cond}`).bind(...cp)
+    ]);
+    if (cres?.[1]?.meta?.changes !== 1) throw new HttpError(409, 'Esta inscrição não pode mais ser cancelada. Atualize a tela.');
+    if (reg.status === 'registered') {
+      const cands = await all(db, `SELECT r.id, r.student_id, r.category_id FROM event_registrations r JOIN students s ON s.id = r.student_id
+        WHERE r.event_id = ? AND r.status = 'waitlist' AND s.status = 'ativo' ORDER BY r.waitlist_pos ASC, r.registered_at ASC LIMIT 30`, ev.id);
+      for (const cand of cands) {
+        const hasEvSlot = "((SELECT max_participants FROM events WHERE id = ?) IS NULL OR (SELECT count(*) FROM event_registrations WHERE event_id = ? AND status = 'registered') < (SELECT max_participants FROM events WHERE id = ?))";
+        const hasCSlot = cand.category_id
+          ? " AND ((SELECT max_participants FROM event_categories WHERE id = ?) IS NULL OR (SELECT count(*) FROM event_registrations WHERE category_id = ? AND status = 'registered') < (SELECT max_participants FROM event_categories WHERE id = ?))"
+          : '';
+        const pres = await db.batch([
+          db.prepare(`UPDATE event_registrations SET status = 'registered', waitlist_pos = NULL, updated_at = ${EVENT_NOW}
+            WHERE id = ? AND event_id = ? AND status = 'waitlist' AND ${hasEvSlot}${hasCSlot}`)
+            .bind(cand.id, ev.id, ev.id, ev.id, ev.id, ...(cand.category_id ? [cand.category_id, cand.category_id, cand.category_id] : [])),
+          audit(db, 'portal_event_promoted', { target: ['student', cand.student_id], detail: { conta: me.id, evento: ev.id, inscricao: cand.id } }, { where: "EXISTS (SELECT 1 FROM event_registrations WHERE id = ? AND status = 'registered')", params: [cand.id] })
+        ]);
+        if (pres?.[0]?.meta?.changes === 1) break;
+      }
+    }
+    return json({ ...(await portalEventsView(db, sid)), action: 'cancelled' });
+  }
+
+  // ----- Evolução por modalidade no Portal (reutiliza grad_enrollments / grad_records / grad_evaluations; projeção fechada) -----
+  if ((m = path.match(/^\/api\/portal\/students\/([^/]+)\/evolution$/)) && method === 'GET') {
+    const sid = me.students.some(s => s.id === m[1]) ? m[1] : null;
+    if (!sid) throw new HttpError(404, 'Aluno não encontrado.');
+    return json(await portalEvolutionView(db, sid));
+  }
+
   throw new HttpError(404, 'Rota não encontrada.');
 }
 
@@ -1066,6 +1286,206 @@ async function portalProgress(db, sid) {
     criteria: m.criteria.map(c => portalPick(c, ['key', 'label', 'current', 'target', 'unit', 'met'])),
     experience: portalPick(m.experience, ['level', 'label']), learning: portalPick(m.learning, ['pct', 'label', 'mastered', 'curriculum_size']),
     promotions: promotions.map(p => portalPick(p, ['date', 'kind', 'to_belt', 'to_degrees']))
+  };
+}
+
+// ---------- Projeções fechadas de autosserviço do Portal (Turmas, Eventos e Evolução por modalidade) ----------
+// Sem dados de outros alunos, sem ids de equipe, sem observações internas, sem contato/PII (birth_date/weight_kg).
+async function portalClassesView(db, sid) {
+  const [stu, classes, counts, myRows] = await Promise.all([
+    first(db, 'SELECT id, status FROM students WHERE id = ?', sid),
+    all(db, `SELECT c.id, c.name, c.weekday, c.start_time, c.end_time, c.level, c.modality, c.max_capacity, s.name instructor
+      FROM classes c LEFT JOIN staff s ON s.id = c.instructor_id WHERE c.active = 1 ORDER BY c.weekday, c.start_time, c.name`),
+    all(db, `SELECT class_id,
+      sum(CASE WHEN status = 'enrolled' THEN 1 ELSE 0 END) enrolled,
+      sum(CASE WHEN status = 'waitlist' THEN 1 ELSE 0 END) waitlist
+      FROM class_enrollments WHERE status IN ('enrolled', 'waitlist') GROUP BY class_id`),
+    all(db, `SELECT e.id, e.class_id, e.status, e.waitlist_pos, e.enrolled_at, e.cancelled_at,
+      c.name class_name, c.weekday, c.start_time, c.end_time, c.modality, c.level, c.active class_active, s.name instructor
+      FROM class_enrollments e JOIN classes c ON c.id = e.class_id LEFT JOIN staff s ON s.id = c.instructor_id
+      WHERE e.student_id = ? ORDER BY CASE e.status WHEN 'enrolled' THEN 0 WHEN 'waitlist' THEN 1 ELSE 2 END, c.weekday, c.start_time`, sid)
+  ]);
+  const cm = new Map(counts.map(r => [r.class_id, r]));
+  const wlRows = myRows.filter(r => r.status === 'waitlist');
+  const posMap = new Map();
+  for (const w of wlRows) {
+    const ahead = await first(db, "SELECT count(*) n FROM class_enrollments WHERE class_id = ? AND status = 'waitlist' AND (waitlist_pos < ? OR (waitlist_pos = ? AND enrolled_at <= ?))", w.class_id, w.waitlist_pos, w.waitlist_pos, w.enrolled_at);
+    posMap.set(w.id, ahead ? ahead.n : 1);
+  }
+  const activeByClass = new Map(myRows.filter(r => r.status !== 'cancelled').map(r => [r.class_id, r]));
+  const canEnroll = !!stu && stu.status === 'ativo';
+  return {
+    student_status: stu ? stu.status : 'ativo',
+    can_enroll: canEnroll,
+    my_enrollments: myRows.filter(r => r.status !== 'cancelled').map(r => ({
+      id: r.id, class_id: r.class_id, class_name: r.class_name, weekday: r.weekday, start_time: r.start_time, end_time: r.end_time,
+      duration_min: classDurationMin(r), modality: r.modality, level: r.level, instructor: r.instructor ?? null,
+      status: r.status, position: r.status === 'waitlist' ? (posMap.get(r.id) || 1) : null, enrolled_at: r.enrolled_at
+    })),
+    classes: classes.map(c => {
+      const ct = cm.get(c.id) || { enrolled: 0, waitlist: 0 };
+      const cap = c.max_capacity ?? null;
+      const mine = activeByClass.get(c.id) || null;
+      return {
+        id: c.id, name: c.name, weekday: c.weekday, start_time: c.start_time, end_time: c.end_time,
+        duration_min: classDurationMin(c), level: c.level, modality: c.modality, instructor: c.instructor ?? null,
+        max_capacity: cap, enrolled_count: ct.enrolled || 0, waitlist_count: ct.waitlist || 0,
+        spots_left: cap === null ? null : Math.max(0, cap - (ct.enrolled || 0)),
+        is_full: cap !== null && (ct.enrolled || 0) >= cap,
+        my_enrollment: mine ? { id: mine.id, status: mine.status, position: mine.status === 'waitlist' ? (posMap.get(mine.id) || 1) : null } : null
+      };
+    }),
+    history: myRows.filter(r => r.status === 'cancelled').slice(0, 15).map(r => ({
+      id: r.id, class_name: r.class_name, weekday: r.weekday, start_time: r.start_time, end_time: r.end_time, cancelled_at: r.cancelled_at
+    }))
+  };
+}
+
+async function portalCategoryEligibility(db, ev, cat, stu) {
+  try {
+    await validateStudentForCategory(db, ev, cat, stu, null);
+    return { eligible: true, reason: null, needs_weight: false };
+  } catch (e) {
+    const msg = e && e.message ? e.message : 'Categoria incompatível.';
+    return { eligible: false, reason: msg, needs_weight: /exige peso/i.test(msg) };
+  }
+}
+
+async function portalEventsView(db, sid) {
+  const today = todayStr();
+  const [stu, pubEvents, myRegs, myResults] = await Promise.all([
+    first(db, 'SELECT id, status, belt, degrees, birth_date, sex, weight_kg FROM students WHERE id = ?', sid),
+    all(db, `SELECT e.id, e.name, e.kind, e.description, e.modality, e.location, e.event_date, e.start_time, e.end_time, e.max_participants, e.status, r.name responsible
+      FROM events e LEFT JOIN staff r ON r.id = e.responsible_id
+      WHERE e.status = 'published' ORDER BY e.event_date ASC, e.start_time ASC`),
+    all(db, `SELECT r.id, r.event_id, r.category_id, r.status, r.waitlist_pos, r.checked_in, r.registered_at, r.cancelled_at,
+      e.name event_name, e.kind event_kind, e.modality event_modality, e.location event_location, e.event_date, e.start_time, e.end_time, e.status event_status,
+      c.name category_name, res.id result_id, res.placement result_placement, res.outcome result_outcome
+      FROM event_registrations r
+      JOIN events e ON e.id = r.event_id
+      LEFT JOIN event_categories c ON c.id = r.category_id
+      LEFT JOIN event_results res ON res.registration_id = r.id
+      WHERE r.student_id = ?
+      ORDER BY e.event_date DESC, e.start_time DESC, r.registered_at DESC`, sid),
+    all(db, `SELECT res.id, res.event_id, res.placement, res.outcome, res.recorded_at,
+      e.name event_name, e.kind event_kind, e.modality event_modality, e.event_date, e.location event_location,
+      c.name category_name
+      FROM event_results res
+      JOIN events e ON e.id = res.event_id
+      LEFT JOIN event_categories c ON c.id = res.category_id
+      WHERE res.student_id = ?
+      ORDER BY e.event_date DESC, res.recorded_at DESC`, sid)
+  ]);
+  const evIds = pubEvents.map(e => e.id);
+  let cats = [], evCounts = [], catCounts = [];
+  if (evIds.length) {
+    const idJson = JSON.stringify(evIds);
+    [cats, evCounts, catCounts] = await Promise.all([
+      all(db, `SELECT c.id, c.event_id, c.name, c.modality, c.belt_filter, c.grad_system_id, c.min_age, c.max_age, c.min_weight_kg, c.max_weight_kg, c.sex, c.max_participants, c.position
+        FROM event_categories c WHERE c.event_id IN (SELECT value FROM json_each(?)) ORDER BY c.position ASC, c.name ASC`, idJson),
+      all(db, `SELECT event_id,
+        sum(CASE WHEN status = 'registered' THEN 1 ELSE 0 END) registered,
+        sum(CASE WHEN status = 'waitlist' THEN 1 ELSE 0 END) waitlist
+        FROM event_registrations WHERE event_id IN (SELECT value FROM json_each(?)) AND status IN ('registered', 'waitlist') GROUP BY event_id`, idJson),
+      all(db, `SELECT category_id,
+        sum(CASE WHEN status = 'registered' THEN 1 ELSE 0 END) registered,
+        sum(CASE WHEN status = 'waitlist' THEN 1 ELSE 0 END) waitlist
+        FROM event_registrations WHERE event_id IN (SELECT value FROM json_each(?)) AND category_id IS NOT NULL AND status IN ('registered', 'waitlist') GROUP BY category_id`, idJson)
+    ]);
+  }
+  const ecm = new Map(evCounts.map(r => [r.event_id, r]));
+  const ccm = new Map(catCounts.map(r => [r.category_id, r]));
+  const activeRegByEv = new Map(myRegs.filter(r => r.status !== 'cancelled').map(r => [r.event_id, r]));
+  const wlPosMap = new Map();
+  for (const r of myRegs.filter(x => x.status === 'waitlist')) {
+    const ahead = await first(db, "SELECT count(*) n FROM event_registrations WHERE event_id = ? AND status = 'waitlist' AND (waitlist_pos < ? OR (waitlist_pos = ? AND registered_at <= ?))", r.event_id, r.waitlist_pos, r.waitlist_pos, r.registered_at);
+    wlPosMap.set(r.id, ahead ? ahead.n : 1);
+  }
+  const canRegister = !!stu && stu.status === 'ativo';
+  const eventsOut = [];
+  for (const e of pubEvents) {
+    const rc = ecm.get(e.id) || { registered: 0, waitlist: 0 };
+    const eCats = [];
+    for (const c of cats.filter(x => x.event_id === e.id)) {
+      const cc = ccm.get(c.id) || { registered: 0, waitlist: 0 };
+      const elig = stu ? await portalCategoryEligibility(db, e, c, stu) : { eligible: false, reason: 'Aluno indisponível.', needs_weight: false };
+      const cSpots = c.max_participants === null ? null : Math.max(0, c.max_participants - (cc.registered || 0));
+      eCats.push({
+        id: c.id, name: c.name, modality: c.modality ?? e.modality,
+        belt_list: c.belt_filter ? c.belt_filter.split(',').filter(Boolean) : [],
+        min_age: c.min_age, max_age: c.max_age, min_weight_kg: c.min_weight_kg, max_weight_kg: c.max_weight_kg, sex: c.sex,
+        max_participants: c.max_participants, registered_count: cc.registered || 0, waitlist_count: cc.waitlist || 0,
+        spots_left: cSpots, is_full: c.max_participants !== null && (cc.registered || 0) >= c.max_participants,
+        eligible: elig.eligible, ineligible_reason: elig.reason, needs_weight: elig.needs_weight
+      });
+    }
+    const mine = activeRegByEv.get(e.id) || null;
+    const spots = e.max_participants === null ? null : Math.max(0, e.max_participants - (rc.registered || 0));
+    eventsOut.push({
+      id: e.id, name: e.name, kind: e.kind, description: e.description ?? null, modality: e.modality, location: e.location ?? null,
+      event_date: e.event_date, start_time: e.start_time, end_time: e.end_time ?? null, responsible: e.responsible ?? null,
+      max_participants: e.max_participants, registered_count: rc.registered || 0, waitlist_count: rc.waitlist || 0,
+      spots_left: spots, is_full: e.max_participants !== null && (rc.registered || 0) >= e.max_participants,
+      categories: eCats,
+      my_registration: mine ? {
+        id: mine.id, category_id: mine.category_id, category_name: mine.category_name ?? null,
+        status: mine.status, position: mine.status === 'waitlist' ? (wlPosMap.get(mine.id) || 1) : null,
+        checked_in: !!mine.checked_in,
+        can_cancel: e.status === 'published' && !mine.checked_in && !mine.result_id,
+        result: mine.result_id ? { outcome: mine.result_outcome, placement: mine.result_placement } : null
+      } : null
+    });
+  }
+  const gold = myResults.filter(r => r.outcome === 'podium' && r.placement === 1).length;
+  const silver = myResults.filter(r => r.outcome === 'podium' && r.placement === 2).length;
+  const bronze = myResults.filter(r => r.outcome === 'podium' && r.placement === 3).length;
+  return {
+    today,
+    can_register: canRegister,
+    summary: {
+      gold, silver, bronze, podiums: gold + silver + bronze,
+      total_events: myRegs.filter(r => r.status === 'registered').length,
+      active_registrations: myRegs.filter(r => r.status === 'registered' && r.event_status === 'published').length,
+      waitlist: myRegs.filter(r => r.status === 'waitlist' && r.event_status === 'published').length,
+      checked_in: myRegs.filter(r => r.checked_in === 1).length
+    },
+    events: eventsOut,
+    registrations: myRegs.map(r => ({
+      id: r.id, event_id: r.event_id, event_name: r.event_name, event_kind: r.event_kind, event_modality: r.event_modality,
+      event_location: r.event_location ?? null, event_date: r.event_date, start_time: r.start_time, end_time: r.end_time ?? null,
+      event_status: r.event_status, category_name: r.category_name ?? null, status: r.status,
+      position: r.status === 'waitlist' ? (wlPosMap.get(r.id) || 1) : null,
+      checked_in: !!r.checked_in,
+      can_cancel: r.status !== 'cancelled' && r.event_status === 'published' && !r.checked_in && !r.result_id,
+      result: r.result_id ? { outcome: r.result_outcome, placement: r.result_placement } : null
+    })),
+    results: myResults.map(r => ({
+      id: r.id, event_id: r.event_id, event_name: r.event_name, event_kind: r.event_kind, event_modality: r.event_modality,
+      event_date: r.event_date, event_location: r.event_location ?? null, category_name: r.category_name ?? null,
+      outcome: r.outcome, placement: r.placement
+    }))
+  };
+}
+
+async function portalEvolutionView(db, sid) {
+  const hasGrad = !!(await first(db, "SELECT 1 x FROM sqlite_master WHERE type = 'table' AND name = 'grad_enrollments'"));
+  if (!hasGrad) return { trajectories: [], records: [], evaluations: [] };
+  const [enrs, recs, evals] = await Promise.all([
+    all(db, `SELECT e.id, e.degree, e.since, g.modality, g.name system_name, l.name level_name, l.color, l.color2, l.degrees max_degrees
+      FROM grad_enrollments e JOIN grad_systems g ON g.id = e.system_id JOIN grad_levels l ON l.id = e.level_id
+      WHERE e.student_id = ? ORDER BY g.modality, g.name`, sid),
+    all(db, `SELECT r.effective_date, r.kind, r.to_label, r.to_degree, g.modality, g.name system_name
+      FROM grad_records r JOIN grad_systems g ON g.id = r.system_id
+      WHERE r.student_id = ? ORDER BY r.effective_date DESC, r.created_at DESC LIMIT 60`, sid),
+    all(db, `SELECT v.date, v.scheduled_for, v.status, v.level_label, v.degree, v.result, g.modality, g.name system_name
+      FROM grad_evaluations v JOIN grad_systems g ON g.id = v.system_id
+      WHERE v.student_id = ? AND v.status IN ('agendada', 'realizada')
+      ORDER BY coalesce(v.date, v.scheduled_for) DESC, v.created_at DESC LIMIT 40`, sid)
+  ]);
+  return {
+    trajectories: enrs.map(e => ({ modality: e.modality, system: e.system_name, level: e.level_name, degree: e.degree, max_degrees: e.max_degrees, color: e.color, color2: e.color2, since: e.since })),
+    records: recs.map(r => ({ date: r.effective_date, kind: r.kind, modality: r.modality, system: r.system_name, level: r.to_label, degree: r.to_degree })),
+    evaluations: evals.map(v => ({ date: v.date || v.scheduled_for, status: v.status, modality: v.modality, system: v.system_name, level: v.level_label, degree: v.degree, result: v.result }))
   };
 }
 

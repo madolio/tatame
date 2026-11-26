@@ -173,6 +173,13 @@ const T = [
   ['GET', `/api/portal/students/${stu.id}/attendance`, null, [401, 401, 401]],
   ['GET', `/api/portal/students/${stu.id}/progress`, null, [401, 401, 401]],
   ['GET', `/api/portal/students/${stu.id}/journal`, null, [401, 401, 401]],
+  ['GET', `/api/portal/students/${stu.id}/classes`, null, [401, 401, 401]],
+  ['POST', `/api/portal/students/${stu.id}/classes/${clsEnr.id}/enroll`, {}, [401, 401, 401]],
+  ['POST', `/api/portal/students/${stu.id}/classes/00000000-0000-4000-8000-000000000000/cancel`, {}, [401, 401, 401]],
+  ['GET', `/api/portal/students/${stu.id}/events`, null, [401, 401, 401]],
+  ['POST', `/api/portal/students/${stu.id}/events/${evPub.id}/register`, {}, [401, 401, 401]],
+  ['POST', `/api/portal/students/${stu.id}/events/00000000-0000-4000-8000-000000000000/cancel`, {}, [401, 401, 401]],
+  ['GET', `/api/portal/students/${stu.id}/evolution`, null, [401, 401, 401]],
   // Diário de Aulas (equipe). Escrever: professor da aula, quem a registrou ou admin (a aula da matriz foi registrada pelo admin).
   ['GET', '/api/journal', null, [401, 'ok', 'ok']],
   ['GET', `/api/lessons/${lessonJournal.id}/journal`, null, [401, 'ok', 'ok']],

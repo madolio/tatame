@@ -138,14 +138,19 @@
   }
 
   async function homeView(c) {
-    const [d, nb, ci] = await Promise.all([c.api('GET', `/api/portal/students/${encodeURIComponent(c.student.id)}`), noticesBlock(c), homeCheckinBlock(c)]);
+    const [d, nb, ci, extra] = await Promise.all([
+      c.api('GET', `/api/portal/students/${encodeURIComponent(c.student.id)}`),
+      noticesBlock(c),
+      homeCheckinBlock(c),
+      window.TatamePortalHomeBlocks ? window.TatamePortalHomeBlocks(c) : Promise.resolve({ top: '', bottom: '' })
+    ]);
     if (stale(c)) return null;
     const s = d.student, a = d.attendance, p = d.progress, today = d.today, nx = nextLabel(p.next);
     const lessons = d.next_lessons.map(l => `<li class="lesson">
         <div class="date-chip${l.date === today ? ' now' : ''}"><b>${dparts(l.date).day}</b><span>${WDS[dparts(l.date).wd]}</span></div>
         <div class="grow"><div class="l-top"><b>${esc(l.name)}</b><span class="time">${esc(l.start_time)}–${esc(l.end_time)}</span></div>
           <div class="l-meta">${relDay(l.date, today)}${lessonMeta(l) ? ' · ' + lessonMeta(l) : ''}</div></div></li>`).join('');
-    return ci + nb + `<section class="card hero">
+    return ci + (extra && extra.top ? extra.top : '') + nb + `<section class="card hero">
         <div class="hero-row"><div><div class="eyebrow">Graduação atual</div><h2 class="hero-title">${esc(beltName(s.belt, s.degrees))}</h2></div>
           ${s.status === 'trancado' ? '<span class="pill warn">Matrícula trancada</span>' : ''}</div>
         ${beltBar(s.belt, s.degrees)}
@@ -167,7 +172,7 @@
       <section class="card">
         <div class="sec-head"><h2>Próximas aulas</h2><a class="link-btn" href="#/agenda">Ver agenda</a></div>
         ${lessons ? `<ul class="lessons">${lessons}</ul>` : '<div class="empty">Nenhuma aula prevista nas próximas duas semanas.</div>'}
-      </section>`;
+      </section>` + (extra && extra.bottom ? extra.bottom : '');
   }
 
   // Agenda: uma semana por vez (segunda a domingo), até 6 semanas para trás ou para frente da atual. 7 dias por consulta (a API aceita até 42).
@@ -207,7 +212,8 @@
             <div class="slot-tags">${l.attended ? '<span class="pill good">Você foi</span>' : ''}<span class="pill ${cls}">${l.status === 'cancelada' && l.cancel_kind === 'holiday' ? 'Feriado' : lab}</span>${canCi ? '<a class="slot-ci" href="#/checkin">Check-in →</a>' : ''}</div></li>`; }).join('')}</ul>`
           : `<div class="day-empty">${S.agFilter === 'all' ? 'Sem aulas' : 'Nenhuma aula neste filtro'}</div>`}</section>`;
     }).join('');
-    return `<div class="weekbar">
+    return `<div class="ps-ag-bar"><a class="btn ghost sm" href="#/turmas">Turmas e matrículas</a><a class="btn ghost sm" href="#/eventos">Eventos e campeonatos</a></div>
+      <div class="weekbar">
         <button class="icon-btn" data-act="week" data-d="-1" ${off <= -WEEK_SPAN ? 'disabled' : ''} aria-label="Semana anterior">‹</button>
         <div class="week-label"><b>${dshort(from)} – ${dshort(to)}</b><span>${off === 0 ? 'Esta semana' : off === 1 ? 'Próxima semana' : off === -1 ? 'Semana passada' : off > 0 ? `Daqui a ${off} semanas` : `Há ${-off} semanas`}</span></div>
         <button class="icon-btn" data-act="week" data-d="1" ${off >= WEEK_SPAN ? 'disabled' : ''} aria-label="Próxima semana">›</button></div>
@@ -249,10 +255,12 @@
     sub: c => routeArg() ? 'O que o professor registrou desta aula.' : c.me.students.length > 1 ? `Aulas em que ${esc(c.student.name.split(' ')[0])} esteve, com o que foi trabalhado.` : 'O que foi trabalhado nas aulas em que você esteve.',
     render: c => routeArg() ? journalDetail(c, routeArg()) : journalView(c) };
   const NAV = ['inicio', 'agenda', 'diario', 'presenca', 'progresso', 'perfil'];
-  // Telas em arquivos próprios (ex.: aluno/checkin.js, carregado logo depois deste) se registram aqui: tela, ícone e posição na
+  const NAV_PARENT = {};
+  // Telas em arquivos próprios (ex.: aluno/checkin.js e aluno/autoservico.js) se registram aqui: tela, ícone e posição na
   // navegação. Recebem o mesmo contexto das outras telas ({ student, me, api }); toda regra de acesso continua no servidor.
   window.TatamePortal = Object.freeze({
     addView(key, view, icon, after) { if (VIEWS[key]) return; VIEWS[key] = view; ICON[key] = icon; NAV.splice(NAV.indexOf(after) + 1, 0, key); },
+    addPage(key, view, parentNav) { if (VIEWS[key]) return; VIEWS[key] = view; if (parentNav) NAV_PARENT[key] = parentNav; },
     isCurrent: (c, key) => route() === key && !stale(c)
   });
 
@@ -475,7 +483,10 @@
     return u ? `Faltam ${fmtNum(rem, u)} ${esc(u)}` : 'Ainda não cumprido';
   }
   async function progressView(c) {
-    const d = await c.api('GET', `/api/portal/students/${encodeURIComponent(c.student.id)}/progress`);
+    const [d, extra] = await Promise.all([
+      c.api('GET', `/api/portal/students/${encodeURIComponent(c.student.id)}/progress`),
+      window.TatamePortalEvolutionBlocks ? window.TatamePortalEvolutionBlocks(c) : Promise.resolve('')
+    ]);
     if (stale(c)) return null;
     const s = d.student, nx = nextLabel(d.next), crit = d.criteria || [], done = crit.filter(x => x.met).length;
     const critHtml = crit.map(x => { const pct = x.target > 0 ? Math.min(100, Math.round(x.current / x.target * 100)) : 100;
@@ -506,6 +517,7 @@
       </section>
       <section class="card"><h2>Histórico de graduações</h2>
         ${promos ? `<ul class="lessons">${promos}</ul>` : '<div class="empty">Nenhuma graduação registrada no sistema ainda.</div>'}</section>
+      ${extra || ''}
       <p class="hint note">Critérios e percentuais são calculados pela academia a partir das aulas registradas. Eles orientam, mas não substituem a avaliação do professor.</p>`;
   }
 
@@ -658,7 +670,7 @@
             <select id="pick" aria-label="Escolher aluno">${S.me.students.map(s => `<option value="${esc(s.id)}" ${s.id === student.id ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label>`
           : `<div class="who-chip"><span class="avatar">${esc(initials(student.name))}</span><span class="nm">${esc(student.name)}</span></div>`}</div></header>
       <nav class="nav${navFor(S.me).length > 6 ? ' many' : ''}" aria-label="Seções" style="grid-template-columns:repeat(${navFor(S.me).length},minmax(0,1fr))"><div class="side-brand brand"><span class="mark" aria-hidden="true">T</span><div><b>Tatame</b><small>${esc(S.academy || 'Portal do Aluno')}</small></div></div>
-        ${navFor(S.me).map(k => `<a href="#/${k}" ${k === r ? 'aria-current="page"' : ''}>${ICON[k]}<span>${VIEWS[k].label}</span></a>`).join('')}</nav>
+        ${navFor(S.me).map(k => `<a href="#/${k}" ${k === r || NAV_PARENT[r] === k ? 'aria-current="page"' : ''}>${ICON[k]}<span>${VIEWS[k].label}</span></a>`).join('')}</nav>
       <main class="view${v.wide ? ' wide' : ''}" id="main"><div class="view-head"><h1>${v.title(ctx)}</h1><p>${v.sub(ctx)}</p></div>${noticeHtml()}<div id="view-body"><div class="skeleton"></div><div class="skeleton"></div></div></main></div>`;
     const pick = $('#pick');
     if (pick) pick.onchange = () => { if (S.me.students.some(s => s.id === pick.value)) { S.sid = pick.value; store.set('tp-sid', S.sid); render(); } };
