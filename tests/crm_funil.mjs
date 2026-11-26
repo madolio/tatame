@@ -121,7 +121,11 @@ const re = await call(beto, 'POST', `/api/crm/leads/${L2}/stage`, { stage_id: S.
 ok(re.status === 200 && re.body.lead.status === 'aberto' && re.body.lead.stage.id === S.exp && re.body.lead.lost === null && re.body.lead.lost_reason === null, 'reabrir: volta em aberto, sem os dados da perda na ficha');
 ok(one('SELECT lost_category, lost_at, lost_by, lost_stage_id FROM crm_leads WHERE id = ?', L2).lost_at === null, 'reabrir: colunas da perda limpas no banco');
 h = await hist(ana, L2);
-ok(h.items[0].body === 'Reaberto: Perdido → Aula experimental agendada' && h.items[0].staff.id === BETO && h.items.length === 3, 'reabrir: o histórico mantém a perda e registra a reabertura');
+// A perda e a reabertura são movimentações 'sistema' gravadas com o relógio do servidor (milissegundos) e id aleatório:
+// num empate de horário a posição entre as duas é sorteada. Procura o registro e confere que ele é o mais recente.
+const rb = h.items.filter(i => i.body === 'Reaberto: Perdido → Aula experimental agendada');
+ok(rb.length === 1 && rb[0].staff.id === BETO && h.items.length === 3 && h.items.some(i => i.to_stage && i.to_stage.id === S.perdido)
+  && h.items.every(i => i.occurred_at <= rb[0].occurred_at), 'reabrir: o histórico mantém a perda e registra a reabertura');
 ok(lastAudit('crm_lead_stage_moved').d.reaberto === true, 'reabrir: auditoria marca reaberto');
 
 console.log('-- interações: registro, tipos e validação --');

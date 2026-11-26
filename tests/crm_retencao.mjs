@@ -25,6 +25,10 @@ const TZP = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', ho
 const nowP = () => Object.fromEntries(TZP.formatToParts(new Date(Date.now() - 60e3)).map(x => [x.type, x.value]));
 const today = (p => `${p.year}-${p.month}-${p.day}`)(nowP()), NOW = (p => `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}`)(nowP());
 const addD = (s, n) => new Date(Date.parse(s + 'T12:00:00Z') + n * 864e5).toISOString().slice(0, 10);
+// Horário local de "min" minutos atrás. Os contatos do aluno VINTE usam horários distintos e crescentes: com todos no mesmo
+// minuto (NOW), o "último contato" dependeria só do created_at em milissegundos e, num empate, do id aleatório.
+const AGO = min => (p => `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}`)(Object.fromEntries(TZP.formatToParts(new Date(Date.now() - min * 60e3)).map(x => [x.type, x.value])));
+const T_I1 = AGO(30), T_QV = AGO(20);
 const lastAudit = ev => { const r = one('SELECT * FROM audit_log WHERE event = ? ORDER BY id DESC LIMIT 1', ev); return r && { ...r, d: r.detail ? JSON.parse(r.detail) : null }; };
 const nAudit = ev => one('SELECT count(*) n FROM audit_log WHERE event = ?', ev).n;
 const attSnap = () => JSON.stringify(all('SELECT * FROM attendance ORDER BY lesson_id, student_id'));
@@ -106,7 +110,7 @@ console.log('-- histórico de contatos do aluno --');
 const SI = id => call(ana, 'GET', `/api/students/${id}/interactions`);
 const C = (ck, id, b) => call(ck, 'POST', `/api/students/${id}/interactions`, b);
 const ATT0 = attSnap();
-r = await C(ana, VINTE, { kind: 'ligacao', body: 'Não atendeu, deixei recado', occurred_at: NOW, outcome: 'sem_resposta' });
+r = await C(ana, VINTE, { kind: 'ligacao', body: 'Não atendeu, deixei recado', occurred_at: T_I1, outcome: 'sem_resposta' });
 const I1 = r.body.interaction;
 ok(r.status === 201 && I1.kind === 'ligacao' && I1.outcome === 'sem_resposta' && I1.staff.id === ANA && I1.can_edit, 'professora registra ligação com resultado; ela é a autora');
 r = await SI(VINTE);
@@ -117,7 +121,7 @@ for (const [b, why] of [[{ kind: 'nota', body: 'x', occurred_at: NOW, outcome: '
   ok((await C(ana, VINTE, b)).status === 400, `recusa: ${why} (400)`);
 const lead = (await call(ana, 'POST', '/api/crm/leads', { name: 'Lia Lead', phone: '(11) 92222-0001', source: 'site' })).body.lead.id;
 ok((await call(ana, 'POST', `/api/crm/leads/${lead}/interactions`, { kind: 'ligacao', body: 'x', occurred_at: NOW, outcome: 'quer_voltar' })).status === 400, 'interessado não tem resultado de contato de retenção (400)');
-for (const k of ['whatsapp', 'email', 'visita', 'nota']) ok((await C(beto, VINTE, { kind: k, body: `registro ${k}`, occurred_at: NOW })).status === 201, `registra ${k}`);
+for (const [i, k] of ['whatsapp', 'email', 'visita', 'nota'].entries()) ok((await C(beto, VINTE, { kind: k, body: `registro ${k}`, occurred_at: AGO(25 - i) })).status === 201, `registra ${k}`);
 r = await SI(VINTE);
 ok(r.body.items.length === 5 && r.body.items.filter(i => i.staff.id === BETO).length === 4 && r.body.items.every(i => i.can_edit === (i.staff.id === ANA)), 'cada registro com o autor; a professora só edita os dela');
 
@@ -125,7 +129,7 @@ console.log('-- tarefa de retorno e interesse em voltar --');
 let ti = nAudit('crm_task_created'), ic = one('SELECT count(*) n FROM crm_interactions').n;
 r = await C(ana, VINTE, { kind: 'whatsapp', body: 'Quer voltar semana que vem', occurred_at: NOW, outcome: 'quer_voltar', task: { title: 'x', due_date: addD(today, 3), assignee_id: ANA } });
 ok(r.status === 400 && one('SELECT count(*) n FROM crm_interactions').n === ic && nAudit('crm_task_created') === ti, 'tarefa inválida: nada gravado (nem o contato)');
-r = await C(ana, VINTE, { kind: 'whatsapp', body: 'Quer voltar semana que vem', occurred_at: NOW, outcome: 'quer_voltar', task: { title: 'Confirmar volta do Davi', due_date: addD(today, 3), assignee_id: ANA } });
+r = await C(ana, VINTE, { kind: 'whatsapp', body: 'Quer voltar semana que vem', occurred_at: T_QV, outcome: 'quer_voltar', task: { title: 'Confirmar volta do Davi', due_date: addD(today, 3), assignee_id: ANA } });
 const TASK = r.body.task;
 ok(r.status === 201 && r.body.interaction.outcome === 'quer_voltar' && TASK && TASK.target.type === 'student' && TASK.target.id === VINTE && TASK.assignee.id === ANA, 'interesse em voltar e tarefa de acompanhamento na mesma transação');
 const ca = lastAudit('crm_interaction_created');
@@ -141,7 +145,7 @@ ok(attSnap() === ATT0, 'contato, resultado, tarefa e conclusão não criaram pre
 
 console.log('-- editar e excluir --');
 ok((await call(beto, 'PUT', `/api/crm/interactions/${I1.id}`, { kind: 'ligacao', body: 'mudou', occurred_at: NOW, outcome: 'conversou' })).status === 403, 'outro professor não edita o contato (403)');
-r = await call(ana, 'PUT', `/api/crm/interactions/${I1.id}`, { kind: 'ligacao', body: 'Atendeu depois e conversamos', occurred_at: NOW, outcome: 'conversou' });
+r = await call(ana, 'PUT', `/api/crm/interactions/${I1.id}`, { kind: 'ligacao', body: 'Atendeu depois e conversamos', occurred_at: T_I1, outcome: 'conversou' });
 ok(r.status === 200 && r.body.interaction.outcome === 'conversou' && lastAudit('crm_interaction_updated').d.aluno === VINTE && lastAudit('crm_interaction_updated').d.campos.includes('outcome'), 'autora edita o resultado; auditoria com o campo');
 ok((await call(ana, 'PUT', `/api/crm/interactions/${I1.id}`, { kind: 'nota', body: 'x', occurred_at: NOW, outcome: 'conversou' })).status === 400, 'editar para nota com resultado: 400');
 raw.prepare("UPDATE crm_interactions SET created_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-8 days') WHERE id = ?").run(I1.id);
