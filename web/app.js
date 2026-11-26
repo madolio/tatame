@@ -215,7 +215,7 @@ function renderShell() {
 }
 let lastRoute = '';
 function renderSide(r) {
-  $$('.nav a').forEach(a => { const on = a.dataset.tab === r || (ALUNOS_ROUTES.includes(r) && a.dataset.tab === 'alunos') || (['turmas', 'turma'].includes(r) && a.dataset.tab === 'aulas') || (['estoque', 'produto', 'graduacao', 'grad-sistema'].includes(r) && a.dataset.tab === 'ajustes'); a.classList.toggle('on', on); if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+  $$('.nav a').forEach(a => { const on = a.dataset.tab === r || (ALUNOS_ROUTES.includes(r) && a.dataset.tab === 'alunos') || (['turmas', 'turma', 'eventos', 'evento'].includes(r) && a.dataset.tab === 'aulas') || (['estoque', 'produto', 'graduacao', 'grad-sistema'].includes(r) && a.dataset.tab === 'ajustes'); a.classList.toggle('on', on); if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
   const due = S.dashboard.todays.filter(c => !c.lesson).length;
   $('[data-count=alunos]').textContent = S.students.filter(s => s.status === 'ativo').length;
   const dc = $('[data-count=aulas]'); dc.textContent = due || ''; dc.classList.toggle('due', due > 0); dc.title = due ? `${due} chamada${due > 1 ? 's' : ''} pendente${due > 1 ? 's' : ''} hoje` : '';
@@ -473,6 +473,8 @@ VIEWS.aluno = id => {
     body = grdStudentSection(s);   // GRD-01 (web/graduacao.js): graduação por modalidade, separada da faixa de jiu-jitsu do cadastro
   } else if (tab === 'turmas') {
     body = tmStudentSection(s, detail.enrollments || []);   // Turmas e matrículas (web/turmas.js)
+  } else if (tab === 'eventos') {
+    body = evStudentSection(s);   // Eventos e campeonatos (web/eventos.js)
   } else if (tab === 'materiais') {
     body = stkStudentSection(s);   // EST-01 (web/estoque.js): materiais recebidos, separados de presença, tarefas e CRM
   } else if (tab === 'portal') {
@@ -492,7 +494,7 @@ VIEWS.aluno = id => {
       <div class="stat"><div class="stat-label">Frequência</div><div class="stat-value">${n1(m.weekly_avg)}<small>aulas/sem</small></div><div class="delta ${m.at_risk ? 'down' : ''}">${m.classes_last_30d} em 30 dias · última ${ago(m.last_attendance)}</div></div>
       <div class="stat"><div class="stat-label">No sistema</div><div class="stat-value">${m.classes_total}<small>aulas</small></div><div class="delta">${n1(m.mat_hours)} h de tatame${s.imported_classes_belt ? ` · +${s.imported_classes_belt} antes` : ''}</div></div>
     </div>
-    <div class="tabs" role="tablist">${[['graduacao', 'Graduação'], ['evolucao', 'Evolução'], ['turmas', 'Turmas'], ['tecnicas', 'Técnicas'], ['presencas', 'Presenças'], ['acompanhamento', 'Acompanhamento'], ['materiais', 'Materiais'], ['dados', 'Dados'], ['portal', 'Portal']].map(([k, l]) => `<button data-act="detail-tab" data-id="${k}" class="${tab === k ? 'on' : ''}" role="tab" aria-selected="${tab === k}">${l}</button>`).join('')}</div>
+    <div class="tabs" role="tablist">${[['graduacao', 'Graduação'], ['evolucao', 'Evolução'], ['turmas', 'Turmas'], ['eventos', 'Eventos'], ['tecnicas', 'Técnicas'], ['presencas', 'Presenças'], ['acompanhamento', 'Acompanhamento'], ['materiais', 'Materiais'], ['dados', 'Dados'], ['portal', 'Portal']].map(([k, l]) => `<button data-act="detail-tab" data-id="${k}" class="${tab === k ? 'on' : ''}" role="tab" aria-selected="${tab === k}">${l}</button>`).join('')}</div>
     <div class="tab-body">${body}</div>`,
     after() {
       if (tab === 'presencas') Charts.bars($('#ch-stu'), weekly.map(w => ({ label: sd(w.week), value: w.count, tip: `<b>${w.count} aula${w.count === 1 ? '' : 's'}</b> · semana de ${sd(w.week)}` })), { empty: 'Ainda sem presenças' });
@@ -617,7 +619,7 @@ VIEWS.aulas = () => {
     const wdToday = pd(S.today).getDay(), now = nowMin();
     const todayCls = S.classes.filter(c => c.active && c.weekday === wdToday).sort((a, b) => a.start_time.localeCompare(b.start_time));
     const live = todayCls.find(c => now >= hm(c.start_time) && now < hm(c.end_time)), soon = !live && todayCls.find(c => now < hm(c.start_time));
-    body = `<div class="card tight tm-banner"><div><b class="small">Turmas, vagas e matrículas</b><div class="muted xs">Gerencie capacidade máxima, alunos matriculados e lista de espera por turma.</div></div><a class="btn ghost sm" href="#turmas">${I('users', 14)} Gerenciar turmas →</a></div>` + (S.classes.length ? `<div class="week">${[1, 2, 3, 4, 5, 6, 0].map(w => {
+    body = `<div class="card tight tm-banner"><div><b class="small">Turmas, matrículas e eventos</b><div class="muted xs">Gerencie capacidade e lista de espera das turmas ou organize campeonatos e seminários.</div></div><div class="row" style="gap:6px;flex-wrap:wrap"><a class="btn ghost sm" href="#turmas">${I('users', 14)} Turmas</a><a class="btn ghost sm" href="#eventos">${I('medal', 14)} Eventos</a></div></div>` + (S.classes.length ? `<div class="week">${[1, 2, 3, 4, 5, 6, 0].map(w => {
       const arr = S.classes.filter(c => c.weekday === w).sort((a, b) => a.start_time.localeCompare(b.start_time));
       return `<div class="wcol ${arr.length ? '' : 'none'} ${w === wdToday ? 'today' : ''}"><div class="wcol-h">${cap(WD[w])}${w === wdToday ? '<span class="tag accent">hoje</span>' : ''}</div>
         ${arr.map(c => { const hl = c === live ? 'agora' : c === soon ? 'próxima' : ''; const capTxt = c.max_capacity != null ? `${c.enrolled_count || 0}/${c.max_capacity} vagas${c.waitlist_count ? ` · ${c.waitlist_count} esp.` : ''}` : (c.enrolled_count ? `${c.enrolled_count} matriculados` : ''); return `<button class="cls ${c.active ? '' : 'off'} ${hl ? 'now' : ''}" data-act="class-edit" data-id="${c.id}"><span class="cls-t num">${c.start_time}–${c.end_time}${hl ? ` <em>${hl}</em>` : ''}</span><b>${esc(c.name)}</b>
@@ -839,6 +841,7 @@ VIEWS.ajustes = () => {
     html: `<div class="top"><div><h1>Ajustes</h1><div class="sub">${esc(S.me.name)} · ${S.me.role === 'admin' ? 'Administrador' : 'Professor'}</div></div><button class="icon-btn" data-act="logout" aria-label="Sair">${I('logout', 18)}</button></div>
     ${adm ? `<form id="acad" class="card row" novalidate><label class="field grow"><span>Nome da academia</span><input class="input" name="academy_name" maxlength="80" value="${esc(S.settings.academy_name || '')}"></label><button class="btn" style="align-self:flex-end">Salvar</button></form>` : ''}
     <a class="card row stk-entry tm-entry" href="#turmas">${I('users', 20)}<span class="grow"><b>Turmas e matrículas</b><span class="muted xs" style="display:block">Capacidade máxima, vagas disponíveis, alunos matriculados e lista de espera</span></span>${I('right', 16)}</a>
+    <a class="card row stk-entry ev-entry" href="#eventos">${I('medal', 20)}<span class="grow"><b>Eventos e campeonatos</b><span class="muted xs" style="display:block">Campeonatos, seminários, categorias, inscrições, presença e pódios</span></span>${I('right', 16)}</a>
     <a class="card row stk-entry" href="#estoque">${I('book', 20)}<span class="grow"><b>Produtos e estoque</b><span class="muted xs" style="display:block">Quimonos, faixas e materiais: saldos, entradas, saídas e entregas aos alunos</span></span>${I('right', 16)}</a>
     <a class="card row stk-entry grd-entry" href="#graduacao">${I('medal', 20)}<span class="grow"><b>Graduação por modalidade</b><span class="muted xs" style="display:block">Sistemas de faixas de cada modalidade, promoções, avaliações técnicas e indicadores</span></span>${I('right', 16)}</a>
     <div class="section-title"><h2>Critérios de graduação</h2>${adm ? '' : '<span class="muted xs">só o administrador edita</span>'}</div>
@@ -1285,6 +1288,7 @@ window.addEventListener('hashchange', () => {
   stkOnNav();   // EST-01: produto e materiais voltam do servidor (web/estoque.js)
   grdOnNav();   // GRD-01: a evolução do aluno volta do servidor (web/graduacao.js)
   tmOnNav();    // Turmas e matrículas (web/turmas.js)
+  evOnNav();    // Eventos e campeonatos (web/eventos.js)
   const [r, id] = route();
   if (r === 'aluno' && (!detail || detail.student.id !== id)) { S.ui.detailTab = 'graduacao'; detail = null; }
   if (r === 'aulas') lessonsCache = null;

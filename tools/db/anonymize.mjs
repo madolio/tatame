@@ -99,6 +99,17 @@ export const RULES = {
   // 012 (turmas e matrículas): observação é texto livre (pode citar aluno/responsável), sempre substituída. Ids, estado, fila e datas ficam.
   class_enrollments: { columns: { id: 'keep', class_id: 'keep', student_id: 'keep', status: 'keep', waitlist_pos: 'keep', notes: ifSet('notes', REDACTED),
     enrolled_by: 'keep', enrolled_at: 'keep', cancelled_by: 'keep', cancelled_at: 'keep', updated_at: 'keep' } },
+  // 013 (eventos e campeonatos): descrições, motivos e observações livres são substituídos; nomes de evento/categoria/local são conferidos por scan; ids, estados, presença e classificações ficam.
+  events: { columns: { id: 'keep', name: 'scan', kind: 'keep', description: ifSet('description', REDACTED), modality: 'scan', location: 'scan',
+    event_date: 'keep', start_time: 'keep', end_time: 'keep', responsible_id: 'keep', max_participants: 'keep', status: 'keep',
+    published_at: 'keep', closed_at: 'keep', cancelled_at: 'keep', cancel_reason: ifSet('cancel_reason', REDACTED), created_by: 'keep', created_at: 'keep', updated_at: 'keep' } },
+  event_categories: { columns: { id: 'keep', event_id: 'keep', name: 'scan', modality: 'scan', belt_filter: 'keep', grad_system_id: 'keep',
+    min_age: 'keep', max_age: 'keep', min_weight_kg: 'keep', max_weight_kg: 'keep', sex: 'keep', max_participants: 'keep', position: 'keep', created_at: 'keep', updated_at: 'keep' } },
+  event_registrations: { columns: { id: 'keep', event_id: 'keep', category_id: 'keep', student_id: 'keep', status: 'keep', waitlist_pos: 'keep',
+    weight_kg: 'keep', checked_in: 'keep', checked_in_at: 'keep', checked_in_by: 'keep', seed: 'keep', notes: ifSet('notes', REDACTED),
+    registered_by: 'keep', registered_at: 'keep', cancelled_by: 'keep', cancelled_at: 'keep', updated_at: 'keep' } },
+  event_results: { columns: { id: 'keep', event_id: 'keep', category_id: 'keep', registration_id: 'keep', student_id: 'keep', placement: 'keep',
+    outcome: 'keep', notes: ifSet('notes', REDACTED), recorded_by: 'keep', recorded_at: 'keep' } },
   student_instructors: { columns: { id: 'keep', student_id: 'keep', staff_id: 'keep', since: 'keep', ended_at: 'keep', created_by: 'keep', created_at: 'keep' } },
   attendance: { columns: { lesson_id: 'keep', student_id: 'keep' } },
   techniques: { columns: { id: 'keep', name: 'scan', category: 'keep', min_belt: 'keep', difficulty: 'keep', description: 'scan', active: 'keep' } },
@@ -137,6 +148,7 @@ function sensitiveValues(db, tables) {
   grab('crm_interactions', ['body']); grab('crm_tasks', ['title', 'notes']); grab('stock_movements', ['note']); grab('stock_products', ['description']);
   grab('grad_systems', ['description']); grab('grad_criteria', ['description']); grab('grad_enrollments', ['notes']); grab('grad_records', ['justification', 'note']);
   grab('grad_evaluations', ['notes', 'next_steps', 'cancel_reason']); grab('grad_evaluation_scores', ['comment']);
+  grab('events', ['description', 'cancel_reason']); grab('event_registrations', ['notes']); grab('event_results', ['notes']);
   grab('lessons', ['title', 'notes']); grab('agenda_exceptions', ['reason']); grab('promotions', ['notes']); grab('skills', ['note']); grab('audit_log', ['detail']);
   grab('auth_sessions', ['token_hash']); grab('password_resets', ['code_hash']); grab('login_attempts', ['key']);
   if (tables.includes('settings')) for (const r of db.prepare("SELECT value FROM settings WHERE key IN ('academy_name', 'setup_token')").all()) add(r.value, false);

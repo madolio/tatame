@@ -318,11 +318,17 @@ const riskDaysOf = v => { const n = Number(v); return Number.isInteger(n) && n >
 const CRM_STATUS_LABEL = { aberto: 'Em aberto', convertido: 'Convertido', perdido: 'Perdido' };
 const CRM_LOST = { preco: 'Preço', horario: 'Horário das aulas', distancia: 'Distância', sem_resposta: 'Parou de responder',
   outra_academia: 'Escolheu outra academia', desistiu: 'Desistiu de treinar', outro: 'Outro motivo' };
+const EVENT_KINDS = ['campeonato', 'seminario', 'exame', 'festival', 'treino_especial', 'outro'];
+const EVENT_STATUSES = ['draft', 'published', 'closed', 'cancelled'];
+const EVENT_OUTCOMES = ['podium', 'participated', 'disqualified', 'walkover'];
+const EVENT_EDIT_FIELDS = ['name', 'kind', 'description', 'modality', 'location', 'event_date', 'start_time', 'end_time', 'responsible_id', 'max_participants'];
+const EVENT_CAT_FIELDS = ['name', 'modality', 'belt_filter', 'grad_system_id', 'min_age', 'max_age', 'min_weight_kg', 'max_weight_kg', 'sex', 'max_participants', 'position'];
 const DENY_ACTIONS = ['student_delete', 'student_graduation_fix', 'promotion_undo', 'lesson_update', 'lesson_delete', 'class_delete',
   'technique_create', 'technique_update', 'technique_delete', 'rules_update', 'settings_update', 'staff_create', 'staff_update', 'students_export',
   'lesson_cancel', 'agenda_holiday', 'portal_link_revoke', 'portal_account_revoke', 'journal_save', 'checkin_decide', 'crm_lead_delete', 'crm_interaction_update', 'crm_interaction_delete',
   'crm_task_update', 'crm_task_delete', 'crm_task_done', 'crm_reports', 'crm_reports_export', 'stock_admin', 'stock_adjust',
-  'grad_admin', 'grad_correct', 'grad_evaluation_annul', 'notice_update', 'notice_delete'];
+  'grad_admin', 'grad_correct', 'grad_evaluation_annul', 'notice_update', 'notice_delete',
+  'event_cancel', 'event_reopen', 'event_category_delete', 'event_result_delete'];
 const TARGET_ID = { staff: AUD_ID, student: AUD_ID, lesson: AUD_ID, promotion: AUD_ID, class: AUD_ID, technique: v => typeof v === 'string' && /^\d{1,10}$/.test(v),
   rules: v => v === null, settings: AUD_ONE('academy_name', 'risk_days'), export: AUD_ONE('alunos.csv', 'crm_relatorio.csv') };
 const PROMO = { aluno: AUD_ID, tipo: AUD_ONE('grau', 'faixa'), de_faixa: AUD_ONE(...BELTS), de_graus: AUD_INT(0, 6), para_faixa: AUD_ONE(...BELTS), para_graus: AUD_INT(0, 6) };
@@ -459,7 +465,22 @@ const AUDIT_EVENTS = {
   // ----- Mural de avisos (migração 011). Alvo nulo (o CHECK de target_type da 003 é fechado) e o UUID em `aviso`. Título e texto nunca entram. -----
   notice_created: { target: [null], outcomes: ['ok'], detail: { aviso: AUD_ID, publico: AUD_ONE('todos', 'alunos', 'responsaveis'), turma: AUD_BOOL, fixado: AUD_BOOL } },
   notice_updated: { target: [null], outcomes: ['ok'], detail: { aviso: AUD_ID, campos: AUD_LIST(AUD_ONE('title', 'body', 'audience', 'class_id', 'pinned', 'starts_on', 'ends_on'), 7) } },
-  notice_deleted: { target: [null], outcomes: ['ok'], detail: { aviso: AUD_ID, estava: AUD_ONE('agendado', 'no_ar', 'encerrado') } }
+  notice_deleted: { target: [null], outcomes: ['ok'], detail: { aviso: AUD_ID, estava: AUD_ONE('agendado', 'no_ar', 'encerrado') } },
+  // ----- Eventos e campeonatos (migração 013). Só ids, domínios fechados, campos e números: sem nomes, descrições ou motivos livres. -----
+  event_created: { target: [null], outcomes: ['ok'], detail: { evento: AUD_ID, tipo: AUD_ONE(...EVENT_KINDS), data: isDate } },
+  event_updated: { target: [null], outcomes: ['ok'], detail: { evento: AUD_ID, campos: AUD_LIST(AUD_ONE(...EVENT_EDIT_FIELDS), EVENT_EDIT_FIELDS.length) } },
+  event_status_changed: { target: [null], outcomes: ['ok'], detail: { evento: AUD_ID, de: AUD_ONE(...EVENT_STATUSES), para: AUD_ONE(...EVENT_STATUSES) } },
+  event_category_created: { target: [null], outcomes: ['ok'], detail: { evento: AUD_ID, categoria: AUD_ID } },
+  event_category_updated: { target: [null], outcomes: ['ok'], detail: { evento: AUD_ID, categoria: AUD_ID, campos: AUD_LIST(AUD_ONE(...EVENT_CAT_FIELDS), EVENT_CAT_FIELDS.length) } },
+  event_category_deleted: { target: [null], outcomes: ['ok'], detail: { evento: AUD_ID, categoria: AUD_ID } },
+  event_registered: { target: ['student'], outcomes: ['ok'], detail: { evento: AUD_ID, categoria: AUD_NULL(AUD_ID), inscricao: AUD_ID } },
+  event_waitlisted: { target: ['student'], outcomes: ['ok'], detail: { evento: AUD_ID, categoria: AUD_NULL(AUD_ID), inscricao: AUD_ID, posicao: AUD_INT(1, 10000) } },
+  event_registration_updated: { target: ['student'], outcomes: ['ok'], detail: { evento: AUD_ID, inscricao: AUD_ID, campos: AUD_LIST(AUD_ONE('category_id', 'weight_kg', 'seed', 'notes'), 4) } },
+  event_registration_promoted: { target: ['student'], outcomes: ['ok'], detail: { evento: AUD_ID, inscricao: AUD_ID, automatica: AUD_BOOL } },
+  event_registration_cancelled: { target: ['student'], outcomes: ['ok'], detail: { evento: AUD_ID, inscricao: AUD_ID, de: AUD_ONE('registered', 'waitlist') } },
+  event_checkin_updated: { target: ['student'], outcomes: ['ok'], detail: { evento: AUD_ID, inscricao: AUD_ID, presente: AUD_BOOL } },
+  event_result_recorded: { target: ['student'], outcomes: ['ok'], detail: { evento: AUD_ID, categoria: AUD_NULL(AUD_ID), inscricao: AUD_ID, resultado: AUD_ID, tipo: AUD_ONE(...EVENT_OUTCOMES), colocacao: AUD_NULL(AUD_INT(1, 3)) } },
+  event_result_deleted: { target: ['student'], outcomes: ['ok'], detail: { evento: AUD_ID, resultado: AUD_ID } }
 };
 // Valores da linha, já conferidos. target = [tipo, id] ou null. targetSql: id do alvo calculado no banco (técnica recém-criada).
 function auditValues(event, { actor = null, target = null, outcome = 'ok', detail = null } = {}, targetSql = false) {
@@ -2376,6 +2397,263 @@ const grdUnique = e => { const s = String(e && (e.message || e)); return /UNIQUE
 const grdTrig = e => { const s = String(e && (e.message || e)); return /graduacao_|registro_graduacao|avaliacao_imutavel/.test(s) ? s : null; };
 
 // ---------- Política A+ de exclusão de alunos (P3-3) ----------
+// =====================================================================
+// Eventos e campeonatos (migração 013)
+// =====================================================================
+const eventsSeen = new WeakSet();
+async function hasEvents(db) {
+  if (eventsSeen.has(db)) return true;
+  const r = await first(db, "SELECT 1 x FROM sqlite_master WHERE type = 'table' AND name = 'events'");
+  if (r) eventsSeen.add(db);
+  return !!r;
+}
+const eventNorm = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+const EVENT_NOW = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
+
+function eventBeltFilterNorm(v) {
+  if (v === undefined || v === null || v === '') return null;
+  const raw = Array.isArray(v) ? v : String(v).split(',');
+  const list = [...new Set(raw.map(x => eventNorm(x)).filter(Boolean))];
+  if (!list.length || list.includes('todas') || list.includes('qualquer')) return null;
+  const out = list.join(',');
+  if (out.length > 200) bad('Lista de faixas/graduações grande demais.');
+  return out;
+}
+
+async function eventFields(db, b, existing = null) {
+  const name = str(b.name, { min: 2, max: 120, field: 'Nome do evento', required: true });
+  const kind = oneOf(b.kind, EVENT_KINDS, 'Tipo de evento', existing ? existing.kind : 'campeonato');
+  const description = str(b.description, { max: 2000, field: 'Descrição' });
+  const modality = str(b.modality, { min: 2, max: 40, field: 'Modalidade', required: true });
+  const location = str(b.location, { max: 160, field: 'Local' });
+  const event_date = date(b.event_date, 'Data do evento', true, { future: true });
+  const start_time = b.start_time;
+  if (!isTime(start_time)) bad('Informe o horário de início no formato HH:MM.');
+  let end_time = null;
+  if (b.end_time !== undefined && b.end_time !== null && b.end_time !== '') {
+    if (!isTime(b.end_time)) bad('Informe o horário de término no formato HH:MM.');
+    if (b.end_time <= start_time) bad('O horário de término precisa ser depois do início.');
+    end_time = b.end_time;
+  }
+  const responsible_id = idOf(b.responsible_id, 'Responsável');
+  if (responsible_id && (!existing || responsible_id !== existing.responsible_id)) {
+    const st = await first(db, 'SELECT id, active FROM staff WHERE id = ?', responsible_id);
+    if (!st || !st.active) bad('Responsável não encontrado na equipe ativa.');
+  }
+  const max_participants = b.max_participants === undefined || b.max_participants === null || b.max_participants === ''
+    ? null : int(b.max_participants, 1, 5000, 'Limite de participantes', true);
+  return { name, kind, description, modality, location, event_date, start_time, end_time, responsible_id, max_participants };
+}
+
+async function eventCatFields(db, b, existing = null) {
+  const name = str(b.name, { min: 2, max: 100, field: 'Nome da categoria', required: true });
+  const modality = str(b.modality, { min: 2, max: 40, field: 'Modalidade' });
+  const belt_filter = eventBeltFilterNorm(b.belt_filter);
+  const grad_system_id = idOf(b.grad_system_id, 'Sistema de graduação');
+  if (grad_system_id && (!existing || grad_system_id !== existing.grad_system_id)) {
+    if (!(await first(db, 'SELECT 1 x FROM grad_systems WHERE id = ?', grad_system_id))) bad('Sistema de graduação não encontrado.');
+  }
+  const min_age = b.min_age === undefined || b.min_age === null || b.min_age === '' ? null : int(b.min_age, 3, 100, 'Idade mínima', true);
+  const max_age = b.max_age === undefined || b.max_age === null || b.max_age === '' ? null : int(b.max_age, 3, 100, 'Idade máxima', true);
+  if (min_age !== null && max_age !== null && min_age > max_age) bad('A idade mínima não pode ser maior que a idade máxima.');
+  const min_weight_kg = b.min_weight_kg === undefined || b.min_weight_kg === null || b.min_weight_kg === '' ? null : real(b.min_weight_kg, 10, 250, 'Peso mínimo');
+  const max_weight_kg = b.max_weight_kg === undefined || b.max_weight_kg === null || b.max_weight_kg === '' ? null : real(b.max_weight_kg, 10, 250, 'Peso máximo');
+  if (min_weight_kg !== null && max_weight_kg !== null && min_weight_kg > max_weight_kg) bad('O peso mínimo não pode ser maior que o peso máximo.');
+  const sex = oneOf(b.sex || 'livre', ['m', 'f', 'livre'], 'Categoria esportiva (sexo)', 'livre');
+  const max_participants = b.max_participants === undefined || b.max_participants === null || b.max_participants === ''
+    ? null : int(b.max_participants, 1, 2000, 'Limite de vagas da categoria', true);
+  const position = b.position === undefined || b.position === null || b.position === '' ? (existing ? existing.position : 0) : int(b.position, 0, 1000, 'Ordem', true);
+  return { name, modality, belt_filter, grad_system_id, min_age, max_age, min_weight_kg, max_weight_kg, sex, max_participants, position };
+}
+
+async function validateStudentForCategory(db, ev, cat, stu, weightIn) {
+  if (!cat) return;
+  if (cat.sex && cat.sex !== 'livre') {
+    const sexLabel = cat.sex === 'm' ? 'Masculino' : 'Feminino';
+    if (!stu.sex) throw new HttpError(409, `Categoria ${cat.name} exige sexo ${sexLabel}. Atualize o cadastro do aluno.`);
+    if (stu.sex !== cat.sex) throw new HttpError(409, `Aluno fora do perfil da categoria ${cat.name} (exige ${sexLabel}).`);
+  }
+  if (cat.min_age !== null || cat.max_age !== null) {
+    if (!stu.birth_date) throw new HttpError(409, `Categoria ${cat.name} exige idade definida. Informe a data de nascimento do aluno.`);
+    const age = ageOn(stu.birth_date, ev.event_date);
+    if (cat.min_age !== null && age < cat.min_age) throw new HttpError(409, `Idade insuficiente para ${cat.name}: aluno terá ${age} anos (mínimo ${cat.min_age}).`);
+    if (cat.max_age !== null && age > cat.max_age) throw new HttpError(409, `Idade acima do limite de ${cat.name}: aluno terá ${age} anos (máximo ${cat.max_age}).`);
+  }
+  if (cat.min_weight_kg !== null || cat.max_weight_kg !== null) {
+    const w = weightIn !== null && weightIn !== undefined ? weightIn : stu.weight_kg;
+    if (w === null || w === undefined) throw new HttpError(409, `Categoria ${cat.name} exige peso. Informe o peso na inscrição ou na ficha do aluno.`);
+    if (cat.min_weight_kg !== null && w < cat.min_weight_kg) throw new HttpError(409, `Peso (${w} kg) abaixo do mínimo da categoria ${cat.name} (${cat.min_weight_kg} kg).`);
+    if (cat.max_weight_kg !== null && w > cat.max_weight_kg) throw new HttpError(409, `Peso (${w} kg) acima do limite da categoria ${cat.name} (${cat.max_weight_kg} kg).`);
+  }
+  if (cat.belt_filter) {
+    const allowed = cat.belt_filter.split(',').map(x => eventNorm(x)).filter(Boolean);
+    if (allowed.length) {
+      let studentRank = eventNorm(stu.belt);
+      let rankLabel = stu.belt;
+      if (cat.grad_system_id) {
+        const ge = await first(db, `SELECT l.name level_name FROM grad_enrollments e JOIN grad_levels l ON l.id = e.level_id
+          WHERE e.student_id = ? AND e.system_id = ?`, stu.id, cat.grad_system_id);
+        if (!ge) throw new HttpError(409, `Categoria ${cat.name} exige graduação no sistema vinculado. Inclua o aluno em Evolução primeiro.`);
+        studentRank = eventNorm(ge.level_name);
+        rankLabel = ge.level_name;
+      }
+      if (!allowed.includes(studentRank)) {
+        throw new HttpError(409, `Graduação incompatível com ${cat.name}: aluno está em "${rankLabel}" (aceitas: ${allowed.join(', ')}).`);
+      }
+    }
+  }
+}
+
+async function eventModalities(db) {
+  const base = ['Jiu-jitsu (Gi)', 'Jiu-jitsu (No-Gi)', 'Jiu-jitsu'];
+  const [gs, evs] = await Promise.all([
+    all(db, 'SELECT DISTINCT modality FROM grad_systems WHERE active = 1 ORDER BY modality').catch(() => []),
+    all(db, 'SELECT DISTINCT modality FROM events ORDER BY modality').catch(() => [])
+  ]);
+  const seen = new Map();
+  for (const m of [...base, ...gs.map(r => r.modality), ...evs.map(r => r.modality)]) {
+    if (!m) continue;
+    const k = eventNorm(m);
+    if (!seen.has(k)) seen.set(k, m);
+  }
+  return [...seen.values()];
+}
+
+async function eventDetailView(db, eventId) {
+  const ev = await first(db, `SELECT e.*, r.name responsible_name, c.name created_by_name
+    FROM events e LEFT JOIN staff r ON r.id = e.responsible_id LEFT JOIN staff c ON c.id = e.created_by WHERE e.id = ?`, eventId);
+  if (!ev) throw new HttpError(404, 'Evento não encontrado.');
+  const [cats, regs, results] = await Promise.all([
+    all(db, `SELECT c.*, g.name grad_system_name, g.modality grad_system_modality
+      FROM event_categories c LEFT JOIN grad_systems g ON g.id = c.grad_system_id
+      WHERE c.event_id = ? ORDER BY c.position ASC, c.name ASC`, eventId),
+    all(db, `SELECT r.*, s.name student_name, s.nickname, s.belt, s.degrees, s.birth_date, s.sex, s.weight_kg student_weight_kg, s.status student_status,
+      c.name category_name, rb.name registered_by_name, cb.name checked_in_by_name, xb.name cancelled_by_name,
+      res.id result_id, res.placement result_placement, res.outcome result_outcome, res.notes result_notes, res.recorded_at result_recorded_at
+      FROM event_registrations r
+      JOIN students s ON s.id = r.student_id
+      LEFT JOIN event_categories c ON c.id = r.category_id
+      LEFT JOIN staff rb ON rb.id = r.registered_by
+      LEFT JOIN staff cb ON cb.id = r.checked_in_by
+      LEFT JOIN staff xb ON xb.id = r.cancelled_by
+      LEFT JOIN event_results res ON res.registration_id = r.id
+      WHERE r.event_id = ?
+      ORDER BY CASE r.status WHEN 'registered' THEN 0 WHEN 'waitlist' THEN 1 ELSE 2 END,
+        COALESCE(r.seed, 999999) ASC, r.waitlist_pos ASC, r.registered_at ASC`, eventId),
+    all(db, `SELECT res.*, s.name student_name, s.nickname, s.belt, s.degrees, c.name category_name, c.position category_pos, st.name recorded_by_name
+      FROM event_results res
+      JOIN students s ON s.id = res.student_id
+      LEFT JOIN event_categories c ON c.id = res.category_id
+      LEFT JOIN staff st ON st.id = res.recorded_by
+      WHERE res.event_id = ?
+      ORDER BY COALESCE(c.position, 9999) ASC, COALESCE(c.name, '') ASC, COALESCE(res.placement, 99) ASC, s.name ASC`, eventId)
+  ]);
+  const activeRegs = regs.filter(r => r.status === 'registered');
+  const waitlistRegs = regs.filter(r => r.status === 'waitlist');
+  const cancelledRegs = regs.filter(r => r.status === 'cancelled');
+  const catOut = cats.map(c => {
+    const regC = activeRegs.filter(r => r.category_id === c.id);
+    const wlC = waitlistRegs.filter(r => r.category_id === c.id);
+    const chkC = regC.filter(r => r.checked_in === 1);
+    const spots = c.max_participants === null ? null : Math.max(0, c.max_participants - regC.length);
+    return {
+      ...c,
+      belt_list: c.belt_filter ? c.belt_filter.split(',').filter(Boolean) : [],
+      registered_count: regC.length,
+      waitlist_count: wlC.length,
+      checked_in_count: chkC.length,
+      spots_left: spots,
+      is_full: c.max_participants !== null && regC.length >= c.max_participants
+    };
+  });
+  let wlIdx = 0;
+  const regOut = regs.map(r => {
+    const pos = r.status === 'waitlist' ? ++wlIdx : null;
+    return {
+      ...r,
+      checked_in: !!r.checked_in,
+      effective_weight_kg: r.weight_kg ?? r.student_weight_kg ?? null,
+      age_on_event: r.birth_date ? ageOn(r.birth_date, ev.event_date) : null,
+      position: pos
+    };
+  });
+  const spotsLeft = ev.max_participants === null ? null : Math.max(0, ev.max_participants - activeRegs.length);
+  const eventOut = {
+    ...ev,
+    registered_count: activeRegs.length,
+    waitlist_count: waitlistRegs.length,
+    cancelled_count: cancelledRegs.length,
+    checked_in_count: activeRegs.filter(r => r.checked_in === 1).length,
+    categories_count: cats.length,
+    results_count: results.length,
+    podiums_count: results.filter(r => r.outcome === 'podium').length,
+    spots_left: spotsLeft,
+    is_full: ev.max_participants !== null && activeRegs.length >= ev.max_participants
+  };
+  const timeline = [
+    { kind: 'created', at: ev.created_at, label: 'Evento criado', by: ev.created_by_name || null },
+    ...(ev.published_at ? [{ kind: 'published', at: ev.published_at, label: 'Evento publicado (inscrições abertas)' }] : []),
+    ...(ev.closed_at ? [{ kind: 'closed', at: ev.closed_at, label: 'Evento encerrado' }] : []),
+    ...(ev.cancelled_at ? [{ kind: 'cancelled', at: ev.cancelled_at, label: 'Evento cancelado', reason: ev.cancel_reason }] : [])
+  ].sort((a, b) => String(a.at).localeCompare(String(b.at)));
+  return {
+    event: eventOut,
+    categories: catOut,
+    registrations: regOut,
+    results,
+    timeline,
+    summary: {
+      registered: activeRegs.length,
+      waitlist: waitlistRegs.length,
+      cancelled: cancelledRegs.length,
+      checked_in: eventOut.checked_in_count,
+      spots_left: spotsLeft,
+      categories: cats.length,
+      results: results.length,
+      podiums: eventOut.podiums_count
+    }
+  };
+}
+
+async function studentEventsView(db, studentId) {
+  if (!(await hasEvents(db))) return { capabilities: { events: false }, summary: { total_events: 0, active_registrations: 0, checked_in: 0, gold: 0, silver: 0, bronze: 0, podiums: 0 }, registrations: [], results: [] };
+  const [regs, results] = await Promise.all([
+    all(db, `SELECT r.id, r.event_id, r.category_id, r.status, r.waitlist_pos, r.weight_kg, r.checked_in, r.checked_in_at, r.seed, r.notes, r.registered_at, r.cancelled_at,
+      e.name event_name, e.kind event_kind, e.modality event_modality, e.location event_location, e.event_date, e.start_time, e.end_time, e.status event_status,
+      c.name category_name, res.id result_id, res.placement result_placement, res.outcome result_outcome, res.notes result_notes
+      FROM event_registrations r
+      JOIN events e ON e.id = r.event_id
+      LEFT JOIN event_categories c ON c.id = r.category_id
+      LEFT JOIN event_results res ON res.registration_id = r.id
+      WHERE r.student_id = ?
+      ORDER BY e.event_date DESC, e.start_time DESC, r.registered_at DESC`, studentId),
+    all(db, `SELECT res.id, res.event_id, res.category_id, res.registration_id, res.placement, res.outcome, res.notes, res.recorded_at,
+      e.name event_name, e.kind event_kind, e.modality event_modality, e.event_date, e.location event_location,
+      c.name category_name, st.name recorded_by_name
+      FROM event_results res
+      JOIN events e ON e.id = res.event_id
+      LEFT JOIN event_categories c ON c.id = res.category_id
+      LEFT JOIN staff st ON st.id = res.recorded_by
+      WHERE res.student_id = ?
+      ORDER BY e.event_date DESC, res.recorded_at DESC`, studentId)
+  ]);
+  const gold = results.filter(r => r.outcome === 'podium' && r.placement === 1).length;
+  const silver = results.filter(r => r.outcome === 'podium' && r.placement === 2).length;
+  const bronze = results.filter(r => r.outcome === 'podium' && r.placement === 3).length;
+  return {
+    capabilities: { events: true },
+    summary: {
+      total_events: regs.filter(r => r.status === 'registered').length,
+      active_registrations: regs.filter(r => r.status === 'registered' && r.event_status === 'published').length,
+      waitlist: regs.filter(r => r.status === 'waitlist' && r.event_status === 'published').length,
+      checked_in: regs.filter(r => r.checked_in === 1).length,
+      gold, silver, bronze, podiums: gold + silver + bronze
+    },
+    registrations: regs.map(r => ({ ...r, checked_in: !!r.checked_in })),
+    results
+  };
+}
+
 const STUDENT_BLOCK_MSG = {
   attendance: 'Presenças registradas em aula.',
   promotions: 'Graduações registradas no histórico.',
@@ -2386,9 +2664,11 @@ const STUDENT_BLOCK_MSG = {
   grad_evaluations: 'Avaliações de graduação por modalidade.',
   stock_movements: 'Entregas de materiais do estoque registradas.',
   crm_converted: 'Aluno convertido de um interessado do CRM.',
-  checkin_confirmed: 'Check-in confirmado pela equipe.'
+  checkin_confirmed: 'Check-in confirmado pela equipe.',
+  event_history: 'Participação confirmada ou resultados em eventos e campeonatos.'
 };
 async function studentDeleteBlockers(db, id) {
+  const hasEv = await hasEvents(db);
   const r = await first(db, `SELECT
     (SELECT count(*) FROM attendance WHERE student_id = ?) attendance,
     (SELECT count(*) FROM promotions WHERE student_id = ?) promotions,
@@ -2399,8 +2679,9 @@ async function studentDeleteBlockers(db, id) {
     (SELECT count(*) FROM grad_evaluations WHERE student_id = ?) grad_evaluations,
     (SELECT count(*) FROM stock_movements WHERE student_id = ?) stock_movements,
     (SELECT count(*) FROM crm_leads WHERE student_id = ?) crm_converted,
-    (SELECT count(*) FROM checkin_requests WHERE student_id = ? AND status = 'confirmed') checkin_confirmed`,
-    id, id, id, id, id, id, id, id, id, id);
+    (SELECT count(*) FROM checkin_requests WHERE student_id = ? AND status = 'confirmed') checkin_confirmed${hasEv ? `,
+    ((SELECT count(*) FROM event_results WHERE student_id = ?) + (SELECT count(*) FROM event_registrations WHERE student_id = ? AND checked_in = 1)) event_history` : ''}`,
+    id, id, id, id, id, id, id, id, id, id, ...(hasEv ? [id, id] : []));
   return Object.entries(STUDENT_BLOCK_MSG)
     .filter(([k]) => (r?.[k] || 0) > 0)
     .map(([code, message]) => ({ code, count: r[code], message }));
@@ -2413,6 +2694,7 @@ function studentDeleteBlockMessage(blockers) {
     return 'Este aluno tem histórico de graduação por modalidade e esse histórico fica: não pode ser excluído. Marque como inativo.';
   }
   if (codes.has('checkin_confirmed') && codes.size === 1) return 'Este aluno tem check-in confirmado pela equipe e não pode ser excluído. Marque como inativo para preservar o histórico.';
+  if (codes.has('event_history') && codes.size === 1) return 'Este aluno tem participação confirmada ou resultados em eventos e campeonatos: não pode ser excluído. Marque como inativo para preservar o histórico.';
   return 'Este aluno tem histórico (presenças, graduações, avaliações ou registros oficiais) e não pode ser excluído. Marque como inativo para preservar o histórico.';
 }
 // Token assinado de prévia de exclusão (v2): vincula criptograficamente (HMAC-SHA256 com chave derivada via HKDF-SHA256
@@ -2902,29 +3184,33 @@ async function route(req, env, url, ctx) {
         'indicacoes', (SELECT count(*) FROM crm_leads WHERE referred_student_id = ?),
         'professores', (SELECT count(*) FROM student_instructors WHERE student_id = ?)
       )`;
-      const hasEnr = await hasEnrollments(db);
+      const hasEnr = await hasEnrollments(db), hasEv = await hasEvents(db);
+      const evCond = hasEv ? ' AND NOT EXISTS (SELECT 1 FROM event_results WHERE student_id = ?) AND NOT EXISTS (SELECT 1 FROM event_registrations WHERE student_id = ? AND checked_in = 1)' : '';
+      const evCP = hasEv ? [id, id] : [];
+      const fullCond = `${cond}${evCond}`, fullCP = [...CP, ...evCP];
       const res = await db.batch([
         // 1. Auditoria com contagens reais calculadas DENTRO da transação, antes de qualquer remoção.
         audit(db, 'student_deleted', { actor: me.id, target: T }, {
           detailSql, detailParams: [id, id, id, id, id, ...OP, ...OP, ...OP, id, id],
-          where: `${cond}${previewCond}`, params: [...CP, ...PP]
+          where: `${fullCond}${previewCond}`, params: [...fullCP, ...PP]
         }),
         // 2–6. Limpeza explícita dos registros auxiliares do aluno (sem depender de ON DELETE CASCADE/SET NULL).
-        ...(hasEnr ? [db.prepare(`DELETE FROM class_enrollments WHERE student_id = ? AND ${cond} AND ${audited}`).bind(id, ...CP, id)] : []),
-        db.prepare(`DELETE FROM checkin_requests WHERE student_id = ? AND ${cond} AND ${audited}`).bind(id, ...CP, id),
-        db.prepare(`DELETE FROM crm_interactions WHERE student_id = ? AND ${cond} AND ${audited}`).bind(id, ...CP, id),
-        db.prepare(`DELETE FROM crm_tasks WHERE student_id = ? AND ${cond} AND ${audited}`).bind(id, ...CP, id),
-        db.prepare(`DELETE FROM student_instructors WHERE student_id = ? AND ${cond} AND ${audited}`).bind(id, ...CP, id),
-        db.prepare(`UPDATE crm_leads SET referred_student_id = NULL WHERE referred_student_id = ? AND ${cond} AND ${audited}`).bind(id, ...CP, id),
+        ...(hasEv ? [db.prepare(`DELETE FROM event_registrations WHERE student_id = ? AND checked_in = 0 AND ${fullCond} AND ${audited}`).bind(id, ...fullCP, id)] : []),
+        ...(hasEnr ? [db.prepare(`DELETE FROM class_enrollments WHERE student_id = ? AND ${fullCond} AND ${audited}`).bind(id, ...fullCP, id)] : []),
+        db.prepare(`DELETE FROM checkin_requests WHERE student_id = ? AND ${fullCond} AND ${audited}`).bind(id, ...fullCP, id),
+        db.prepare(`DELETE FROM crm_interactions WHERE student_id = ? AND ${fullCond} AND ${audited}`).bind(id, ...fullCP, id),
+        db.prepare(`DELETE FROM crm_tasks WHERE student_id = ? AND ${fullCond} AND ${audited}`).bind(id, ...fullCP, id),
+        db.prepare(`DELETE FROM student_instructors WHERE student_id = ? AND ${fullCond} AND ${audited}`).bind(id, ...fullCP, id),
+        db.prepare(`UPDATE crm_leads SET referred_student_id = NULL WHERE referred_student_id = ? AND ${fullCond} AND ${audited}`).bind(id, ...fullCP, id),
         // 7–10. Limpeza explícita das contas órfãs do Portal (sessões, convites, referência em check-in de outro aluno, conta).
-        db.prepare(`DELETE FROM portal_sessions WHERE account_id IN (${ORPHAN}) AND ${cond} AND ${audited}`).bind(...OP, ...CP, id),
-        db.prepare(`DELETE FROM portal_invites WHERE account_id IN (${ORPHAN}) AND ${cond} AND ${audited}`).bind(...OP, ...CP, id),
-        db.prepare(`UPDATE checkin_requests SET account_id = NULL WHERE account_id IN (${ORPHAN}) AND ${cond} AND ${audited}`).bind(...OP, ...CP, id),
-        db.prepare(`DELETE FROM portal_accounts WHERE id IN (${ORPHAN}) AND ${cond} AND ${audited}`).bind(...OP, ...CP, id),
+        db.prepare(`DELETE FROM portal_sessions WHERE account_id IN (${ORPHAN}) AND ${fullCond} AND ${audited}`).bind(...OP, ...fullCP, id),
+        db.prepare(`DELETE FROM portal_invites WHERE account_id IN (${ORPHAN}) AND ${fullCond} AND ${audited}`).bind(...OP, ...fullCP, id),
+        db.prepare(`UPDATE checkin_requests SET account_id = NULL WHERE account_id IN (${ORPHAN}) AND ${fullCond} AND ${audited}`).bind(...OP, ...fullCP, id),
+        db.prepare(`DELETE FROM portal_accounts WHERE id IN (${ORPHAN}) AND ${fullCond} AND ${audited}`).bind(...OP, ...fullCP, id),
         // 11. Vínculos do Portal: remove os deste aluno e eventuais vínculos revogados das contas órfãs recém-excluídas.
-        db.prepare(`DELETE FROM portal_links WHERE (student_id = ? OR NOT EXISTS (SELECT 1 FROM portal_accounts a WHERE a.id = portal_links.account_id)) AND ${cond} AND ${audited}`).bind(id, ...CP, id),
+        db.prepare(`DELETE FROM portal_links WHERE (student_id = ? OR NOT EXISTS (SELECT 1 FROM portal_accounts a WHERE a.id = portal_links.account_id)) AND ${fullCond} AND ${audited}`).bind(id, ...fullCP, id),
         // 12. Exclusão definitiva do aluno (último passo; changes === 1 confirma sucesso integral).
-        db.prepare(`DELETE FROM students WHERE id = ? AND ${cond} AND ${audited}`).bind(id, ...CP, id)
+        db.prepare(`DELETE FROM students WHERE id = ? AND ${fullCond} AND ${audited}`).bind(id, ...fullCP, id)
       ]);
       if (res?.[res.length - 1]?.meta?.changes !== 1) {
         const actor = await first(db, 'SELECT role, active FROM staff WHERE id = ?', me.id);
@@ -5048,6 +5334,485 @@ async function route(req, env, url, ctx) {
     if (changed.length) await write('crm_task_updated', { tarefa: tid, campos: changed }, db.prepare(`UPDATE crm_tasks SET title = ?, notes = ?, due_date = ?, due_time = ?, assignee_id = ?,
         updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE ${cond}`).bind(o.title, o.notes, o.due_date, o.due_time, o.assignee_id, ...cp), 'editava');
     return out();
+  }
+
+  // =====================================================================
+  // Eventos e campeonatos (migração 013)
+  // =====================================================================
+  if ((m = path.match(/^\/api\/students\/([0-9a-f-]{36})\/events$/)) && method === 'GET') {
+    if (!(await first(db, 'SELECT 1 x FROM students WHERE id = ?', m[1]))) throw new HttpError(404, 'Aluno não encontrado.');
+    return json(await studentEventsView(db, m[1]));
+  }
+  if (path === '/api/events' || path.startsWith('/api/events/')) {
+    if (!(await hasEvents(db))) throw new HttpError(501, 'O módulo de Eventos e Campeonatos ainda não está disponível nesta instalação.');
+
+    if (path === '/api/events' && method === 'GET') {
+      const q = url.searchParams, today = todayStr();
+      const statusP = q.get('status') || '', kindP = q.get('kind') || '', modP = eventNorm(q.get('modality') || ''), respP = q.get('responsible') || '', periodP = q.get('period') || '', qP = eventNorm(q.get('q') || '');
+      const [rows, regCounts, catCounts, resCounts, modalities] = await Promise.all([
+        all(db, `SELECT e.*, r.name responsible_name, c.name created_by_name
+          FROM events e LEFT JOIN staff r ON r.id = e.responsible_id LEFT JOIN staff c ON c.id = e.created_by
+          ORDER BY CASE e.status WHEN 'published' THEN 0 WHEN 'draft' THEN 1 WHEN 'closed' THEN 2 ELSE 3 END, e.event_date DESC, e.start_time DESC`),
+        all(db, `SELECT event_id,
+          sum(CASE WHEN status = 'registered' THEN 1 ELSE 0 END) registered,
+          sum(CASE WHEN status = 'waitlist' THEN 1 ELSE 0 END) waitlist,
+          sum(CASE WHEN status = 'registered' AND checked_in = 1 THEN 1 ELSE 0 END) checked_in
+          FROM event_registrations GROUP BY event_id`),
+        all(db, 'SELECT event_id, count(*) n FROM event_categories GROUP BY event_id'),
+        all(db, `SELECT event_id, count(*) total, sum(CASE WHEN outcome = 'podium' THEN 1 ELSE 0 END) podiums FROM event_results GROUP BY event_id`),
+        eventModalities(db)
+      ]);
+      const rm = new Map(regCounts.map(r => [r.event_id, r]));
+      const cm = new Map(catCounts.map(r => [r.event_id, r.n]));
+      const resm = new Map(resCounts.map(r => [r.event_id, r]));
+      const allItems = rows.map(e => {
+        const rc = rm.get(e.id) || { registered: 0, waitlist: 0, checked_in: 0 };
+        const res = resm.get(e.id) || { total: 0, podiums: 0 };
+        const spots = e.max_participants === null ? null : Math.max(0, e.max_participants - (rc.registered || 0));
+        return {
+          ...e,
+          registered_count: rc.registered || 0,
+          waitlist_count: rc.waitlist || 0,
+          checked_in_count: rc.checked_in || 0,
+          categories_count: cm.get(e.id) || 0,
+          results_count: res.total || 0,
+          podiums_count: res.podiums || 0,
+          spots_left: spots,
+          is_full: e.max_participants !== null && (rc.registered || 0) >= e.max_participants
+        };
+      });
+      let items = allItems;
+      if (statusP && EVENT_STATUSES.includes(statusP)) items = items.filter(e => e.status === statusP);
+      if (kindP && EVENT_KINDS.includes(kindP)) items = items.filter(e => e.kind === kindP);
+      if (modP) items = items.filter(e => eventNorm(e.modality) === modP);
+      if (respP && UUID_RE.test(respP)) items = items.filter(e => e.responsible_id === respP);
+      if (periodP === 'upcoming') items = items.filter(e => e.event_date >= today && e.status !== 'cancelled' && e.status !== 'closed');
+      if (periodP === 'past') items = items.filter(e => e.event_date < today || e.status === 'closed');
+      if (qP) items = items.filter(e => eventNorm(e.name).includes(qP) || eventNorm(e.modality).includes(qP) || eventNorm(e.location).includes(qP) || eventNorm(e.responsible_name).includes(qP));
+      const summary = {
+        total: allItems.length,
+        upcoming: allItems.filter(e => e.event_date >= today && e.status === 'published').length,
+        published: allItems.filter(e => e.status === 'published').length,
+        draft: allItems.filter(e => e.status === 'draft').length,
+        closed: allItems.filter(e => e.status === 'closed').length,
+        cancelled: allItems.filter(e => e.status === 'cancelled').length,
+        active_registrations: allItems.filter(e => e.status === 'published').reduce((t, e) => t + e.registered_count, 0),
+        waitlist_total: allItems.filter(e => e.status === 'published').reduce((t, e) => t + e.waitlist_count, 0),
+        podiums_total: allItems.reduce((t, e) => t + e.podiums_count, 0)
+      };
+      return json({ items, summary, modalities, today, capabilities: { events: true } });
+    }
+
+    if (path === '/api/events' && method === 'POST') {
+      const b = await body();
+      const o = await eventFields(db, b);
+      const publishNow = flag(b.publish, 'Publicar', 0) === 1;
+      const id = uuid();
+      const status = publishNow ? 'published' : 'draft';
+      await db.batch([
+        db.prepare(`INSERT INTO events (id, name, kind, description, modality, location, event_date, start_time, end_time, responsible_id, max_participants, status, published_at, created_by)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${publishNow ? EVENT_NOW : 'NULL'}, ?)`)
+          .bind(id, o.name, o.kind, o.description, o.modality, o.location, o.event_date, o.start_time, o.end_time, o.responsible_id || me.id, o.max_participants, status, me.id),
+        audit(db, 'event_created', { actor: me.id, detail: { evento: id, tipo: o.kind, data: o.event_date } }),
+        ...(publishNow ? [audit(db, 'event_status_changed', { actor: me.id, detail: { evento: id, de: 'draft', para: 'published' } })] : [])
+      ]);
+      return json(await eventDetailView(db, id), 201);
+    }
+
+    if ((m = path.match(/^\/api\/events\/([0-9a-f-]{36})$/))) {
+      const eid = m[1];
+      if (method === 'GET') return json(await eventDetailView(db, eid));
+      if (method === 'PUT') {
+        const ex = await first(db, 'SELECT * FROM events WHERE id = ?', eid);
+        if (!ex) throw new HttpError(404, 'Evento não encontrado.');
+        if (ex.status === 'cancelled') throw new HttpError(409, 'Evento cancelado não pode ser editado.');
+        const o = await eventFields(db, await body(), ex);
+        if (o.max_participants !== null) {
+          const curReg = (await first(db, "SELECT count(*) n FROM event_registrations WHERE event_id = ? AND status = 'registered'", eid)).n;
+          if (o.max_participants < curReg) throw new HttpError(409, `Este evento já tem ${curReg} inscrito${curReg === 1 ? '' : 's'}. Não é possível reduzir o limite para ${o.max_participants}.`);
+        }
+        const same = (a, b) => (a ?? null) === (b ?? null);
+        const campos = EVENT_EDIT_FIELDS.filter(k => !same(o[k], ex[k]));
+        const alive = { where: "EXISTS (SELECT 1 FROM events WHERE id = ? AND status <> 'cancelled')", params: [eid] };
+        await db.batch([
+          db.prepare(`UPDATE events SET name=?, kind=?, description=?, modality=?, location=?, event_date=?, start_time=?, end_time=?, responsible_id=?, max_participants=?, updated_at=${EVENT_NOW} WHERE id=? AND status <> 'cancelled'`)
+            .bind(o.name, o.kind, o.description, o.modality, o.location, o.event_date, o.start_time, o.end_time, o.responsible_id, o.max_participants, eid),
+          ...(campos.length ? [audit(db, 'event_updated', { actor: me.id, detail: { evento: eid, campos } }, alive)] : [])
+        ]);
+        return json(await eventDetailView(db, eid));
+      }
+      throw new HttpError(405, 'Método não permitido.');
+    }
+
+    if ((m = path.match(/^\/api\/events\/([0-9a-f-]{36})\/status$/)) && method === 'POST') {
+      const eid = m[1], b = await body();
+      const action = oneOf(b.action, ['publish', 'close', 'cancel', 'reopen'], 'Ação', null) || bad('Informe a ação: publish, close, cancel ou reopen.');
+      const ex = await first(db, 'SELECT * FROM events WHERE id = ?', eid);
+      if (!ex) throw new HttpError(404, 'Evento não encontrado.');
+      let nextStatus = null, reason = null;
+      if (action === 'publish') {
+        if (ex.status !== 'draft') throw new HttpError(409, 'Apenas eventos em rascunho podem ser publicados.');
+        nextStatus = 'published';
+      } else if (action === 'close') {
+        if (ex.status !== 'published') throw new HttpError(409, 'Apenas eventos publicados podem ser encerrados.');
+        nextStatus = 'closed';
+      } else if (action === 'reopen') {
+        await admin('event_reopen');
+        if (ex.status !== 'closed') throw new HttpError(409, 'Apenas eventos encerrados podem ser reabertos.');
+        nextStatus = 'published';
+      } else if (action === 'cancel') {
+        await admin('event_cancel');
+        if (ex.status === 'cancelled') throw new HttpError(409, 'Este evento já está cancelado.');
+        if (ex.status === 'closed') throw new HttpError(409, 'Evento encerrado não pode ser cancelado (o histórico é preservado).');
+        reason = str(b.reason, { min: 3, max: 300, field: 'Motivo do cancelamento', required: true });
+        nextStatus = 'cancelled';
+      }
+      const cond = 'id = ? AND status = ?';
+      const setSql = nextStatus === 'published'
+        ? (ex.status === 'draft' ? `status = 'published', published_at = ${EVENT_NOW}, updated_at = ${EVENT_NOW}` : `status = 'published', closed_at = NULL, updated_at = ${EVENT_NOW}`)
+        : nextStatus === 'closed'
+          ? `status = 'closed', closed_at = ${EVENT_NOW}, updated_at = ${EVENT_NOW}`
+          : `status = 'cancelled', cancelled_at = ${EVENT_NOW}, cancel_reason = ?, updated_at = ${EVENT_NOW}`;
+      const stmt = nextStatus === 'cancelled'
+        ? db.prepare(`UPDATE events SET ${setSql} WHERE ${cond}`).bind(reason, eid, ex.status)
+        : db.prepare(`UPDATE events SET ${setSql} WHERE ${cond}`).bind(eid, ex.status);
+      const res = await db.batch([
+        audit(db, 'event_status_changed', { actor: me.id, detail: { evento: eid, de: ex.status, para: nextStatus } }, { where: `EXISTS (SELECT 1 FROM events WHERE ${cond})`, params: [eid, ex.status] }),
+        stmt
+      ]);
+      if (res?.[1]?.meta?.changes !== 1) throw new HttpError(409, 'O status do evento mudou enquanto você agia. Atualize a tela.');
+      return json(await eventDetailView(db, eid));
+    }
+
+    if ((m = path.match(/^\/api\/events\/([0-9a-f-]{36})\/categories$/)) && method === 'POST') {
+      const eid = m[1];
+      const ev = await first(db, 'SELECT id, status FROM events WHERE id = ?', eid);
+      if (!ev) throw new HttpError(404, 'Evento não encontrado.');
+      if (ev.status === 'cancelled') throw new HttpError(409, 'Evento cancelado não aceita novas categorias.');
+      const o = await eventCatFields(db, await body());
+      const cid = uuid();
+      const alive = { where: "EXISTS (SELECT 1 FROM events WHERE id = ? AND status <> 'cancelled')", params: [eid] };
+      await db.batch([
+        db.prepare(`INSERT INTO event_categories (id, event_id, name, modality, belt_filter, grad_system_id, min_age, max_age, min_weight_kg, max_weight_kg, sex, max_participants, position)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(cid, eid, o.name, o.modality, o.belt_filter, o.grad_system_id, o.min_age, o.max_age, o.min_weight_kg, o.max_weight_kg, o.sex, o.max_participants, o.position),
+        audit(db, 'event_category_created', { actor: me.id, detail: { evento: eid, categoria: cid } }, alive)
+      ]);
+      const detail = await eventDetailView(db, eid);
+      return json({ category: detail.categories.find(c => c.id === cid), ...detail }, 201);
+    }
+
+    if ((m = path.match(/^\/api\/events\/([0-9a-f-]{36})\/categories\/([0-9a-f-]{36})$/))) {
+      const [, eid, cid] = m;
+      const [ev, ex] = await Promise.all([
+        first(db, 'SELECT id, status FROM events WHERE id = ?', eid),
+        first(db, 'SELECT * FROM event_categories WHERE id = ? AND event_id = ?', cid, eid)
+      ]);
+      if (!ev) throw new HttpError(404, 'Evento não encontrado.');
+      if (!ex) throw new HttpError(404, 'Categoria não encontrada neste evento.');
+      if (method === 'PUT') {
+        if (ev.status === 'cancelled') throw new HttpError(409, 'Evento cancelado não pode ter categorias alteradas.');
+        const o = await eventCatFields(db, await body(), ex);
+        if (o.max_participants !== null) {
+          const curC = (await first(db, "SELECT count(*) n FROM event_registrations WHERE category_id = ? AND status = 'registered'", cid)).n;
+          if (o.max_participants < curC) throw new HttpError(409, `Esta categoria já tem ${curC} inscrito${curC === 1 ? '' : 's'}. Não é possível reduzir as vagas para ${o.max_participants}.`);
+        }
+        const same = (a, b) => (a ?? null) === (b ?? null);
+        const campos = EVENT_CAT_FIELDS.filter(k => !same(o[k], ex[k]));
+        await db.batch([
+          db.prepare(`UPDATE event_categories SET name=?, modality=?, belt_filter=?, grad_system_id=?, min_age=?, max_age=?, min_weight_kg=?, max_weight_kg=?, sex=?, max_participants=?, position=?, updated_at=${EVENT_NOW} WHERE id=? AND event_id=?`)
+            .bind(o.name, o.modality, o.belt_filter, o.grad_system_id, o.min_age, o.max_age, o.min_weight_kg, o.max_weight_kg, o.sex, o.max_participants, o.position, cid, eid),
+          ...(campos.length ? [audit(db, 'event_category_updated', { actor: me.id, detail: { evento: eid, categoria: cid, campos } })] : [])
+        ]);
+        const detail = await eventDetailView(db, eid);
+        return json({ category: detail.categories.find(c => c.id === cid), ...detail });
+      }
+      if (method === 'DELETE') {
+        await admin('event_category_delete');
+        const used = await first(db, 'SELECT (SELECT count(*) FROM event_registrations WHERE category_id = ?) r, (SELECT count(*) FROM event_results WHERE category_id = ?) res', cid, cid);
+        if (used.r > 0 || used.res > 0) throw new HttpError(409, 'Esta categoria já possui inscrições ou resultados registrados e não pode ser removida.');
+        const cond = 'EXISTS (SELECT 1 FROM event_categories WHERE id = ? AND event_id = ?) AND NOT EXISTS (SELECT 1 FROM event_registrations WHERE category_id = ?) AND NOT EXISTS (SELECT 1 FROM event_results WHERE category_id = ?)';
+        const res = await db.batch([
+          audit(db, 'event_category_deleted', { actor: me.id, detail: { evento: eid, categoria: cid } }, { where: cond, params: [cid, eid, cid, cid] }),
+          db.prepare(`DELETE FROM event_categories WHERE id = ? AND event_id = ? AND NOT EXISTS (SELECT 1 FROM event_registrations WHERE category_id = ?) AND NOT EXISTS (SELECT 1 FROM event_results WHERE category_id = ?)`).bind(cid, eid, cid, cid)
+        ]);
+        if (res?.[1]?.meta?.changes !== 1) throw new HttpError(409, 'Categoria não pode ser excluída porque recebeu inscrições ou já foi removida.');
+        return json(await eventDetailView(db, eid));
+      }
+      throw new HttpError(405, 'Método não permitido.');
+    }
+
+    if ((m = path.match(/^\/api\/events\/([0-9a-f-]{36})\/registrations$/)) && method === 'POST') {
+      const eid = m[1], b = await body();
+      const studentId = idOf(b.student_id, 'Aluno', true);
+      const categoryId = idOf(b.category_id, 'Categoria');
+      const allowWaitlist = flag(b.allow_waitlist, 'Lista de espera', 0) === 1;
+      const weightKg = b.weight_kg === undefined || b.weight_kg === null || b.weight_kg === '' ? null : real(b.weight_kg, 10, 250, 'Peso');
+      const seed = b.seed === undefined || b.seed === null || b.seed === '' ? null : int(b.seed, 1, 5000, 'Ordem/chave', true);
+      const notes = str(b.notes, { max: 500, field: 'Observações' });
+      const [ev, stu, existing, catCount, cat] = await Promise.all([
+        first(db, 'SELECT * FROM events WHERE id = ?', eid),
+        first(db, 'SELECT * FROM students WHERE id = ?', studentId),
+        first(db, "SELECT id, status FROM event_registrations WHERE event_id = ? AND student_id = ? AND status IN ('registered', 'waitlist')", eid, studentId),
+        first(db, 'SELECT count(*) n FROM event_categories WHERE event_id = ?', eid),
+        categoryId ? first(db, 'SELECT * FROM event_categories WHERE id = ? AND event_id = ?', categoryId, eid) : Promise.resolve(null)
+      ]);
+      if (!ev) throw new HttpError(404, 'Evento não encontrado.');
+      if (ev.status !== 'published') throw new HttpError(409, ev.status === 'draft' ? 'Publique o evento antes de realizar inscrições.' : 'Este evento não está aberto para novas inscrições.');
+      if (!stu) throw new HttpError(404, 'Aluno não encontrado.');
+      if (stu.status !== 'ativo') throw new HttpError(409, 'Apenas alunos ativos podem ser inscritos em eventos.');
+      if (existing) throw new HttpError(409, existing.status === 'registered' ? 'Este aluno já está inscrito neste evento.' : 'Este aluno já está na lista de espera deste evento.');
+      if (categoryId && !cat) bad('Categoria não encontrada neste evento.');
+      if (!categoryId && catCount.n > 0) bad('Selecione uma categoria para inscrever o aluno neste evento.');
+      await validateStudentForCategory(db, ev, cat, stu, weightKg);
+
+      const rid = uuid();
+      const validRefs = "EXISTS (SELECT 1 FROM events WHERE id = ? AND status = 'published') AND EXISTS (SELECT 1 FROM students WHERE id = ? AND status = 'ativo')";
+      const hasEventSlot = "((SELECT max_participants FROM events WHERE id = ?) IS NULL OR (SELECT count(*) FROM event_registrations WHERE event_id = ? AND status = 'registered') < (SELECT max_participants FROM events WHERE id = ?))";
+      const hasCatSlot = cat
+        ? " AND ((SELECT max_participants FROM event_categories WHERE id = ?) IS NULL OR (SELECT count(*) FROM event_registrations WHERE category_id = ? AND status = 'registered') < (SELECT max_participants FROM event_categories WHERE id = ?))"
+        : '';
+      const created = 'EXISTS (SELECT 1 FROM event_registrations WHERE id = ?)';
+      let res;
+      try {
+        res = await db.batch([
+          db.prepare(`INSERT INTO event_registrations (id, event_id, category_id, student_id, status, waitlist_pos, weight_kg, seed, notes, registered_by)
+            SELECT ?, ?, ?, ?, 'registered', NULL, ?, ?, ?, ?
+            WHERE ${validRefs} AND ${hasEventSlot}${hasCatSlot}`).bind(
+            rid, eid, categoryId, studentId, weightKg, seed, notes, me.id,
+            eid, studentId, eid, eid, eid,
+            ...(cat ? [cat.id, cat.id, cat.id] : [])
+          ),
+          audit(db, 'event_registered', { actor: me.id, target: ['student', studentId], detail: { evento: eid, categoria: categoryId, inscricao: rid } }, { where: created, params: [rid] })
+        ]);
+      } catch (e) {
+        if (/UNIQUE/i.test(String(e && e.message))) throw new HttpError(409, 'Este aluno já possui inscrição ativa neste evento.');
+        throw e;
+      }
+      if (res?.[0]?.meta?.changes === 1) {
+        const detail = await eventDetailView(db, eid);
+        return json({ registration: detail.registrations.find(x => x.id === rid), ...detail }, 201);
+      }
+      const evNow = await first(db, 'SELECT status, max_participants, (SELECT count(*) FROM event_registrations WHERE event_id = ? AND status = \'registered\') n FROM events WHERE id = ?', eid, eid);
+      if (!evNow || evNow.status !== 'published') throw new HttpError(409, 'Este evento não está mais aberto para inscrições.');
+      const evFull = evNow.max_participants !== null && evNow.n >= evNow.max_participants;
+      if (!allowWaitlist) {
+        return json({
+          error: evFull ? 'Evento lotado. Você pode adicionar o aluno à lista de espera.' : `Categoria ${cat ? cat.name : ''} lotada. Você pode adicionar o aluno à lista de espera.`,
+          code: evFull ? 'event_full' : 'category_full',
+          waitlist_available: true
+        }, 409);
+      }
+      const wid = uuid();
+      try {
+        const wres = await db.batch([
+          db.prepare(`INSERT INTO event_registrations (id, event_id, category_id, student_id, status, waitlist_pos, weight_kg, seed, notes, registered_by)
+            SELECT ?, ?, ?, ?, 'waitlist', COALESCE((SELECT max(waitlist_pos) FROM event_registrations WHERE event_id = ? AND status = 'waitlist'), 0) + 1, ?, ?, ?, ?
+            WHERE ${validRefs}`).bind(wid, eid, categoryId, studentId, eid, weightKg, seed, notes, me.id, eid, studentId),
+          audit(db, 'event_waitlisted', { actor: me.id, target: ['student', studentId] }, {
+            detailSql: "json_object('evento', ?, 'categoria', ?, 'inscricao', ?, 'posicao', (SELECT waitlist_pos FROM event_registrations WHERE id = ?))",
+            detailParams: [eid, categoryId, wid, wid],
+            where: 'EXISTS (SELECT 1 FROM event_registrations WHERE id = ?)', params: [wid]
+          })
+        ]);
+        if (wres?.[0]?.meta?.changes !== 1) throw new HttpError(409, 'Não foi possível incluir o aluno na lista de espera. Atualize e tente novamente.');
+      } catch (e) {
+        if (/UNIQUE/i.test(String(e && e.message))) throw new HttpError(409, 'Este aluno já possui inscrição ativa neste evento.');
+        throw e;
+      }
+      const detail = await eventDetailView(db, eid);
+      return json({ registration: detail.registrations.find(x => x.id === wid), ...detail }, 201);
+    }
+
+    if ((m = path.match(/^\/api\/events\/([0-9a-f-]{36})\/registrations\/([0-9a-f-]{36})$/)) && method === 'PUT') {
+      const [, eid, rid] = m, b = await body();
+      const [ev, reg] = await Promise.all([
+        first(db, 'SELECT * FROM events WHERE id = ?', eid),
+        first(db, 'SELECT * FROM event_registrations WHERE id = ? AND event_id = ?', rid, eid)
+      ]);
+      if (!ev) throw new HttpError(404, 'Evento não encontrado.');
+      if (!reg) throw new HttpError(404, 'Inscrição não encontrada neste evento.');
+      if (reg.status === 'cancelled') throw new HttpError(409, 'Inscrição cancelada não pode ser alterada.');
+      if (ev.status === 'cancelled') throw new HttpError(409, 'Evento cancelado não aceita alterações.');
+      const nextCatId = b.category_id !== undefined ? idOf(b.category_id, 'Categoria') : reg.category_id;
+      const nextWeight = b.weight_kg !== undefined ? (b.weight_kg === null || b.weight_kg === '' ? null : real(b.weight_kg, 10, 250, 'Peso')) : reg.weight_kg;
+      const nextSeed = b.seed !== undefined ? (b.seed === null || b.seed === '' ? null : int(b.seed, 1, 5000, 'Ordem/chave', true)) : reg.seed;
+      const nextNotes = b.notes !== undefined ? str(b.notes, { max: 500, field: 'Observações' }) : reg.notes;
+      let cat = null;
+      if (nextCatId) {
+        cat = await first(db, 'SELECT * FROM event_categories WHERE id = ? AND event_id = ?', nextCatId, eid);
+        if (!cat) bad('Categoria não encontrada neste evento.');
+      } else {
+        const cc = (await first(db, 'SELECT count(*) n FROM event_categories WHERE event_id = ?', eid)).n;
+        if (cc > 0) bad('Selecione uma categoria válida para este evento.');
+      }
+      if (nextCatId !== reg.category_id || nextWeight !== reg.weight_kg) {
+        const stu = await first(db, 'SELECT * FROM students WHERE id = ?', reg.student_id);
+        await validateStudentForCategory(db, ev, cat, stu, nextWeight);
+      }
+      const catChanged = nextCatId !== reg.category_id;
+      const catSlotCond = catChanged && reg.status === 'registered' && cat
+        ? " AND ((SELECT max_participants FROM event_categories WHERE id = ?) IS NULL OR (SELECT count(*) FROM event_registrations WHERE category_id = ? AND status = 'registered') < (SELECT max_participants FROM event_categories WHERE id = ?))"
+        : '';
+      const campos = [];
+      if (catChanged) campos.push('category_id');
+      if (nextWeight !== reg.weight_kg) campos.push('weight_kg');
+      if (nextSeed !== reg.seed) campos.push('seed');
+      if ((nextNotes ?? null) !== (reg.notes ?? null)) campos.push('notes');
+      const cond = `id = ? AND event_id = ? AND status IN ('registered', 'waitlist')${catSlotCond}`;
+      const condParams = [rid, eid, ...(catChanged && reg.status === 'registered' && cat ? [cat.id, cat.id, cat.id] : [])];
+      const ures = await db.batch([
+        db.prepare(`UPDATE event_registrations SET category_id = ?, weight_kg = ?, seed = ?, notes = ?, updated_at = ${EVENT_NOW} WHERE ${cond}`)
+          .bind(nextCatId, nextWeight, nextSeed, nextNotes, ...condParams),
+        ...(campos.length ? [audit(db, 'event_registration_updated', { actor: me.id, target: ['student', reg.student_id], detail: { evento: eid, inscricao: rid, campos } }, { where: `EXISTS (SELECT 1 FROM event_registrations WHERE id = ? AND category_id IS ?)`, params: [rid, nextCatId] })] : [])
+      ]);
+      if (ures?.[0]?.meta?.changes !== 1) throw new HttpError(409, 'Categoria sem vagas disponíveis ou inscrição alterada simultaneamente.');
+      const detail = await eventDetailView(db, eid);
+      return json({ registration: detail.registrations.find(x => x.id === rid), ...detail });
+    }
+
+    if ((m = path.match(/^\/api\/events\/([0-9a-f-]{36})\/registrations\/([0-9a-f-]{36})\/(cancel|promote|checkin)$/)) && method === 'POST') {
+      const [, eid, rid, action] = m;
+      const [ev, reg] = await Promise.all([
+        first(db, 'SELECT * FROM events WHERE id = ?', eid),
+        first(db, 'SELECT * FROM event_registrations WHERE id = ? AND event_id = ?', rid, eid)
+      ]);
+      if (!ev) throw new HttpError(404, 'Evento não encontrado.');
+      if (!reg) throw new HttpError(404, 'Inscrição não encontrada neste evento.');
+
+      if (action === 'cancel') {
+        if (reg.status === 'cancelled') throw new HttpError(409, 'Esta inscrição já foi cancelada.');
+        if (await first(db, 'SELECT 1 x FROM event_results WHERE registration_id = ?', rid)) {
+          throw new HttpError(409, 'Esta inscrição já possui resultado registrado. Remova o resultado antes de cancelar.');
+        }
+        let b = {}; try { b = await body(); } catch { b = {}; }
+        const promoteNext = flag(b.promote_waitlist, 'Promover lista de espera', 0) === 1;
+        const activeCond = "EXISTS (SELECT 1 FROM event_registrations WHERE id = ? AND event_id = ? AND status IN ('registered', 'waitlist')) AND NOT EXISTS (SELECT 1 FROM event_results WHERE registration_id = ?)";
+        const cres = await db.batch([
+          audit(db, 'event_registration_cancelled', { actor: me.id, target: ['student', reg.student_id], detail: { evento: eid, inscricao: rid, de: reg.status } }, { where: activeCond, params: [rid, eid, rid] }),
+          db.prepare(`UPDATE event_registrations SET status = 'cancelled', waitlist_pos = NULL, checked_in = 0, checked_in_at = NULL, checked_in_by = NULL, cancelled_by = ?, cancelled_at = ${EVENT_NOW}, updated_at = ${EVENT_NOW}
+            WHERE id = ? AND event_id = ? AND status IN ('registered', 'waitlist') AND NOT EXISTS (SELECT 1 FROM event_results WHERE registration_id = ?)`).bind(me.id, rid, eid, rid)
+        ]);
+        if (cres?.[1]?.meta?.changes !== 1) throw new HttpError(409, 'Esta inscrição mudou enquanto você cancelava. Atualize a tela.');
+        let promotedId = null;
+        if (reg.status === 'registered' && promoteNext && ev.status === 'published') {
+          const cands = await all(db, `SELECT r.id, r.student_id, r.category_id FROM event_registrations r JOIN students s ON s.id = r.student_id
+            WHERE r.event_id = ? AND r.status = 'waitlist' AND s.status = 'ativo' ORDER BY r.waitlist_pos ASC, r.registered_at ASC LIMIT 30`, eid);
+          for (const cand of cands) {
+            const hasEvSlot = "((SELECT max_participants FROM events WHERE id = ?) IS NULL OR (SELECT count(*) FROM event_registrations WHERE event_id = ? AND status = 'registered') < (SELECT max_participants FROM events WHERE id = ?))";
+            const hasCSlot = cand.category_id
+              ? " AND ((SELECT max_participants FROM event_categories WHERE id = ?) IS NULL OR (SELECT count(*) FROM event_registrations WHERE category_id = ? AND status = 'registered') < (SELECT max_participants FROM event_categories WHERE id = ?))"
+              : '';
+            const pres = await db.batch([
+              db.prepare(`UPDATE event_registrations SET status = 'registered', waitlist_pos = NULL, updated_at = ${EVENT_NOW}
+                WHERE id = ? AND event_id = ? AND status = 'waitlist' AND ${hasEvSlot}${hasCSlot}`)
+                .bind(cand.id, eid, eid, eid, eid, ...(cand.category_id ? [cand.category_id, cand.category_id, cand.category_id] : [])),
+              audit(db, 'event_registration_promoted', { actor: me.id, target: ['student', cand.student_id], detail: { evento: eid, inscricao: cand.id, automatica: true } }, {
+                where: "EXISTS (SELECT 1 FROM event_registrations WHERE id = ? AND status = 'registered')", params: [cand.id]
+              })
+            ]);
+            if (pres?.[0]?.meta?.changes === 1) { promotedId = cand.id; break; }
+          }
+        }
+        const detail = await eventDetailView(db, eid);
+        return json({ ok: true, cancelled_id: rid, promoted: promotedId ? detail.registrations.find(x => x.id === promotedId) || null : null, ...detail });
+      }
+
+      if (action === 'promote') {
+        if (reg.status !== 'waitlist') throw new HttpError(409, reg.status === 'registered' ? 'Este aluno já está inscrito.' : 'Esta inscrição foi cancelada.');
+        if (ev.status !== 'published') throw new HttpError(409, 'Apenas eventos publicados aceitam promoções da lista de espera.');
+        const stu = await first(db, 'SELECT id, status FROM students WHERE id = ?', reg.student_id);
+        if (!stu || stu.status !== 'ativo') throw new HttpError(409, 'Apenas alunos ativos podem ser promovidos da lista de espera.');
+        const hasEvSlot = "((SELECT max_participants FROM events WHERE id = ?) IS NULL OR (SELECT count(*) FROM event_registrations WHERE event_id = ? AND status = 'registered') < (SELECT max_participants FROM events WHERE id = ?))";
+        const hasCSlot = reg.category_id
+          ? " AND ((SELECT max_participants FROM event_categories WHERE id = ?) IS NULL OR (SELECT count(*) FROM event_registrations WHERE category_id = ? AND status = 'registered') < (SELECT max_participants FROM event_categories WHERE id = ?))"
+          : '';
+        const pres = await db.batch([
+          db.prepare(`UPDATE event_registrations SET status = 'registered', waitlist_pos = NULL, updated_at = ${EVENT_NOW}
+            WHERE id = ? AND event_id = ? AND status = 'waitlist' AND ${hasEvSlot}${hasCSlot}`)
+            .bind(rid, eid, eid, eid, eid, ...(reg.category_id ? [reg.category_id, reg.category_id, reg.category_id] : [])),
+          audit(db, 'event_registration_promoted', { actor: me.id, target: ['student', reg.student_id], detail: { evento: eid, inscricao: rid, automatica: false } }, {
+            where: "EXISTS (SELECT 1 FROM event_registrations WHERE id = ? AND status = 'registered')", params: [rid]
+          })
+        ]);
+        if (pres?.[0]?.meta?.changes !== 1) throw new HttpError(409, 'Não há vaga disponível no evento ou na categoria.');
+        const detail = await eventDetailView(db, eid);
+        return json({ ok: true, registration: detail.registrations.find(x => x.id === rid), ...detail });
+      }
+
+      // action === 'checkin'
+      if (reg.status !== 'registered') throw new HttpError(409, 'Apenas participantes inscritos (fora da lista de espera/cancelamento) podem ter presença registrada.');
+      if (!['published', 'closed'].includes(ev.status)) throw new HttpError(409, 'Presença só pode ser registrada em eventos publicados ou encerrados.');
+      let b = {}; try { b = await body(); } catch { b = {}; }
+      const nextPresent = b.checked_in === undefined ? !reg.checked_in : flag(b.checked_in, 'Presença', 1) === 1;
+      await db.batch([
+        nextPresent
+          ? db.prepare(`UPDATE event_registrations SET checked_in = 1, checked_in_at = ${EVENT_NOW}, checked_in_by = ?, updated_at = ${EVENT_NOW} WHERE id = ? AND event_id = ? AND status = 'registered'`).bind(me.id, rid, eid)
+          : db.prepare(`UPDATE event_registrations SET checked_in = 0, checked_in_at = NULL, checked_in_by = NULL, updated_at = ${EVENT_NOW} WHERE id = ? AND event_id = ? AND status = 'registered'`).bind(rid, eid),
+        audit(db, 'event_checkin_updated', { actor: me.id, target: ['student', reg.student_id], detail: { evento: eid, inscricao: rid, presente: nextPresent } })
+      ]);
+      const detail = await eventDetailView(db, eid);
+      return json({ ok: true, registration: detail.registrations.find(x => x.id === rid), ...detail });
+    }
+
+    if ((m = path.match(/^\/api\/events\/([0-9a-f-]{36})\/results$/)) && method === 'POST') {
+      const eid = m[1], b = await body();
+      const regId = idOf(b.registration_id, 'Inscrição', true);
+      const outcome = oneOf(b.outcome || 'podium', EVENT_OUTCOMES, 'Tipo de resultado', 'podium');
+      const placement = outcome === 'podium' ? int(b.placement, 1, 3, 'Classificação (1º, 2º ou 3º)', true) : null;
+      const notes = str(b.notes, { max: 500, field: 'Observações' });
+      const [ev, reg] = await Promise.all([
+        first(db, 'SELECT id, status FROM events WHERE id = ?', eid),
+        first(db, 'SELECT * FROM event_registrations WHERE id = ? AND event_id = ?', regId, eid)
+      ]);
+      if (!ev) throw new HttpError(404, 'Evento não encontrado.');
+      if (!['published', 'closed'].includes(ev.status)) throw new HttpError(409, 'Resultados só podem ser registrados em eventos publicados ou encerrados.');
+      if (!reg) throw new HttpError(404, 'Inscrição não encontrada neste evento.');
+      if (reg.status !== 'registered') throw new HttpError(409, 'Apenas participantes com inscrição confirmada podem receber resultado.');
+      if (await first(db, 'SELECT 1 x FROM event_results WHERE registration_id = ?', regId)) {
+        throw new HttpError(409, 'Este participante já possui um resultado registrado neste evento. Remova o anterior para alterar.');
+      }
+      const resId = uuid();
+      const podiumGuard = placement === 1 || placement === 2
+        ? " AND NOT EXISTS (SELECT 1 FROM event_results WHERE event_id = ? AND coalesce(category_id, '') = coalesce(?, '') AND placement = ?)"
+        : placement === 3
+          ? " AND (SELECT count(*) FROM event_results WHERE event_id = ? AND coalesce(category_id, '') = coalesce(?, '') AND placement = 3) < 2"
+          : '';
+      const podiumParams = placement === 1 || placement === 2 ? [eid, reg.category_id, placement] : placement === 3 ? [eid, reg.category_id] : [];
+      let res;
+      try {
+        res = await db.batch([
+          db.prepare(`INSERT INTO event_results (id, event_id, category_id, registration_id, student_id, placement, outcome, notes, recorded_by)
+            SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?
+            WHERE EXISTS (SELECT 1 FROM event_registrations WHERE id = ? AND event_id = ? AND status = 'registered')
+              AND NOT EXISTS (SELECT 1 FROM event_results WHERE registration_id = ?)${podiumGuard}`)
+            .bind(resId, eid, reg.category_id, regId, reg.student_id, placement, outcome, notes, me.id, regId, eid, regId, ...podiumParams),
+          audit(db, 'event_result_recorded', { actor: me.id, target: ['student', reg.student_id], detail: { evento: eid, categoria: reg.category_id, inscricao: regId, resultado: resId, tipo: outcome, colocacao: placement } }, {
+            where: 'EXISTS (SELECT 1 FROM event_results WHERE id = ?)', params: [resId]
+          })
+        ]);
+      } catch (e) {
+        if (/UNIQUE/i.test(String(e && e.message))) throw new HttpError(409, placement ? `O ${placement}º lugar já está ocupado nesta categoria.` : 'Este participante já possui resultado registrado.');
+        throw e;
+      }
+      if (res?.[0]?.meta?.changes !== 1) {
+        throw new HttpError(409, placement === 3 ? 'Já existem dois 3º lugares registrados nesta categoria.' : placement ? `O ${placement}º lugar já está ocupado nesta categoria.` : 'Não foi possível registrar o resultado. Atualize e tente novamente.');
+      }
+      const detail = await eventDetailView(db, eid);
+      return json({ result: detail.results.find(x => x.id === resId), ...detail }, 201);
+    }
+
+    if ((m = path.match(/^\/api\/events\/([0-9a-f-]{36})\/results\/([0-9a-f-]{36})$/)) && method === 'DELETE') {
+      const [, eid, resId] = m;
+      const r = await first(db, 'SELECT * FROM event_results WHERE id = ? AND event_id = ?', resId, eid);
+      if (!r) throw new HttpError(404, 'Resultado não encontrado neste evento.');
+      await ownRecent(r.recorded_by, r.recorded_at, 'resultados de eventos', 'event_result_delete', ['student', r.student_id]);
+      const cond = 'EXISTS (SELECT 1 FROM event_results WHERE id = ? AND event_id = ?)';
+      await db.batch([
+        audit(db, 'event_result_deleted', { actor: me.id, target: ['student', r.student_id], detail: { evento: eid, resultado: resId } }, { where: cond, params: [resId, eid] }),
+        db.prepare('DELETE FROM event_results WHERE id = ? AND event_id = ?').bind(resId, eid)
+      ]);
+      return json(await eventDetailView(db, eid));
+    }
   }
 
   if (path === '/api/export/alunos.csv' && method === 'GET') {

@@ -81,6 +81,16 @@ const retAdmin = (await call(admin, 'POST', `/api/students/${stuRet.id}/interact
 const noticeBy = (ck, n) => call(ck, 'POST', '/api/notices', { title: `Aviso da matriz ${n}`, body: 'Texto do aviso.' }).then(r => r.body.notice);
 const noticeAdmin = await noticeBy(admin, 1), noticeProf = await noticeBy(prof, 2), noticeProfDel = await noticeBy(prof, 3);
 
+// Eventos e campeonatos (013): equipe cria/edita/publica/encerra/inscreve/registra presença e resultados; cancelar, reabrir e excluir categoria vazia só o administrador.
+const evDraft = (await call(admin, 'POST', '/api/events', { name: 'Copa Matriz Rascunho', modality: 'Jiu-jitsu (Gi)', event_date: ago(-15), start_time: '09:00', end_time: '17:00', max_participants: 1 })).body.event;
+const evPub = (await call(admin, 'POST', '/api/events', { name: 'Copa Matriz Publicada', modality: 'Jiu-jitsu (Gi)', event_date: ago(-20), start_time: '09:00', end_time: '17:00', max_participants: 1, publish: true })).body.event;
+const evCat = (await call(admin, 'POST', `/api/events/${evPub.id}/categories`, { name: 'Adulto Livre' })).body.category;
+const evCatEmpty = (await call(admin, 'POST', `/api/events/${evPub.id}/categories`, { name: 'Categoria Vazia' })).body.category;
+const evReg1 = (await call(admin, 'POST', `/api/events/${evPub.id}/registrations`, { student_id: stu.id, category_id: evCat.id })).body.registration;
+const evRegW = (await call(admin, 'POST', `/api/events/${evPub.id}/registrations`, { student_id: stuProf.id, category_id: evCat.id, allow_waitlist: true })).body.registration;
+const evResAdmin = (await call(admin, 'POST', `/api/events/${evPub.id}/results`, { registration_id: evReg1.id, outcome: 'podium', placement: 1 })).body.result;
+const evCancel = (await call(admin, 'POST', '/api/events', { name: 'Copa Cancelar', modality: 'Jiu-jitsu (Gi)', event_date: ago(-25), start_time: '10:00' })).body.event;
+
 // ---------- tabela ----------
 // esperado: 'ok' = 2xx; número = status exato. Ordem: anônimo, professor, administrador.
 // Linhas marcadas com "efeito" alteram dados; são executadas só pelo perfil que pode, por último, para não quebrar as outras.
@@ -292,6 +302,24 @@ const T = [
   ['POST', `/api/grad/evaluations/${grdR1.id}/cancel`, { reason: 'Aluno errado' }, [401, 403, 'ok']],
   ['GET', '/api/grad/overview', null, [401, 'ok', 'ok']],
   ['GET', `/api/students/${stu.id}/evolution`, null, [401, 'ok', 'ok']],
+  ['GET', `/api/students/${stu.id}/events`, null, [401, 'ok', 'ok']],
+  // Eventos e campeonatos (013)
+  ['GET', '/api/events', null, [401, 'ok', 'ok']],
+  ['POST', '/api/events', { name: 'Seminário Matriz', kind: 'seminario', modality: 'Jiu-jitsu (No-Gi)', event_date: ago(-10), start_time: '14:00' }, [401, 'ok', 'ok']],
+  ['GET', `/api/events/${evPub.id}`, null, [401, 'ok', 'ok']],
+  ['PUT', `/api/events/${evPub.id}`, { name: 'Copa Matriz Publicada', kind: 'campeonato', modality: 'Jiu-jitsu (Gi)', event_date: ago(-20), start_time: '09:00', end_time: '17:00', max_participants: 1 }, [401, 'ok', 'ok']],
+  ['POST', `/api/events/${evDraft.id}/status`, { action: 'publish' }, [401, 'ok', 'skip']],
+  ['POST', `/api/events/${evCancel.id}/status`, { action: 'cancel', reason: 'Remarcado pela academia' }, [401, 403, 'ok']],
+  ['POST', `/api/events/${evPub.id}/categories`, { name: 'Absoluto Matriz' }, [401, 'ok', 'ok']],
+  ['PUT', `/api/events/${evCat.event_id}/categories/${evCat.id}`, { name: 'Adulto Livre' }, [401, 'ok', 'ok']],
+  ['DELETE', `/api/events/${evCatEmpty.event_id}/categories/${evCatEmpty.id}`, null, [401, 403, 'ok']],
+  ['POST', `/api/events/${evPub.id}/registrations`, { student_id: stuRet.id, category_id: evCat.id, allow_waitlist: true }, [401, 'ok', 'skip']],
+  ['PUT', `/api/events/${evPub.id}/registrations/${evReg1.id}`, { seed: 1 }, [401, 'ok', 'ok']],
+  ['POST', `/api/events/${evPub.id}/registrations/${evReg1.id}/checkin`, { checked_in: true }, [401, 'ok', 'ok']],
+  ['POST', `/api/events/${evPub.id}/results`, { registration_id: evReg1.id, outcome: 'podium', placement: 1 }, [401, 409, 409]],
+  ['DELETE', `/api/events/${evPub.id}/results/${evResAdmin.id}`, null, [401, 403, 'ok']],
+  ['POST', `/api/events/${evPub.id}/registrations/${evReg1.id}/cancel`, {}, [401, 'ok', 'skip']],
+  ['POST', `/api/events/${evPub.id}/registrations/${evRegW.id}/promote`, {}, [401, 'skip', 'ok']],
   ['GET', '/api/grad/nada', null, [401, 404, 404]],
   ['GET', '/api/nao-existe', null, [401, 404, 404]]
 ];

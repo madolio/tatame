@@ -82,7 +82,7 @@ try {
   const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date());
   const world = await openWorld(today); await buildManual(world); unfreezeClock();
   const raw = world.DB.raw;
-  raw.exec("CREATE TABLE IF NOT EXISTS d1_migrations(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE, applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL); INSERT INTO d1_migrations (name) VALUES ('000_base.sql'), ('001_recuperacao_senha.sql'), ('002_marcador_de_chamada.sql'), ('003_auditoria_e_ultimo_admin.sql'), ('004_agenda_cancelamento.sql'), ('005_portal_aluno.sql'), ('006_diario_de_aulas.sql'), ('007_checkin_solicitacoes.sql'), ('008_crm.sql'), ('009_estoque.sql'), ('010_graduacao.sql'), ('011_avisos.sql'), ('012_turmas_matriculas.sql')");
+  raw.exec("CREATE TABLE IF NOT EXISTS d1_migrations(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE, applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL); INSERT INTO d1_migrations (name) VALUES ('000_base.sql'), ('001_recuperacao_senha.sql'), ('002_marcador_de_chamada.sql'), ('003_auditoria_e_ultimo_admin.sql'), ('004_agenda_cancelamento.sql'), ('005_portal_aluno.sql'), ('006_diario_de_aulas.sql'), ('007_checkin_solicitacoes.sql'), ('008_crm.sql'), ('009_estoque.sql'), ('010_graduacao.sql'), ('011_avisos.sql'), ('012_turmas_matriculas.sql'), ('013_eventos_campeonatos.sql')");
   const text = dumpSql(raw);
   const manifest = buildManifest(text, { source_env: 'staging', source_database: 'tatame-staging', wrangler: '4.155.0', anonymized: true, created_at: '2026-11-11T09:00:00.000Z' });
   const legacyBox = L.encrypt(Buffer.from(text, 'utf8'), manifest, kgen);   // gravado pelo formato/código da 5.1
