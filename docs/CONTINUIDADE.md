@@ -1,5 +1,9 @@
 # Continuidade do Tatame (leia primeiro)
 
+> **26/11/2026 — prioridade mudou para a PRODUÇÃO real.** O preview está **suspenso** (nada dele foi criado na Cloudflare; o
+> código de preview fica na branch, inofensivo fora dos endereços de preview). Plano vigente: **`docs/producao-plano.md`**.
+> As seções 6 e 9 abaixo (preview) ficam só como registro.
+
 Estado em **25/11/2026**. Este documento é o ponto de partida para continuar o trabalho em qualquer PC, sem refazer etapas.
 Detalhes operacionais (comandos de preview e de produção) estão em `docs/lancamento.md`.
 
