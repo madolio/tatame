@@ -61,11 +61,20 @@
   background: var(--surface); color: var(--text-2); font-size: 12.5px; font-weight: 600; cursor: pointer; transition: background .15s, border-color .15s, color .15s; }
 .f-chip:hover { background: var(--surface-2); color: var(--text); }
 .f-chip.on { background: var(--red-soft); border-color: rgba(229,56,59,.55); color: var(--text); }
-.day { scroll-margin-top: calc(134px + env(safe-area-inset-top)); }
+.week { grid-template-columns: minmax(0, 1fr); }
+.day { min-width: 0; scroll-margin-top: calc(134px + env(safe-area-inset-top)); }
 .day.day-flash { animation: dayFlash 1.1s var(--ease); }
 @keyframes dayFlash { 0% { border-color: var(--red); box-shadow: 0 0 0 2px rgba(229,56,59,.35); } 100% { box-shadow: none; } }
+.slot { min-width: 0; }
+.slot .l-meta { overflow-wrap: anywhere; }
 .slot-ci { font-size: 12px; font-weight: 700; color: var(--red-fg); text-decoration: none; white-space: nowrap; padding: 2px 0; }
 .slot-ci:hover { text-decoration: underline; }
+@media (max-width: 359px) {
+  .day { padding: 10px 10px; }
+  .slot { gap: 8px; padding: 8px; }
+  .slot-time { width: 40px; font-size: 14px; }
+  .slot-tags .pill { padding: 0 7px; font-size: 11px; }
+}
 @media (max-width: 340px) { .day-strip { gap: 3px; } .ds-btn { padding: 7px 1px 6px; } .ds-btn span { font-size: 9.5px; } .ds-btn b { font-size: 14px; } }
 
 /* ---------- Presença: calendário interativo (filtro por dia e indicador de treino duplo) ---------- */
@@ -87,8 +96,8 @@ button.cal-d.sel { background: rgba(60,192,142,.34); color: #fff; box-shadow: in
 .topbar .brand { flex: 1; min-width: 0; }
 .who-chip.is-picker { border-color: rgba(229,56,59,.35); background: linear-gradient(135deg, rgba(229,56,59,.1), var(--surface-2) 60%); }
 .who-chip.is-picker .caret { color: var(--red-fg); }
-.kid-quick { display: grid; grid-template-columns: repeat(auto-fit, minmax(68px, 1fr)); gap: 6px; }
-.kq-btn { height: 34px; padding: 0 8px; border-radius: 8px; border: 1px solid var(--line-2); background: var(--surface-2); color: var(--text-2);
-  font-size: 12.5px; font-weight: 600; cursor: pointer; white-space: nowrap; transition: background .15s, border-color .15s, color .15s; }
+.kid-quick { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.kq-btn { height: 34px; padding: 0 4px; border-radius: 8px; border: 1px solid var(--line-2); background: var(--surface-2); color: var(--text-2);
+  font-size: 12px; font-weight: 600; font-stretch: 85%; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: background .15s, border-color .15s, color .15s; }
 .kq-btn:hover { background: var(--surface-3); border-color: rgba(229,56,59,.45); color: var(--text); }
-@media (max-width: 340px) { .kid-quick { grid-template-columns: repeat(2, 1fr); } }
+@media (max-width: 340px) { .kid-quick { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
