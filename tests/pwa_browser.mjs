@@ -94,13 +94,30 @@ await step('API continua indo ao servidor com o service worker ativo', async () 
   assert.ok(apiHits > before, 'nenhuma chamada /api/ chegou ao servidor');
 });
 
-for (const [tab, title] of [['painel', 'Academia Exemplo BJJ'], ['alunos', 'Alunos'], ['aulas', 'Agenda'], ['tecnicas', 'Técnicas'], ['ajustes', null]]) {
-  await step(`tela ${tab}: barra inferior, sem rolagem lateral`, async () => {
+// Cabeçalho no celular: o título ocupa a largura e nada fica por cima dele (o Diário já teve o título espremido até
+// largura zero, com as letras sobre o texto de explicação).
+const headerOk = async tab => {
+  const m = await page.evaluate(() => {
+    const top = document.querySelector('#main .top'), h = top && top.querySelector('h1'); if (!h) return null;
+    const R = e => e.getBoundingClientRect(), hr = R(h);
+    const over = [...top.querySelectorAll(':scope > *, :scope > div:first-child > *')].filter(e => e !== h && !e.contains(h) && R(e).width > 0)
+      .filter(e => { const x = R(e); return !(x.right <= hr.left + 1 || x.left >= hr.right - 1 || x.bottom <= hr.top + 1 || x.top >= hr.bottom - 1); });
+    return { w: Math.round(hr.width), over: over.map(e => e.tagName + '.' + e.className) };
+  });
+  if (m) assert.ok(m.w >= 100 && !m.over.length, `cabeçalho de ${tab}: título com ${m.w}px; por cima dele: ${m.over}`);
+};
+for (const [tab, title] of [['painel', 'Academia Exemplo BJJ'], ['alunos', 'Alunos'], ['checkin', 'Check-in'], ['aulas', 'Agenda'], ['diario', 'Diário de aulas'], ['tecnicas', 'Técnicas'], ['ajustes', null]]) {
+  await step(`tela ${tab}: barra inferior, cabeçalho legível, sem rolagem lateral`, async () => {
     await page.click(`.nav a[data-tab=${tab}]`);
     await page.waitForFunction(t => document.querySelector(`.nav a[data-tab=${t}]`)?.classList.contains('on'), tab);
     if (title) await page.waitForSelector(`#main h1:has-text("${title}")`);
     const nav = await page.locator('.nav').boundingBox();
     assert.ok(nav && Math.round(nav.y + nav.height) === 844 && nav.width === 390, 'barra inferior fora do lugar: ' + JSON.stringify(nav));
+    await headerOk(tab);
+    if (tab === 'ajustes') {   // atalhos de Estoque e Graduação: cartões, não links sublinhados
+      const deco = await page.$$eval('#main a.card', as => as.map(a => getComputedStyle(a).textDecorationLine + '|' + getComputedStyle(a.querySelector('b') || a).textDecorationLine));
+      assert.ok(deco.length >= 2 && deco.every(d => !/underline/.test(d)), 'atalho em Ajustes sublinhado: ' + deco);
+    }
     await noHScroll(); await shot('tela-' + tab);
   });
 }

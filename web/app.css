@@ -55,6 +55,9 @@ b, strong { font-weight: 600; }
 .section-title .link, .link { color: var(--accent-fg); font-size: 13px; font-weight: 500; text-decoration: none; transition: color .15s; }
 
 .card { background: var(--raised); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 18px; margin-bottom: 12px; }
+/* Cartão que é um link (ex.: Produtos e estoque e Graduação em Ajustes): sem o sublinhado e a cor padrão do navegador. */
+a.card { color: inherit; text-decoration: none; transition: background .15s; }
+@media (hover: hover) { a.card:hover { background: var(--surface-2); } }
 .card.tight { padding: 12px 14px; }
 .card h3 { margin: 0 0 4px; font-size: 14px; font-weight: 600; letter-spacing: -.01em; }
 .card .meta { color: var(--muted); font-size: 13px; }
@@ -469,6 +472,9 @@ table.rules input { height: 32px; padding: 0 6px; text-align: center; font-varia
   .top:has(> div:first-child > h1) { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0 12px; }
   .top:has(> div:first-child > h1) > div:first-child { display: contents; }
   .top:has(> div:first-child > h1) .sub { grid-column: 1 / -1; grid-row: 2; }
+  /* Qualquer outro item junto do título (ex.: o <p> de explicação do Diário) também vai para a largura total, embaixo.
+     Sem isto ele caía na coluna da ação e espremia o título até largura zero (letras por cima do texto). */
+  .top:has(> div:first-child > h1) > div:first-child > :not(h1):not(.sub) { grid-column: 1 / -1; }
   .top:has(> div:first-child > h1) > :last-child:not(:first-child) { grid-column: 2; grid-row: 1; margin-left: 0; }
 }
 
