@@ -6759,7 +6759,11 @@ async function route(req, env, url, ctx) {
               ORDER BY CASE e.status WHEN 'enrolled' THEN 0 ELSE 1 END, c.weekday, c.start_time`, id)
           : Promise.resolve([])
       ]);
-      return json({ ...detail, crm_lead: crm_lead || null, enrollments });
+      // Ficha 360: o histórico de check-ins pelo portal (pedido do aluno), separado da presença oficial. Só leitura; sem o módulo, lista vazia.
+      const checkins = (await hasCheckin(db))
+        ? await all(db, `SELECT r.id, r.date, r.name, r.start_time, r.status, r.requested_at, r.decided_at FROM checkin_requests r WHERE r.student_id = ? ORDER BY r.date DESC, r.requested_at DESC LIMIT 30`, id)
+        : [];
+      return json({ ...detail, crm_lead: crm_lead || null, enrollments, checkins });
     }
     const ex = await first(db, 'SELECT * FROM students WHERE id = ?', id);
     if (!ex) throw new HttpError(404, 'Aluno não encontrado.');

@@ -139,6 +139,8 @@ await step('ficha do aluno e avaliação de técnicas', async () => {
   await page.click('.nav a[data-tab=alunos]');
   await page.fill('#stu-q', 'bruno');
   await page.click('#stu-list >> text=Bruno Costa');
+  await page.waitForSelector('.f360');   // a ficha abre na Visão 360°
+  await page.click('.tabs [data-id=graduacao]');
   await page.waitForSelector('text=Próxima graduação');
   assert.match(await page.textContent('#main'), /3º grau/);
   await shot('04-aluno-graduacao');
@@ -164,6 +166,8 @@ await step('graduação: grau antes do critério exige confirmação; faixa com 
   // Ana: apta para azul
   await page.click('.nav a[data-tab=painel]');
   await page.click('#main >> text=Ana Lima');
+  await page.waitForSelector('.f360');   // a ficha abre na Visão 360°; os critérios ficam na aba Graduação
+  await page.click('[data-act=detail-tab][data-id=graduacao]');
   await page.waitForSelector('.card .tag.good');
   await shot('07-ana-apta');
   await page.click('[data-act=promote][data-kind=faixa]');

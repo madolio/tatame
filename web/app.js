@@ -116,7 +116,7 @@ const formObj = f => Object.fromEntries(new FormData(f).entries());
 // =====================================================================
 // Estado
 // =====================================================================
-const S = { loaded: false, ui: { stuFilter: 'ativos', stuBelt: '', q: '', aulasTab: 'agenda', techCat: '', techQ: '', techSt: '', detailTab: 'graduacao', skillFilter: 'curriculo' } };
+const S = { loaded: false, ui: { stuFilter: 'ativos', stuBelt: '', q: '', aulasTab: 'agenda', techCat: '', techQ: '', techSt: '', detailTab: 'geral', skillFilter: 'curriculo' } };
 const stuById = id => S.students.find(s => s.id === id);
 const techById = id => S.techniques.find(t => t.id === id);
 const clsById = id => S.classes.find(c => c.id === id);
@@ -305,6 +305,7 @@ VIEWS.painel = () => {
   const html = `
   <div class="top"><div><h1>${esc(S.settings.academy_name || 'Academia')}</h1><div class="sub">${cap(WD[pd(S.today).getDay()])}, ${ld(S.today)}</div></div></div>
   ${hero}
+  ${typeof ccPanel === 'function' ? ccPanel() : ''}
   <div class="stats">
     <a class="stat" href="#alunos"><div class="stat-label">Alunos ativos</div><div class="stat-value">${K.active_students}</div><div class="delta">${K.new_this_month} novo${K.new_this_month === 1 ? '' : 's'} no mês</div></a>
     <div class="stat"><div class="stat-label">Presenças na semana</div><div class="stat-value">${K.attendance_this_week}</div><div class="delta ${dWeek > 0 ? 'up' : dWeek < 0 ? 'down' : ''}">${dWeek == null ? `${K.attendance_last_week} na semana passada` : dWeek === 0 ? 'igual à semana passada' : `${dWeek > 0 ? '+' : ''}${dWeek}% vs semana passada`}</div></div>
@@ -341,6 +342,7 @@ VIEWS.painel = () => {
   </div>`;
   return {
     html, after() {
+      if (typeof ccLoad === 'function') ccLoad();   // centro de comando (web/comando.js)
       crmDashLoad();   // CRM-05: tarefas da própria pessoa (web/crm.js)
       avLoad(true);    // mural de avisos (web/avisos.js), sempre atual ao abrir o Painel
       Charts.bars($('#ch-week'), D.weekly.map(w => ({ label: sd(w.week), value: w.attendance, tip: `<b>${w.attendance} presenças</b> · ${w.unique_students} alunos · ${w.lessons} aulas<br>semana de ${sd(w.week)}` })), { empty: 'Faça a primeira chamada para ver a frequência' });
@@ -406,7 +408,9 @@ VIEWS.aluno = id => {
   const m = s.metrics, tab = S.ui.detailTab;
   const skillMap = Object.fromEntries(skills.map(x => [x.technique_id, x]));
   let body = '';
-  if (tab === 'graduacao') {
+  if (tab === 'geral') {
+    body = f360Section(s, detail);   // web/comando.js: Ficha 360° (só consome o que já existe)
+  } else if (tab === 'graduacao') {
     const lastP = promotions[0];
     body = `<div class="card"><div class="row between"><div><div class="muted xs">Próxima graduação</div><h2 style="font-size:18px;margin:2px 0 4px;font-weight:600">${nextLabel(m.next)}</h2></div>
         ${m.next ? `<span class="tag ${m.ready ? 'good' : ''}">${m.ready ? 'Critérios cumpridos' : `${m.progress}% dos critérios`}</span>` : ''}</div>
@@ -481,7 +485,7 @@ VIEWS.aluno = id => {
       <div class="stat"><div class="stat-label">Frequência</div><div class="stat-value">${n1(m.weekly_avg)}<small>aulas/sem</small></div><div class="delta ${m.at_risk ? 'down' : ''}">${m.classes_last_30d} em 30 dias · última ${ago(m.last_attendance)}</div></div>
       <div class="stat"><div class="stat-label">No sistema</div><div class="stat-value">${m.classes_total}<small>aulas</small></div><div class="delta">${n1(m.mat_hours)} h de tatame${s.imported_classes_belt ? ` · +${s.imported_classes_belt} antes` : ''}</div></div>
     </div>
-    <div class="tabs" role="tablist">${[['graduacao', 'Graduação'], ['evolucao', 'Evolução'], ['turmas', 'Turmas'], ['eventos', 'Eventos'], ['tecnicas', 'Técnicas'], ['presencas', 'Presenças'], ['acompanhamento', 'Acompanhamento'], ['mensagens', 'Mensagens'], ['materiais', 'Materiais'], ...(isAdmin() ? [['financeiro', 'Financeiro']] : []), ['dados', 'Dados'], ['portal', 'Portal']].map(([k, l]) => `<button data-act="detail-tab" data-id="${k}" class="${tab === k ? 'on' : ''}" role="tab" aria-selected="${tab === k}">${l}</button>`).join('')}</div>
+    <div class="tabs" role="tablist">${[['geral', 'Visão 360°'], ['graduacao', 'Graduação'], ['evolucao', 'Evolução'], ['turmas', 'Turmas'], ['eventos', 'Eventos'], ['tecnicas', 'Técnicas'], ['presencas', 'Presenças'], ['acompanhamento', 'Acompanhamento'], ['mensagens', 'Mensagens'], ['materiais', 'Materiais'], ...(isAdmin() ? [['financeiro', 'Financeiro']] : []), ['dados', 'Dados'], ['portal', 'Portal']].map(([k, l]) => `<button data-act="detail-tab" data-id="${k}" class="${tab === k ? 'on' : ''}" role="tab" aria-selected="${tab === k}">${l}</button>`).join('')}</div>
     <div class="tab-body">${body}</div>`,
     after() {
       if (tab === 'presencas') Charts.bars($('#ch-stu'), weekly.map(w => ({ label: sd(w.week), value: w.count, tip: `<b>${w.count} aula${w.count === 1 ? '' : 's'}</b> · semana de ${sd(w.week)}` })), { empty: 'Ainda sem presenças' });
@@ -548,7 +552,7 @@ function bindStudentForm(s) {
     const d = await busy(btn, () => s ? api('PUT', '/api/students/' + s.id, b) : api('POST', '/api/students', b), s ? 'Dados salvos.' : 'Aluno cadastrado.');
     if (!d) return;
     detail = d; await refresh(); closeSheet();
-    if (!s) { S.ui.detailTab = 'graduacao'; location.hash = 'aluno/' + d.student.id; } else render();
+    if (!s) { S.ui.detailTab = 'geral'; location.hash = 'aluno/' + d.student.id; } else render();
   };
 }
 
@@ -1296,7 +1300,7 @@ window.addEventListener('hashchange', () => {
   finOnNav();   // FIN-01: financeiro do aluno volta do servidor (web/financeiro.js)
   const [r, id] = route();
   // nextTab: quem abriu a ficha pediu uma aba (ex.: a inadimplência abre direto em Financeiro); senão, Graduação.
-  if (r === 'aluno' && (!detail || detail.student.id !== id)) { S.ui.detailTab = S.ui.nextTab || 'graduacao'; detail = null; }
+  if (r === 'aluno' && (!detail || detail.student.id !== id)) { S.ui.detailTab = S.ui.nextTab || 'geral'; S.ui.nextTab = null; detail = null; }
   S.ui.nextTab = null;
   if (r === 'aulas') lessonsCache = null;
   if (r === 'diario') { jList = null; jEdit = null; }

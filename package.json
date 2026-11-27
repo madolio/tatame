@@ -27,6 +27,7 @@
     "preview:seed": "node tools/preview-seed.mjs",
     "test:e2e:financeiro": "node tests/e2e_financeiro.mjs",
     "test:e2e:homologacao": "node tests/e2e_homologacao_integrada.mjs",
+    "test:e2e:admin": "node tests/e2e_admin_evolution.mjs",
     "test:e2e:login": "node tests/e2e_login.mjs",
     "test:preflight": "node tests/staging_preflight.mjs && node tests/homologacao_roteiro.mjs",
     "homologacao:deploy": "node tools/homologacao-deploy.mjs",
