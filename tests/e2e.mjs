@@ -177,11 +177,11 @@ await step('horários, técnicas e ajustes', async () => {
   await page.fill('#cls [name=end_time]', '18:50'); await page.selectOption('#cls [name=level]', 'kids');
   await clear(); await page.click('#cls button:not([type=button])'); assert.match(await toastText(), /Horário salvo/);
   await shot('09-horarios');
-  await page.click('.nav a[data-tab=tecnicas]'); await page.waitForSelector('text=Currículo branca');
+  await page.click('.nav button.nav-more'); await page.click('#more-menu a[href="#tecnicas"]'); await page.waitForSelector('text=Currículo branca');
   await shot('10-tecnicas');
   await page.click('[data-act=tech-edit]:not([data-id])'); await page.fill('#tf [name=name]', 'Raspagem de balão'); await page.selectOption('#tf [name=category]', 'Raspagens');
   await clear(); await page.click('#tf button:not([type=button])'); assert.match(await toastText(), /Técnica salva/);
-  await page.click('.nav a[data-tab=ajustes]'); await page.waitForSelector('table.rules');
+  await page.click('.nav button.nav-more'); await page.click('#more-menu a[href="#ajustes"]'); await page.waitForSelector('table.rules');
   await page.fill('[name="branca.degree_months"]', '2');
   await clear(); await page.click('#rules button'); assert.match(await toastText(), /Critérios salvos/);
   await page.click('[data-act=staff-edit]:not([data-id])');
@@ -242,16 +242,17 @@ await step('professor sem permissão de admin e logout', async () => {
   const dev = cks.find(c => c.name.startsWith('tatame_dev_'));
   assert.ok(dev && dev.path === '/api/login' && dev.httpOnly && dev.secure && dev.sameSite === 'Strict' && dev.expires * 1000 > Date.now() + 89 * 864e5, 'cookie de aparelho conhecido no navegador');
   assert.ok(!(await ctx.cookies('https://tatame.test/api/state')).some(c => c.name.startsWith('tatame_dev_')), 'cookie de aparelho não vai para outras rotas');
-  await page.click('.nav a[data-tab=ajustes]'); await page.waitForSelector('text=só o administrador edita');
+  await page.click('.nav button.nav-more'); await page.click('#more-menu a[href="#ajustes"]'); await page.waitForSelector('text=só o administrador edita');
   assert.equal(await page.locator('#acad').count(), 0);
-  assert.ok(await page.locator('[name="branca.degree_months"]').isDisabled());
+  assert.equal(await page.locator('#rules-ro table.rules-ro').count(), 1, 'professor vê tabela limpa de consulta de critérios');
+  assert.equal(await page.locator('#rules-ro input').count(), 0, 'sem inputs desabilitados nos critérios');
   assert.equal(await page.locator('a[href="/api/export/alunos.csv"]').count(), 0, 'professor não vê exportar CSV');
-  // técnicas: só consulta
-  await page.click('.nav a[data-tab=tecnicas]'); await page.waitForSelector('text=Currículo branca');
+  // técnicas: só consulta (folha própria, sem formulário travado)
+  await page.click('.nav button.nav-more'); await page.click('#more-menu a[href="#tecnicas"]'); await page.waitForSelector('text=Currículo branca');
   assert.equal(await page.locator('text=Nova técnica').count(), 0, 'professor não vê Nova técnica');
-  await page.click('.tlib >> nth=0'); await page.waitForSelector('#tf');
-  assert.ok(await page.locator('#tf [name=name]').isDisabled(), 'campos da técnica travados');
-  assert.equal(await page.locator('#tf button:not([type=button])').count(), 0, 'sem botão salvar');
+  await page.click('.tlib >> nth=0'); await page.waitForSelector('#tech-view');
+  assert.equal(await page.locator('#tf').count(), 0, 'professor não abre formulário de edição da técnica');
+  assert.equal(await page.locator('#tech-view input, #tech-view select, #tech-view textarea').count(), 0, 'consulta sem inputs travados');
   await page.click('[data-act=close-sheet]');
   // horário: sem excluir; aluno: datas de graduação travadas; mas o dia a dia continua
   await page.click('.nav a[data-tab=aulas]'); await page.click('[data-act=aulas-tab][data-id=horarios]'); await page.click('.cls >> nth=0'); await page.waitForSelector('#cls');
@@ -292,7 +293,7 @@ await step('recuperação de senha por código', async () => {
 });
 
 await step('professor: Equipe sem e-mails e sem edição; cadastra professor, sem opção de administrador', async () => {
-  await page.click('.nav a[data-tab=ajustes]'); await page.waitForSelector('#staff-ro');
+  await page.click('.nav button.nav-more'); await page.click('#more-menu a[href="#ajustes"]'); await page.waitForSelector('#staff-ro');
   const txt = await page.textContent('#staff-ro');
   assert.ok(!/@/.test(txt), 'lista da equipe sem e-mails para o professor');
   assert.equal(await page.locator('[data-act=staff-edit][data-id]').count(), 0, 'professor não abre a edição de ninguém');

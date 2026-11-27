@@ -235,7 +235,7 @@ function crmBindList() {
   }
 }
 
-const crmTop = tab => `<div class="top"><div><h1>Alunos</h1><div class="sub">${tab === 'interessados' ? 'Quem procurou a academia para treinar' : 'Tarefas, retornos e retenção de alunos'}</div></div>
+const crmTop = tab => `<div class="top"><div><h1>${tab === 'interessados' ? 'Interessados' : 'Acompanhamento'}</h1><div class="sub">${tab === 'interessados' ? 'Quem procurou a academia para treinar' : 'Tarefas, retornos e retenção de alunos'}</div></div>
   ${tab === 'interessados' ? `<button class="btn ghost sm" data-act="crm-new">${I('plus', 15)} Novo interessado</button>` : `<button class="btn ghost sm" data-act="crm-tk-new">${I('plus', 15)} Nova tarefa</button>`}</div>`;
 
 // #interessados = lista; #interessados/funil = funil (CRM-04). Ao entrar, lista e contadores vêm sempre do servidor.

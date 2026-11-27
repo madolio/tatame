@@ -86,7 +86,7 @@ await step('Alunos tem as subabas Alunos, Interessados e Acompanhamento; a barra
   await p.goto('https://tatame.test/#alunos'); await p.waitForSelector('#stu-list');
   assert.deepEqual(await p.$$eval('#main .tabs[role=tablist] button', bs => bs.map(b => b.textContent)), ['Alunos', 'Interessados', 'Acompanhamento']);
   assert.equal(await p.getAttribute('[data-act=alunos-tab][data-id=alunos]', 'aria-selected'), 'true');
-  assert.equal(await p.locator('.nav a').count(), 6, 'barra inferior com outro número de itens');
+  assert.equal(await p.locator('.nav a:not(.desk-only), .nav button.nav-more').count(), 5, 'barra inferior com 5 itens (4 principais + Mais)');
   const nav = await p.locator('.nav').boundingBox(); assert.ok(nav && Math.round(nav.y + nav.height) === 844, 'barra inferior fora do lugar');
 });
 await step('abrir Interessados: primeira página (50) da API, com nome, contato, etapa, origem, responsável e atualização', async () => {
