@@ -215,7 +215,7 @@ function renderShell() {
 }
 let lastRoute = '';
 function renderSide(r) {
-  $$('.nav a').forEach(a => { const on = a.dataset.tab === r || (ALUNOS_ROUTES.includes(r) && a.dataset.tab === 'alunos') || (['turmas', 'turma', 'eventos', 'evento'].includes(r) && a.dataset.tab === 'aulas') || (['estoque', 'produto', 'graduacao', 'grad-sistema'].includes(r) && a.dataset.tab === 'ajustes'); a.classList.toggle('on', on); if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+  $$('.nav a').forEach(a => { const on = a.dataset.tab === r || (r === 'inteligencia' && a.dataset.tab === 'painel') || (ALUNOS_ROUTES.includes(r) && a.dataset.tab === 'alunos') || (['turmas', 'turma', 'eventos', 'evento'].includes(r) && a.dataset.tab === 'aulas') || (['estoque', 'produto', 'graduacao', 'grad-sistema'].includes(r) && a.dataset.tab === 'ajustes'); a.classList.toggle('on', on); if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
   const due = S.dashboard.todays.filter(c => !c.lesson).length;
   $('[data-count=alunos]').textContent = S.students.filter(s => s.status === 'ativo').length;
   const dc = $('[data-count=aulas]'); dc.textContent = due || ''; dc.classList.toggle('due', due > 0); dc.title = due ? `${due} chamada${due > 1 ? 's' : ''} pendente${due > 1 ? 's' : ''} hoje` : '';
@@ -333,6 +333,7 @@ VIEWS.painel = () => {
     <a href="#alunos" data-act="filter-ready"><b${K.ready ? ' class="good"' : ''}>${K.ready}</b> aptos a graduar</a>
     <a href="#alunos" data-act="filter-risk"><b${K.at_risk ? ' class="warn"' : ''}>${K.at_risk}</b> sem treinar há ${crmRiskDays()}+ dias</a>
   </p>
+  ${typeof igDashSection === 'function' ? igDashSection() : ''}
   <div class="dash">
     <div class="dash-col">
       ${crmDashSection()}
@@ -839,7 +840,8 @@ VIEWS.ajustes = () => {
   const adm = isAdmin();
   return {
     html: `<div class="top"><div><h1>Ajustes</h1><div class="sub">${esc(S.me.name)} · ${S.me.role === 'admin' ? 'Administrador' : 'Professor'}</div></div><button class="icon-btn" data-act="logout" aria-label="Sair">${I('logout', 18)}</button></div>
-    ${adm ? `<form id="acad" class="card row" novalidate><label class="field grow"><span>Nome da academia</span><input class="input" name="academy_name" maxlength="80" value="${esc(S.settings.academy_name || '')}"></label><button class="btn" style="align-self:flex-end">Salvar</button></form>` : ''}
+    ${adm ? `<form id="acad" class="card row" novalidate><label class="field grow"><span>Nome da academia</span><input class="input" name="academy_name" maxlength="80" value="${esc(S.settings.academy_name || '')}"></label><button class="btn" style="align-self:flex-end">Salvar</button></form>
+    <a class="card row stk-entry ig-entry" href="#inteligencia">${I('list', 20)}<span class="grow"><b>Dashboard gerencial e inteligência</b><span class="muted xs" style="display:block">Indicadores executivos, retenção, frequência, turmas, funil comercial, eventos e relatórios CSV</span></span>${I('right', 16)}</a>` : ''}
     <a class="card row stk-entry tm-entry" href="#turmas">${I('users', 20)}<span class="grow"><b>Turmas e matrículas</b><span class="muted xs" style="display:block">Capacidade máxima, vagas disponíveis, alunos matriculados e lista de espera</span></span>${I('right', 16)}</a>
     <a class="card row stk-entry ev-entry" href="#eventos">${I('medal', 20)}<span class="grow"><b>Eventos e campeonatos</b><span class="muted xs" style="display:block">Campeonatos, seminários, categorias, inscrições, presença e pódios</span></span>${I('right', 16)}</a>
     <a class="card row stk-entry" href="#estoque">${I('book', 20)}<span class="grow"><b>Produtos e estoque</b><span class="muted xs" style="display:block">Quimonos, faixas e materiais: saldos, entradas, saídas e entregas aos alunos</span></span>${I('right', 16)}</a>
@@ -1289,6 +1291,7 @@ window.addEventListener('hashchange', () => {
   grdOnNav();   // GRD-01: a evolução do aluno volta do servidor (web/graduacao.js)
   tmOnNav();    // Turmas e matrículas (web/turmas.js)
   evOnNav();    // Eventos e campeonatos (web/eventos.js)
+  if (typeof igOnNav === 'function') igOnNav();
   const [r, id] = route();
   if (r === 'aluno' && (!detail || detail.student.id !== id)) { S.ui.detailTab = 'graduacao'; detail = null; }
   if (r === 'aulas') lessonsCache = null;

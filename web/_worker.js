@@ -328,9 +328,11 @@ const DENY_ACTIONS = ['student_delete', 'student_graduation_fix', 'promotion_und
   'lesson_cancel', 'agenda_holiday', 'portal_link_revoke', 'portal_account_revoke', 'journal_save', 'checkin_decide', 'crm_lead_delete', 'crm_interaction_update', 'crm_interaction_delete',
   'crm_task_update', 'crm_task_delete', 'crm_task_done', 'crm_reports', 'crm_reports_export', 'stock_admin', 'stock_adjust',
   'grad_admin', 'grad_correct', 'grad_evaluation_annul', 'notice_update', 'notice_delete',
-  'event_cancel', 'event_reopen', 'event_category_delete', 'event_result_delete'];
+  'event_cancel', 'event_reopen', 'event_category_delete', 'event_result_delete',
+  'intelligence_view', 'intelligence_export'];
+const INTEL_REPORT_TYPES = ['operacional', 'retencao', 'frequencia', 'turmas', 'comercial', 'eventos', 'financeiro'];
 const TARGET_ID = { staff: AUD_ID, student: AUD_ID, lesson: AUD_ID, promotion: AUD_ID, class: AUD_ID, technique: v => typeof v === 'string' && /^\d{1,10}$/.test(v),
-  rules: v => v === null, settings: AUD_ONE('academy_name', 'risk_days'), export: AUD_ONE('alunos.csv', 'crm_relatorio.csv') };
+  rules: v => v === null, settings: AUD_ONE('academy_name', 'risk_days'), export: AUD_ONE('alunos.csv', 'crm_relatorio.csv', 'inteligencia.csv') };
 const PROMO = { aluno: AUD_ID, tipo: AUD_ONE('grau', 'faixa'), de_faixa: AUD_ONE(...BELTS), de_graus: AUD_INT(0, 6), para_faixa: AUD_ONE(...BELTS), para_graus: AUD_INT(0, 6) };
 //  target: tipos de alvo aceitos (null = sem alvo); outcomes: resultados aceitos; anon: aceita ator nulo; detail: allowlist;
 //  text: texto fixo do formato anterior (sem detail); max: tamanho máximo do JSON (padrão 1024 bytes).
@@ -487,7 +489,9 @@ const AUDIT_EVENTS = {
   event_registration_cancelled: { target: ['student'], outcomes: ['ok'], detail: { evento: AUD_ID, inscricao: AUD_ID, de: AUD_ONE('registered', 'waitlist') } },
   event_checkin_updated: { target: ['student'], outcomes: ['ok'], detail: { evento: AUD_ID, inscricao: AUD_ID, presente: AUD_BOOL } },
   event_result_recorded: { target: ['student'], outcomes: ['ok'], detail: { evento: AUD_ID, categoria: AUD_NULL(AUD_ID), inscricao: AUD_ID, resultado: AUD_ID, tipo: AUD_ONE(...EVENT_OUTCOMES), colocacao: AUD_NULL(AUD_INT(1, 3)) } },
-  event_result_deleted: { target: ['student'], outcomes: ['ok'], detail: { evento: AUD_ID, resultado: AUD_ID } }
+  event_result_deleted: { target: ['student'], outcomes: ['ok'], detail: { evento: AUD_ID, resultado: AUD_ID } },
+  // ----- Dashboard Gerencial e Inteligência: exportação de relatórios CSV (só contagens e quais filtros foram aplicados; zero PII). -----
+  intelligence_exported: { target: ['export'], outcomes: ['ok'], detail: { relatorio: AUD_ONE(...INTEL_REPORT_TYPES), linhas: AUD_INT(0, 100000), filtros: AUD_LIST(AUD_ONE('periodo', 'modalidade', 'turma', 'professor'), 4) } }
 };
 // Valores da linha, já conferidos. target = [tipo, id] ou null. targetSql: id do alvo calculado no banco (técnica recém-criada).
 function auditValues(event, { actor = null, target = null, outcome = 'ok', detail = null } = {}, targetSql = false) {
@@ -2827,6 +2831,995 @@ async function hasEvents(db) {
   if (r) eventsSeen.add(db);
   return !!r;
 }
+
+// =====================================================================
+// Dashboard Gerencial e Inteligência da Academia
+// Consolidação analítica eficiente sobre os módulos existentes (sem inventar números,
+// com numerador, denominador e período explícitos; consome fin_* quando integrado).
+// =====================================================================
+const intelFinSeen = new WeakSet();
+async function hasFinModule(db) {
+  if (intelFinSeen.has(db)) return true;
+  const r = await first(db, "SELECT count(*) n FROM sqlite_master WHERE type = 'table' AND name IN ('fin_charges', 'fin_payments', 'fin_expenses')");
+  if (r && r.n === 3) { intelFinSeen.add(db); return true; }
+  return false;
+}
+
+function intelDeltaPct(cur, prev) {
+  if (prev == null || prev === 0) return null;
+  return Math.round(((cur - prev) / Math.abs(prev)) * 1000) / 10;
+}
+function intelSafePct(num, den) {
+  if (!den || den <= 0) return null;
+  return Math.round((num / den) * 1000) / 10;
+}
+function intelCompAdd(ym, delta) {
+  const [y, m] = ym.split('-').map(Number);
+  const t = y * 12 + (m - 1) + delta;
+  const ny = Math.floor(t / 12), nm = (t - ny * 12) + 1;
+  return `${String(ny).padStart(4, '0')}-${String(nm).padStart(2, '0')}`;
+}
+function intelCompEnd(ym) {
+  const [y, m] = ym.split('-').map(Number);
+  const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  return `${ym}-${String(last).padStart(2, '0')}`;
+}
+const INTEL_MON_SHORT = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+function intelMonthLabel(ym) {
+  const [y, m] = ym.split('-').map(Number);
+  return `${INTEL_MON_SHORT[m - 1]}/${String(y).slice(2)}`;
+}
+
+async function parseIntelFilters(db, q) {
+  const today = todayStr();
+  const to = q.get('to') || today;
+  const from = q.get('from') || addDays(to, -29);
+  if (!isDate(from) || !isDate(to) || from > to) bad('Período inválido: informe datas válidas com início anterior ou igual ao fim.');
+  const spanDays = daysBetween(from, to) + 1;
+  if (spanDays > 732) bad('Consulte um período de no máximo 24 meses (732 dias) por vez.');
+  const prev_to = addDays(from, -1);
+  const prev_from = addDays(from, -spanDays);
+
+  const modality = q.get('modality') ? str(q.get('modality'), { min: 2, max: 40, field: 'Modalidade' }) : null;
+  const class_id = q.get('class_id') ? idOf(q.get('class_id'), 'Turma', true) : null;
+  const instructor_id = q.get('instructor_id') ? idOf(q.get('instructor_id'), 'Professor', true) : null;
+
+  if (class_id && !(await first(db, 'SELECT 1 x FROM classes WHERE id = ?', class_id))) throw new HttpError(404, 'Turma do filtro não encontrada.');
+  if (instructor_id && !(await first(db, 'SELECT 1 x FROM staff WHERE id = ?', instructor_id))) throw new HttpError(404, 'Professor do filtro não encontrado.');
+
+  return { today, from, to, span_days: spanDays, prev_from, prev_to, modality, class_id, instructor_id };
+}
+
+// Agregação financeira somente leitura consumindo exatamente o modelo de feat/financeiro (sem duplicar regras nem criar cobranças)
+async function buildIntelFinancial(db, f) {
+  if (!(await hasFinModule(db))) return { available: false };
+  const FIN_TOT = '(c.amount_cents - c.discount_cents + c.surcharge_cents)';
+  const periodStats = async (pFrom, pTo) => {
+    const [rec, exp, ex] = await Promise.all([
+      first(db, 'SELECT coalesce(sum(amount_cents), 0) v, count(*) n FROM fin_payments WHERE reversed_at IS NULL AND paid_at BETWEEN ? AND ?', pFrom, pTo),
+      first(db, `SELECT coalesce(sum(${FIN_TOT}), 0) total, coalesce(sum(c.paid_cents), 0) paid, coalesce(sum(${FIN_TOT} - c.paid_cents), 0) open, count(*) n
+        FROM fin_charges c WHERE c.cancelled_at IS NULL AND c.due_date BETWEEN ? AND ?`, pFrom, pTo),
+      first(db, `SELECT coalesce(sum(CASE WHEN paid_at BETWEEN ? AND ? THEN amount_cents END), 0) paid,
+        coalesce(sum(CASE WHEN cancelled_at IS NULL AND due_date BETWEEN ? AND ? THEN amount_cents END), 0) due FROM fin_expenses`, pFrom, pTo, pFrom, pTo)
+    ]);
+    return {
+      received_cents: rec.v || 0,
+      payments_count: rec.n || 0,
+      expected_cents: exp.total || 0,
+      open_cents: exp.open || 0,
+      charges_count: exp.n || 0,
+      expenses_paid_cents: ex.paid || 0,
+      expenses_due_cents: ex.due || 0,
+      result_cents: (rec.v || 0) - (ex.paid || 0)
+    };
+  };
+
+  const [cur, prev, late, dueTill, subs] = await Promise.all([
+    periodStats(f.from, f.to),
+    periodStats(f.prev_from, f.prev_to),
+    first(db, `SELECT coalesce(sum(${FIN_TOT} - c.paid_cents), 0) v, count(*) n, count(DISTINCT c.student_id) students
+      FROM fin_charges c WHERE c.cancelled_at IS NULL AND c.due_date < ? AND c.paid_cents < ${FIN_TOT}`, f.today),
+    first(db, `SELECT coalesce(sum(${FIN_TOT}), 0) v FROM fin_charges c WHERE c.cancelled_at IS NULL AND c.due_date < ?`, f.today),
+    first(db, "SELECT count(*) n, count(DISTINCT student_id) students FROM fin_subscriptions WHERE status = 'ativa'").catch(() => ({ n: 0, students: 0 }))
+  ]);
+
+  const endM = f.to.slice(0, 7), startM = intelCompAdd(endM, -5);
+  const s0 = startM + '-01', s1 = intelCompEnd(endM);
+  const [pmRows, emRows, cmRows] = await Promise.all([
+    all(db, 'SELECT substr(paid_at, 1, 7) m, sum(amount_cents) v FROM fin_payments WHERE reversed_at IS NULL AND paid_at BETWEEN ? AND ? GROUP BY m', s0, s1),
+    all(db, 'SELECT substr(paid_at, 1, 7) m, sum(amount_cents) v FROM fin_expenses WHERE paid_at BETWEEN ? AND ? GROUP BY m', s0, s1),
+    all(db, `SELECT substr(c.due_date, 1, 7) m, sum(${FIN_TOT}) v FROM fin_charges c WHERE c.cancelled_at IS NULL AND c.due_date BETWEEN ? AND ? GROUP BY m`, s0, s1)
+  ]);
+  const pm = Object.fromEntries(pmRows.map(r => [r.m, r.v || 0]));
+  const em = Object.fromEntries(emRows.map(r => [r.m, r.v || 0]));
+  const cm = Object.fromEntries(cmRows.map(r => [r.m, r.v || 0]));
+  const monthly_series = Array.from({ length: 6 }, (_, i) => {
+    const m = intelCompAdd(startM, i);
+    const rec = pm[m] || 0, exp = em[m] || 0, expected = cm[m] || 0;
+    return { month: m, label: intelMonthLabel(m), received_cents: rec, expected_cents: expected, expenses_cents: exp, result_cents: rec - exp };
+  });
+
+  return {
+    available: true,
+    current: cur,
+    previous: prev,
+    deltas: {
+      received_pct: intelDeltaPct(cur.received_cents, prev.received_cents),
+      expected_pct: intelDeltaPct(cur.expected_cents, prev.expected_cents),
+      expenses_paid_pct: intelDeltaPct(cur.expenses_paid_cents, prev.expenses_paid_cents),
+      result_diff_cents: cur.result_cents - prev.result_cents
+    },
+    delinquency: {
+      overdue_cents: late.v || 0,
+      overdue_charges: late.n || 0,
+      overdue_students: late.students || 0,
+      due_until_today_cents: dueTill.v || 0,
+      delinquency_pct: (dueTill.v || 0) > 0 ? Math.round(((late.v || 0) / dueTill.v) * 1000) / 10 : 0
+    },
+    active_subscriptions: subs.n || 0,
+    students_with_plan: subs.students || 0,
+    monthly_series
+  };
+}
+
+async function buildIntelligenceDashboard(db, q) {
+  const f = await parseIntelFilters(db, q);
+  const [hasEnr, hasEv, hasAgExt, settings] = await Promise.all([
+    hasEnrollments(db),
+    hasEvents(db),
+    hasAgendaExt(db),
+    getSettings(db)
+  ]);
+  const riskDays = riskDaysOf(settings.risk_days);
+
+  // Carrega dados estruturais de forma enxuta e agregada em paralelo
+  const liveLessonCond = hasAgExt ? 'AND NOT EXISTS (SELECT 1 FROM agenda_exceptions x WHERE x.lesson_id = l.id AND x.restored_at IS NULL)' : '';
+  const lessonFilterParts = [];
+  const lessonFilterParams = [];
+  if (f.class_id) { lessonFilterParts.push('l.class_id = ?'); lessonFilterParams.push(f.class_id); }
+  if (f.instructor_id) { lessonFilterParts.push('l.instructor_id = ?'); lessonFilterParams.push(f.instructor_id); }
+  if (f.modality && ['gi', 'nogi', 'livre'].includes(f.modality.toLowerCase())) {
+    lessonFilterParts.push('l.modality = ?');
+    lessonFilterParams.push(f.modality.toLowerCase());
+  }
+  const lessonFilterSql = lessonFilterParts.length ? ' AND ' + lessonFilterParts.join(' AND ') : '';
+
+  const endM = f.to.slice(0, 7), start6M = intelCompAdd(endM, -5), m6Start = start6M + '-01', m6End = intelCompEnd(endM);
+  const w12Start = addDays(weekStart(f.to), -77);
+  const wideFrom = [f.prev_from, m6Start, w12Start].sort()[0];
+
+  const [
+    studentsAll,
+    staffAll,
+    classesAll,
+    enrRows,
+    lessonsWide,
+    attPerStudentCur,
+    attPerStudentPrev,
+    lastAttByStudent,
+    statusAuditRows,
+    crmStages,
+    crmLeadsAll,
+    crmLastIntByStu,
+    crmOpenTasksByStu,
+    crmUnattendedLeads,
+    financialData
+  ] = await Promise.all([
+    all(db, 'SELECT id, name, nickname, belt, degrees, status, start_date, created_at FROM students ORDER BY name COLLATE NOCASE'),
+    all(db, 'SELECT id, name, role, active FROM staff ORDER BY name COLLATE NOCASE'),
+    all(db, 'SELECT c.*, s.name instructor_name FROM classes c LEFT JOIN staff s ON s.id = c.instructor_id ORDER BY c.weekday, c.start_time'),
+    hasEnr ? all(db, 'SELECT id, class_id, student_id, status, waitlist_pos, enrolled_at, cancelled_at FROM class_enrollments') : Promise.resolve([]),
+    all(db, `SELECT l.id, l.class_id, l.date, l.start_time, l.end_time, l.modality, l.instructor_id, l.roll_called,
+        (SELECT count(*) FROM attendance a WHERE a.lesson_id = l.id) attendees
+      FROM lessons l WHERE l.date BETWEEN ? AND ? ${liveLessonCond}${lessonFilterSql} ORDER BY l.date ASC, l.start_time ASC`, wideFrom, f.to, ...lessonFilterParams),
+    all(db, `SELECT a.student_id, count(*) n FROM attendance a JOIN lessons l ON l.id = a.lesson_id
+      WHERE l.date BETWEEN ? AND ? ${liveLessonCond}${lessonFilterSql} GROUP BY a.student_id`, f.from, f.to, ...lessonFilterParams),
+    all(db, `SELECT a.student_id, count(*) n FROM attendance a JOIN lessons l ON l.id = a.lesson_id
+      WHERE l.date BETWEEN ? AND ? ${liveLessonCond}${lessonFilterSql} GROUP BY a.student_id`, f.prev_from, f.prev_to, ...lessonFilterParams),
+    all(db, `SELECT a.student_id, max(l.date) last_date, count(*) total_n FROM attendance a JOIN lessons l ON l.id = a.lesson_id
+      WHERE l.date <= ? ${liveLessonCond} GROUP BY a.student_id`, f.today),
+    all(db, `SELECT target_id student_id, substr(at, 1, 10) day, json_extract(detail, '$.de') from_st, json_extract(detail, '$.para') to_st
+      FROM audit_log WHERE event = 'student_status_changed' AND outcome = 'ok' AND substr(at, 1, 10) BETWEEN ? AND ?`, wideFrom, f.to),
+    all(db, 'SELECT id, name, position, outcome, active FROM crm_stages WHERE active = 1 ORDER BY position ASC'),
+    all(db, `SELECT l.id, l.name, l.source, l.stage_id, l.owner_id, l.status, l.lost_category, l.lost_at, l.student_id, l.converted_at, l.created_at, l.archived_at,
+        st.name stage_name, sf.name owner_name
+      FROM crm_leads l JOIN crm_stages st ON st.id = l.stage_id LEFT JOIN staff sf ON sf.id = l.owner_id
+      WHERE l.archived_at IS NULL`),
+    all(db, 'SELECT student_id, max(occurred_at) last_at FROM crm_interactions WHERE student_id IS NOT NULL GROUP BY student_id'),
+    all(db, 'SELECT student_id, count(*) n FROM crm_tasks WHERE student_id IS NOT NULL AND done_at IS NULL GROUP BY student_id'),
+    all(db, `SELECT l.id, l.name, l.source, l.created_at, st.name stage_name, sf.name owner_name,
+        (SELECT max(i.occurred_at) FROM crm_interactions i WHERE i.lead_id = l.id AND i.kind <> 'sistema') last_contact_at,
+        (SELECT count(*) FROM crm_tasks t WHERE t.lead_id = l.id AND t.done_at IS NULL) open_tasks
+      FROM crm_leads l JOIN crm_stages st ON st.id = l.stage_id LEFT JOIN staff sf ON sf.id = l.owner_id
+      WHERE l.archived_at IS NULL AND l.status = 'aberto'
+      ORDER BY l.created_at ASC LIMIT 200`),
+    buildIntelFinancial(db, f)
+  ]);
+
+  // Filtro opcional do escopo de alunos por turma/modalidade/professor quando selecionado
+  let scopedStudentIds = null;
+  if (f.class_id || f.instructor_id || (f.modality && ['gi', 'nogi', 'livre'].includes(f.modality.toLowerCase()))) {
+    const matchClassIds = new Set(classesAll.filter(c => {
+      if (f.class_id && c.id !== f.class_id) return false;
+      if (f.instructor_id && c.instructor_id !== f.instructor_id) return false;
+      if (f.modality && ['gi', 'nogi', 'livre'].includes(f.modality.toLowerCase()) && c.modality !== f.modality.toLowerCase()) return false;
+      return true;
+    }).map(c => c.id));
+    const sSet = new Set();
+    for (const e of enrRows) {
+      if (e.status === 'enrolled' && matchClassIds.has(e.class_id)) sSet.add(e.student_id);
+    }
+    for (const r of attPerStudentCur) sSet.add(r.student_id);
+    for (const r of attPerStudentPrev) sSet.add(r.student_id);
+    scopedStudentIds = sSet;
+  }
+  const students = scopedStudentIds ? studentsAll.filter(s => scopedStudentIds.has(s.id)) : studentsAll;
+
+  const curAttMap = new Map(attPerStudentCur.map(r => [r.student_id, r.n]));
+  const prevAttMap = new Map(attPerStudentPrev.map(r => [r.student_id, r.n]));
+  const lastAttMap = new Map(lastAttByStudent.map(r => [r.student_id, r]));
+  const lastCrmMap = new Map(crmLastIntByStu.map(r => [r.student_id, r.last_at]));
+  const openTasksMap = new Map(crmOpenTasksByStu.map(r => [r.student_id, r.n]));
+
+  // 1. Base de alunos & Cancelamentos
+  const activeStudents = students.filter(s => s.status === 'ativo');
+  const lockedStudents = students.filter(s => s.status === 'trancado');
+  const inactiveStudents = students.filter(s => s.status === 'inativo');
+
+  const newCur = students.filter(s => s.start_date >= f.from && s.start_date <= f.to).length;
+  const newPrev = students.filter(s => s.start_date >= f.prev_from && s.start_date <= f.prev_to).length;
+
+  const stuScopeSet = new Set(students.map(s => s.id));
+  const inactCurSet = new Set(statusAuditRows.filter(r => stuScopeSet.has(r.student_id) && r.day >= f.from && r.day <= f.to && (r.to_st === 'inativo' || r.to_st === 'trancado')).map(r => r.student_id));
+  const inactPrevSet = new Set(statusAuditRows.filter(r => stuScopeSet.has(r.student_id) && r.day >= f.prev_from && r.day <= f.prev_to && (r.to_st === 'inativo' || r.to_st === 'trancado')).map(r => r.student_id));
+
+  const enrCancelCur = enrRows.filter(e => e.status === 'cancelled' && e.cancelled_at && (!f.class_id || e.class_id === f.class_id) && e.cancelled_at.slice(0, 10) >= f.from && e.cancelled_at.slice(0, 10) <= f.to).length;
+  const enrCancelPrev = enrRows.filter(e => e.status === 'cancelled' && e.cancelled_at && (!f.class_id || e.class_id === f.class_id) && e.cancelled_at.slice(0, 10) >= f.prev_from && e.cancelled_at.slice(0, 10) <= f.prev_to).length;
+
+  const totalCancelsCur = inactCurSet.size + enrCancelCur;
+  const totalCancelsPrev = inactPrevSet.size + enrCancelPrev;
+
+  // Evolução mensal da base (últimos 6 meses)
+  const baseEvolution = Array.from({ length: 6 }, (_, i) => {
+    const m = intelCompAdd(start6M, i), mEnd = intelCompEnd(m);
+    const entered = students.filter(s => s.start_date.slice(0, 7) === m).length;
+    const exited = new Set(statusAuditRows.filter(r => stuScopeSet.has(r.student_id) && r.day.slice(0, 7) === m && (r.to_st === 'inativo' || r.to_st === 'trancado')).map(r => r.student_id)).size;
+    const startedUpTo = students.filter(s => s.start_date <= mEnd && s.status === 'ativo').length;
+    return { month: m, label: intelMonthLabel(m), new_students: entered, exits: exited, net: entered - exited, active_cohort: startedUpTo };
+  });
+
+  // 2. Aulas & Frequência no período vs anterior
+  const lessonsCur = lessonsWide.filter(l => l.date >= f.from && l.date <= f.to);
+  const lessonsPrev = lessonsWide.filter(l => l.date >= f.prev_from && l.date <= f.prev_to);
+  const rollCalledCur = lessonsCur.filter(l => l.roll_called === 1 || l.attendees > 0);
+  const rollCalledPrev = lessonsPrev.filter(l => l.roll_called === 1 || l.attendees > 0);
+  const totalAttCur = rollCalledCur.reduce((s, l) => s + l.attendees, 0);
+  const totalAttPrev = rollCalledPrev.reduce((s, l) => s + l.attendees, 0);
+  const avgPerLessonCur = rollCalledCur.length ? Math.round((totalAttCur / rollCalledCur.length) * 10) / 10 : 0;
+  const avgPerLessonPrev = rollCalledPrev.length ? Math.round((totalAttPrev / rollCalledPrev.length) * 10) / 10 : 0;
+  const pendingRollCur = lessonsCur.filter(l => l.roll_called === 0 && l.attendees === 0).length;
+
+  const activeAttSum = activeStudents.reduce((s, st) => s + (curAttMap.get(st.id) || 0), 0);
+  const avgLessonsPerActive = activeStudents.length ? Math.round((activeAttSum / activeStudents.length) * 10) / 10 : 0;
+
+  // 3. Gestão de Turmas & Ocupação
+  const filteredClasses = classesAll.filter(c => {
+    if (f.class_id && c.id !== f.class_id) return false;
+    if (f.instructor_id && c.instructor_id !== f.instructor_id) return false;
+    if (f.modality && ['gi', 'nogi', 'livre'].includes(f.modality.toLowerCase()) && c.modality !== f.modality.toLowerCase()) return false;
+    return true;
+  });
+  const activeClasses = filteredClasses.filter(c => c.active === 1);
+  const enrByClass = new Map();
+  for (const e of enrRows) {
+    const o = enrByClass.get(e.class_id) || { enrolled: [], waitlist: [] };
+    if (e.status === 'enrolled') o.enrolled.push(e);
+    else if (e.status === 'waitlist') o.waitlist.push(e);
+    enrByClass.set(e.class_id, o);
+  }
+
+  const lessonsByClassCur = new Map();
+  for (const l of rollCalledCur) {
+    if (!l.class_id) continue;
+    const o = lessonsByClassCur.get(l.class_id) || { lessons: 0, present: 0 };
+    o.lessons++; o.present += l.attendees;
+    lessonsByClassCur.set(l.class_id, o);
+  }
+
+  const classAnalytics = activeClasses.map(c => {
+    const eb = enrByClass.get(c.id) || { enrolled: [], waitlist: [] };
+    const lb = lessonsByClassCur.get(c.id) || { lessons: 0, present: 0 };
+    const enrolled_count = eb.enrolled.length;
+    const waitlist_count = eb.waitlist.length;
+    const cap = c.max_capacity ?? null;
+    const spots_left = cap === null ? null : Math.max(0, cap - enrolled_count);
+    const occupancy_pct = cap !== null && cap > 0 ? Math.round((enrolled_count / cap) * 1000) / 10 : null;
+    const avg_present = lb.lessons > 0 ? Math.round((lb.present / lb.lessons) * 10) / 10 : 0;
+    const state = cap !== null && enrolled_count >= cap ? 'full'
+      : cap !== null && cap >= 4 && occupancy_pct < 40 ? 'low'
+      : cap !== null ? 'healthy' : 'open_cap';
+    return {
+      id: c.id,
+      name: c.name,
+      weekday: c.weekday,
+      start_time: c.start_time,
+      end_time: c.end_time,
+      modality: c.modality,
+      level: c.level,
+      instructor_id: c.instructor_id,
+      instructor_name: c.instructor_name || null,
+      max_capacity: cap,
+      enrolled_count,
+      spots_left,
+      waitlist_count,
+      occupancy_pct,
+      lessons_held: lb.lessons,
+      total_present: lb.present,
+      avg_present,
+      state
+    };
+  });
+
+  const capClasses = classAnalytics.filter(c => c.max_capacity !== null);
+  const totalCap = capClasses.reduce((s, c) => s + c.max_capacity, 0);
+  const totalCapEnrolled = capClasses.reduce((s, c) => s + Math.min(c.enrolled_count, c.max_capacity), 0);
+  const totalEnrolledAll = classAnalytics.reduce((s, c) => s + c.enrolled_count, 0);
+  const totalSpotsLeft = capClasses.reduce((s, c) => s + c.spots_left, 0);
+  const totalWaitlist = classAnalytics.reduce((s, c) => s + c.waitlist_count, 0);
+  const globalOccupancyPct = totalCap > 0 ? Math.round((totalCapEnrolled / totalCap) * 1000) / 10 : null;
+
+  const classesByModality = ['gi', 'nogi', 'livre'].map(mod => {
+    const arr = classAnalytics.filter(c => c.modality === mod);
+    const wCap = arr.filter(c => c.max_capacity !== null);
+    const capSum = wCap.reduce((s, c) => s + c.max_capacity, 0);
+    const enrCapSum = wCap.reduce((s, c) => s + Math.min(c.enrolled_count, c.max_capacity), 0);
+    const lesSum = arr.reduce((s, c) => s + c.lessons_held, 0);
+    const presSum = arr.reduce((s, c) => s + c.total_present, 0);
+    return {
+      modality: mod,
+      classes_count: arr.length,
+      enrolled_count: arr.reduce((s, c) => s + c.enrolled_count, 0),
+      capacity: capSum || null,
+      occupancy_pct: capSum > 0 ? Math.round((enrCapSum / capSum) * 1000) / 10 : null,
+      waitlist_count: arr.reduce((s, c) => s + c.waitlist_count, 0),
+      avg_present: lesSum > 0 ? Math.round((presSum / lesSum) * 10) / 10 : 0
+    };
+  }).filter(m => m.classes_count > 0);
+
+  const timeBandOf = hm => { const h = Number(hm.slice(0, 2)); return h < 12 ? 'manha' : h < 18 ? 'tarde' : 'noite'; };
+  const classesByTimeBand = [['manha', 'Manhã (05h–11h59)'], ['tarde', 'Tarde (12h–17h59)'], ['noite', 'Noite (18h–23h59)']].map(([key, label]) => {
+    const arr = classAnalytics.filter(c => timeBandOf(c.start_time) === key);
+    const wCap = arr.filter(c => c.max_capacity !== null);
+    const capSum = wCap.reduce((s, c) => s + c.max_capacity, 0);
+    const enrCapSum = wCap.reduce((s, c) => s + Math.min(c.enrolled_count, c.max_capacity), 0);
+    const lesSum = arr.reduce((s, c) => s + c.lessons_held, 0);
+    const presSum = arr.reduce((s, c) => s + c.total_present, 0);
+    return {
+      band: key,
+      label,
+      classes_count: arr.length,
+      enrolled_count: arr.reduce((s, c) => s + c.enrolled_count, 0),
+      capacity: capSum || null,
+      occupancy_pct: capSum > 0 ? Math.round((enrCapSum / capSum) * 1000) / 10 : null,
+      avg_present: lesSum > 0 ? Math.round((presSum / lesSum) * 10) / 10 : 0
+    };
+  }).filter(b => b.classes_count > 0);
+
+  // 4. Faltas consecutivas nas turmas matriculadas (critério objetivo: 3+ últimas chamadas registradas da turma sem presença do aluno)
+  const consecutiveAbsences = [];
+  if (hasEnr && activeClasses.length) {
+    const clsIdsJson = JSON.stringify(activeClasses.map(c => c.id));
+    const recentClassLessons = await all(db, `SELECT l.id, l.class_id, l.date FROM lessons l
+      WHERE l.class_id IN (SELECT value FROM json_each(?)) AND l.date <= ? ${liveLessonCond}
+        AND (l.roll_called = 1 OR EXISTS (SELECT 1 FROM attendance a WHERE a.lesson_id = l.id))
+      ORDER BY l.date DESC, l.start_time DESC LIMIT 800`, clsIdsJson, f.today);
+    const topByClass = new Map();
+    for (const l of recentClassLessons) {
+      const arr = topByClass.get(l.class_id) || [];
+      if (arr.length < 6) { arr.push(l); topByClass.set(l.class_id, arr); }
+    }
+    const checkLessonIds = [...new Set([...topByClass.values()].flat().map(l => l.id))];
+    const attPairs = checkLessonIds.length
+      ? new Set((await all(db, 'SELECT lesson_id, student_id FROM attendance WHERE lesson_id IN (SELECT value FROM json_each(?))', JSON.stringify(checkLessonIds))).map(r => `${r.lesson_id}|${r.student_id}`))
+      : new Set();
+    const stuMap = new Map(activeStudents.map(s => [s.id, s]));
+
+    for (const c of classAnalytics) {
+      const lArr = topByClass.get(c.id) || [];
+      if (lArr.length < 3) continue;
+      const eb = enrByClass.get(c.id) || { enrolled: [] };
+      for (const e of eb.enrolled) {
+        const st = stuMap.get(e.student_id);
+        if (!st) continue;
+        let streak = 0;
+        for (const l of lArr) {
+          if (st.start_date > l.date) break;
+          if (attPairs.has(`${l.id}|${st.id}`)) break;
+          streak++;
+        }
+        if (streak >= 3) {
+          consecutiveAbsences.push({
+            student_id: st.id,
+            student_name: st.name,
+            belt: st.belt,
+            degrees: st.degrees,
+            class_id: c.id,
+            class_name: c.name,
+            consecutive_misses: streak,
+            last_attendance: lastAttMap.get(st.id)?.last_date || null
+          });
+        }
+      }
+    }
+    consecutiveAbsences.sort((a, b) => b.consecutive_misses - a.consecutive_misses || a.student_name.localeCompare(b.student_name, 'pt-BR'));
+  }
+
+  // 5. Retenção e Evasão (100% transparente e baseada em critérios objetivos, sem "propensão" opaca)
+  const noRecentItems = [];
+  const dropItems = [];
+  const weeksSpan = Math.max(1, f.span_days / 7);
+
+  for (const s of activeStudents) {
+    const lastAtt = lastAttMap.get(s.id)?.last_date || null;
+    const refDate = lastAtt || s.start_date;
+    const daysAbsent = refDate <= f.today ? daysBetween(refDate, f.today) : 0;
+    const curC = curAttMap.get(s.id) || 0;
+    const prevC = prevAttMap.get(s.id) || 0;
+    const lastCrm = lastCrmMap.get(s.id) || null;
+    const openTasks = openTasksMap.get(s.id) || 0;
+
+    if (daysAbsent >= riskDays) {
+      noRecentItems.push({
+        id: s.id,
+        name: s.name,
+        belt: s.belt,
+        degrees: s.degrees,
+        start_date: s.start_date,
+        last_attendance: lastAtt,
+        days_absent: daysAbsent,
+        bucket: daysAbsent >= 60 ? '60_plus' : daysAbsent >= 30 ? '30_59' : '14_29',
+        last_crm_at: lastCrm,
+        open_tasks: openTasks
+      });
+    }
+
+    // Queda de frequência com dados suficientes: iniciou até o começo do período anterior, teve >= 3 presenças no período anterior e queda >= 50% no atual
+    if (s.start_date <= f.prev_from && prevC >= 3 && curC <= prevC * 0.5) {
+      const dropPct = Math.round(((prevC - curC) / prevC) * 100);
+      dropItems.push({
+        id: s.id,
+        name: s.name,
+        belt: s.belt,
+        degrees: s.degrees,
+        prev_attendances: prevC,
+        cur_attendances: curC,
+        drop_pct: dropPct,
+        last_attendance: lastAtt,
+        last_crm_at: lastCrm,
+        open_tasks: openTasks
+      });
+    }
+  }
+  noRecentItems.sort((a, b) => b.days_absent - a.days_absent);
+  dropItems.sort((a, b) => b.drop_pct - a.drop_pct || b.prev_attendances - a.prev_attendances);
+
+  // Lista consolidada de alunos para acompanhamento (união transparente dos 3 critérios objetivos)
+  const watchMap = new Map();
+  const ensureWatch = (id, name, belt, degrees) => {
+    if (!watchMap.has(id)) {
+      watchMap.set(id, {
+        id, name, belt, degrees,
+        reasons: [],
+        last_attendance: lastAttMap.get(id)?.last_date || null,
+        last_crm_at: lastCrmMap.get(id) || null,
+        open_tasks: openTasksMap.get(id) || 0
+      });
+    }
+    return watchMap.get(id);
+  };
+  for (const x of noRecentItems) {
+    ensureWatch(x.id, x.name, x.belt, x.degrees).reasons.push(x.last_attendance ? `${x.days_absent} dias sem presença` : `Sem primeira presença (${x.days_absent}d de cadastro)`);
+  }
+  for (const x of dropItems) {
+    ensureWatch(x.id, x.name, x.belt, x.degrees).reasons.push(`Queda de ${x.drop_pct}% (${x.prev_attendances} → ${x.cur_attendances} aulas no período)`);
+  }
+  for (const x of consecutiveAbsences) {
+    ensureWatch(x.student_id, x.student_name, x.belt, x.degrees).reasons.push(`${x.consecutive_misses} faltas seguidas em ${x.class_name}`);
+  }
+  const watchlist = [...watchMap.values()].slice(0, 80);
+
+  // Taxa de permanência da base do início do período: alunos que iniciaram antes de `from` (excluindo quem já estava inativo antes de `from` e não mudou)
+  const cohortCandidates = students.filter(s => s.start_date < f.from && (s.status === 'ativo' || inactCurSet.has(s.id)));
+  const cohortRetained = cohortCandidates.filter(s => s.status === 'ativo').length;
+  const cohortRetentionPct = cohortCandidates.length > 0 ? Math.round((cohortRetained / cohortCandidates.length) * 1000) / 10 : null;
+
+  // 6. Análise de Frequência detalhada (por aluno, modalidade, professor, semanal e mensal)
+  const attendanceByStudent = activeStudents.map(s => {
+    const cur = curAttMap.get(s.id) || 0, prev = prevAttMap.get(s.id) || 0;
+    const la = lastAttMap.get(s.id);
+    return {
+      id: s.id,
+      name: s.name,
+      belt: s.belt,
+      degrees: s.degrees,
+      cur_count: cur,
+      prev_count: prev,
+      delta: cur - prev,
+      weekly_avg: Math.round((cur / weeksSpan) * 10) / 10,
+      total_all_time: la ? la.total_n : 0,
+      last_attendance: la ? la.last_date : null
+    };
+  }).sort((a, b) => b.cur_count - a.cur_count || a.name.localeCompare(b.name, 'pt-BR'));
+
+  const attendanceByModality = ['gi', 'nogi', 'livre'].map(mod => {
+    const ls = rollCalledCur.filter(l => l.modality === mod);
+    const pres = ls.reduce((s, l) => s + l.attendees, 0);
+    return {
+      modality: mod,
+      lessons_count: ls.length,
+      total_present: pres,
+      avg_present: ls.length ? Math.round((pres / ls.length) * 10) / 10 : 0,
+      share_pct: totalAttCur > 0 ? Math.round((pres / totalAttCur) * 1000) / 10 : 0
+    };
+  }).filter(x => x.lessons_count > 0 || x.total_present > 0);
+
+  const staffNameMap = new Map(staffAll.map(s => [s.id, s.name]));
+  const instAgg = new Map();
+  for (const l of rollCalledCur) {
+    const k = l.instructor_id || 'sem_professor';
+    const o = instAgg.get(k) || { id: l.instructor_id || null, name: l.instructor_id ? (staffNameMap.get(l.instructor_id) || 'Equipe') : 'Sem professor atribuído', lessons_count: 0, total_present: 0 };
+    o.lessons_count++;
+    o.total_present += l.attendees;
+    instAgg.set(k, o);
+  }
+  const attendanceByInstructor = [...instAgg.values()].map(o => ({
+    ...o,
+    avg_present: o.lessons_count ? Math.round((o.total_present / o.lessons_count) * 10) / 10 : 0,
+    active_classes: o.id ? activeClasses.filter(c => c.instructor_id === o.id).length : 0
+  })).sort((a, b) => b.total_present - a.total_present);
+
+  const endWk = weekStart(f.to);
+  const weeklyEvolution = Array.from({ length: 12 }, (_, i) => {
+    const ws = addDays(endWk, (i - 11) * 7), we = addDays(ws, 6);
+    const ls = lessonsWide.filter(l => l.date >= ws && l.date <= we && (l.roll_called === 1 || l.attendees > 0));
+    const pres = ls.reduce((s, l) => s + l.attendees, 0);
+    return { week: ws, label: `${ws.slice(8, 10)}/${ws.slice(5, 7)}`, lessons: ls.length, present: pres, avg: ls.length ? Math.round((pres / ls.length) * 10) / 10 : 0 };
+  });
+
+  const monthlyAttendance = Array.from({ length: 6 }, (_, i) => {
+    const m = intelCompAdd(start6M, i);
+    const ls = lessonsWide.filter(l => l.date.slice(0, 7) === m && (l.roll_called === 1 || l.attendees > 0));
+    const pres = ls.reduce((s, l) => s + l.attendees, 0);
+    return { month: m, label: intelMonthLabel(m), lessons: ls.length, present: pres, avg_per_lesson: ls.length ? Math.round((pres / ls.length) * 10) / 10 : 0 };
+  });
+
+  // 7. Análise Comercial e CRM
+  const crmLeadsScoped = f.instructor_id ? crmLeadsAll.filter(l => l.owner_id === f.instructor_id) : crmLeadsAll;
+  const leadsCur = crmLeadsScoped.filter(l => l.created_at.slice(0, 10) >= f.from && l.created_at.slice(0, 10) <= f.to);
+  const leadsPrev = crmLeadsScoped.filter(l => l.created_at.slice(0, 10) >= f.prev_from && l.created_at.slice(0, 10) <= f.prev_to);
+  const convCur = crmLeadsScoped.filter(l => l.status === 'convertido' && l.converted_at && l.converted_at.slice(0, 10) >= f.from && l.converted_at.slice(0, 10) <= f.to);
+  const convPrev = crmLeadsScoped.filter(l => l.status === 'convertido' && l.converted_at && l.converted_at.slice(0, 10) >= f.prev_from && l.converted_at.slice(0, 10) <= f.prev_to);
+  const lostCur = crmLeadsScoped.filter(l => l.status === 'perdido' && l.lost_at && l.lost_at.slice(0, 10) >= f.from && l.lost_at.slice(0, 10) <= f.to);
+
+  const cohortConverted = leadsCur.filter(l => l.status === 'convertido').length;
+  const cohortConvPct = intelSafePct(cohortConverted, leadsCur.length);
+  const closedTotal = convCur.length + lostCur.length;
+  const closedWinPct = intelSafePct(convCur.length, closedTotal);
+
+  const convDurations = convCur
+    .map(l => daysBetween(l.created_at.slice(0, 10), l.converted_at.slice(0, 10)))
+    .filter(d => Number.isFinite(d) && d >= 0)
+    .sort((a, b) => a - b);
+  const avgConvDays = convDurations.length
+    ? Math.round((convDurations.reduce((s, d) => s + d, 0) / convDurations.length) * 10) / 10
+    : null;
+  const medianConvDays = convDurations.length
+    ? convDurations[Math.floor(convDurations.length / 2)]
+    : null;
+
+  const bySource = CRM_SOURCES.map(src => {
+    const cArr = leadsCur.filter(l => l.source === src);
+    const pArr = leadsPrev.filter(l => l.source === src);
+    const conv = cArr.filter(l => l.status === 'convertido').length;
+    return {
+      source: src,
+      leads_cur: cArr.length,
+      leads_prev: pArr.length,
+      converted_cur: conv,
+      conversion_pct: intelSafePct(conv, cArr.length)
+    };
+  }).filter(x => x.leads_cur > 0 || x.leads_prev > 0).sort((a, b) => b.leads_cur - a.leads_cur);
+
+  const funnelStages = crmStages.map(st => ({
+    id: st.id,
+    name: st.name,
+    outcome: st.outcome,
+    current_count: crmLeadsScoped.filter(l => l.stage_id === st.id && (st.outcome !== 'aberto' || l.status === 'aberto')).length
+  }));
+
+  const lostReasons = Object.entries(CRM_LOST).map(([cat, label]) => ({
+    category: cat,
+    label,
+    count: lostCur.filter(l => l.lost_category === cat).length
+  })).filter(x => x.count > 0).sort((a, b) => b.count - a.count);
+
+  const staleLeadCutoff = addDays(f.today, -7);
+  const unattendedLeads = crmUnattendedLeads.filter(l => {
+    if (f.instructor_id && crmLeadsAll.find(x => x.id === l.id)?.owner_id !== f.instructor_id) return false;
+    const lastRef = (l.last_contact_at || l.created_at).slice(0, 10);
+    return l.open_tasks === 0 && lastRef <= staleLeadCutoff;
+  }).map(l => ({
+    id: l.id,
+    name: l.name,
+    source: l.source,
+    stage_name: l.stage_name,
+    owner_name: l.owner_name || null,
+    days_without_followup: daysBetween((l.last_contact_at || l.created_at).slice(0, 10), f.today)
+  })).sort((a, b) => b.days_without_followup - a.days_without_followup).slice(0, 40);
+
+  // 8. Análise de Eventos e Campeonatos
+  let eventsData = { available: hasEv, summary: null, upcoming: [], by_modality: [], items: [] };
+  if (hasEv) {
+    const [evsAll, evRegs, evResults] = await Promise.all([
+      all(db, `SELECT e.*, s.name responsible_name FROM events e LEFT JOIN staff s ON s.id = e.responsible_id
+        WHERE e.status <> 'cancelled' ORDER BY e.event_date DESC, e.start_time DESC`),
+      all(db, "SELECT event_id, student_id, status, checked_in, registered_at FROM event_registrations WHERE status IN ('registered', 'waitlist')"),
+      all(db, 'SELECT event_id, student_id, placement, outcome FROM event_results')
+    ]);
+    const evFiltered = evsAll.filter(e => {
+      if (f.instructor_id && e.responsible_id !== f.instructor_id) return false;
+      if (f.modality && !eventNorm(e.modality).includes(eventNorm(f.modality))) return false;
+      return true;
+    });
+    const evInPeriod = evFiltered.filter(e => e.event_date >= f.from && e.event_date <= f.to);
+    const scopeEvents = evInPeriod.length ? evInPeriod : evFiltered;
+    const scopeIds = new Set(scopeEvents.map(e => e.id));
+    const regsInScope = evRegs.filter(r => scopeIds.has(r.event_id));
+    const resInScope = evResults.filter(r => scopeIds.has(r.event_id));
+
+    const regConfirmed = regsInScope.filter(r => r.status === 'registered');
+    const regWaitlist = regsInScope.filter(r => r.status === 'waitlist');
+    const checkedIn = regConfirmed.filter(r => r.checked_in === 1);
+    const uniqueParticipants = new Set(regConfirmed.map(r => r.student_id)).size;
+    const gold = resInScope.filter(r => r.placement === 1).length;
+    const silver = resInScope.filter(r => r.placement === 2).length;
+    const bronze = resInScope.filter(r => r.placement === 3).length;
+    const participated = resInScope.filter(r => r.outcome === 'participated').length;
+
+    const modMap = new Map();
+    for (const e of scopeEvents) {
+      const m = modMap.get(e.modality) || { modality: e.modality, events_count: 0, registrations: 0, checked_in: 0, medals: 0 };
+      m.events_count++;
+      m.registrations += regConfirmed.filter(r => r.event_id === e.id).length;
+      m.checked_in += checkedIn.filter(r => r.event_id === e.id).length;
+      m.medals += resInScope.filter(r => r.event_id === e.id && r.placement != null).length;
+      modMap.set(e.modality, m);
+    }
+
+    const mapEventRow = e => {
+      const rc = evRegs.filter(r => r.event_id === e.id && r.status === 'registered');
+      const rw = evRegs.filter(r => r.event_id === e.id && r.status === 'waitlist');
+      const ci = rc.filter(r => r.checked_in === 1);
+      const rs = evResults.filter(r => r.event_id === e.id && r.placement != null);
+      return {
+        id: e.id,
+        name: e.name,
+        kind: e.kind,
+        modality: e.modality,
+        event_date: e.event_date,
+        start_time: e.start_time,
+        status: e.status,
+        max_participants: e.max_participants,
+        registered_count: rc.length,
+        waitlist_count: rw.length,
+        checked_in_count: ci.length,
+        medals_count: rs.length
+      };
+    };
+
+    eventsData = {
+      available: true,
+      period_scoped: evInPeriod.length > 0,
+      summary: {
+        total_events: scopeEvents.length,
+        published_events: evFiltered.filter(e => e.status === 'published').length,
+        closed_events: evFiltered.filter(e => e.status === 'closed').length,
+        registrations: regConfirmed.length,
+        waitlist_count: regWaitlist.length,
+        unique_participants: uniqueParticipants,
+        checked_in_count: checkedIn.length,
+        attendance_rate_pct: intelSafePct(checkedIn.length, regConfirmed.length),
+        medals: { gold, silver, bronze, total_podium: gold + silver + bronze, participated }
+      },
+      upcoming: evFiltered.filter(e => e.status === 'published' && e.event_date >= f.today).sort((a, b) => a.event_date.localeCompare(b.event_date)).slice(0, 8).map(mapEventRow),
+      by_modality: [...modMap.values()].sort((a, b) => b.registrations - a.registrations),
+      items: evFiltered.slice(0, 30).map(mapEventRow)
+    };
+  }
+
+  // 9. Alertas executivos acionáveis (com links clicáveis para tomada de decisão imediata)
+  const alerts = [];
+  if (noRecentItems.length > 0) {
+    alerts.push({
+      severity: 'warn',
+      title: `${noRecentItems.length} aluno${noRecentItems.length === 1 ? '' : 's'} ativo${noRecentItems.length === 1 ? '' : 's'} sem treinar há ${riskDays}+ dias`,
+      detail: 'Critério objetivo de ausência recente. Acione o acompanhamento de retenção.',
+      target_tab: 'retencao',
+      href: '#acompanhamento'
+    });
+  }
+  if (dropItems.length > 0) {
+    alerts.push({
+      severity: 'warn',
+      title: `${dropItems.length} aluno${dropItems.length === 1 ? '' : 's'} com queda de frequência ≥ 50%`,
+      detail: 'Comparativo direto entre o período atual e o período imediatamente anterior.',
+      target_tab: 'retencao',
+      href: '#inteligencia/retencao'
+    });
+  }
+  const fullWithWait = classAnalytics.filter(c => c.state === 'full' && c.waitlist_count > 0);
+  if (fullWithWait.length > 0) {
+    alerts.push({
+      severity: 'accent',
+      title: `${fullWithWait.length} turma${fullWithWait.length === 1 ? '' : 's'} lotada${fullWithWait.length === 1 ? '' : 's'} com lista de espera (${totalWaitlist} na fila)`,
+      detail: `Ex.: ${fullWithWait.slice(0, 2).map(c => c.name).join(', ')}. Avalie ampliar vagas ou abrir novo horário.`,
+      target_tab: 'turmas',
+      href: `#turma/${fullWithWait[0].id}`
+    });
+  }
+  const lowClasses = classAnalytics.filter(c => c.state === 'low');
+  if (lowClasses.length > 0) {
+    alerts.push({
+      severity: 'info',
+      title: `${lowClasses.length} turma${lowClasses.length === 1 ? '' : 's'} com ocupação abaixo de 40%`,
+      detail: `Ex.: ${lowClasses.slice(0, 2).map(c => `${c.name} (${c.occupancy_pct}%)`).join(', ')}.`,
+      target_tab: 'turmas',
+      href: '#turmas'
+    });
+  }
+  if (unattendedLeads.length > 0) {
+    alerts.push({
+      severity: 'warn',
+      title: `${unattendedLeads.length} contato${unattendedLeads.length === 1 ? '' : 's'} em aberto sem acompanhamento há 7+ dias`,
+      detail: 'Interessados do funil comercial sem interação recente nem tarefa agendada.',
+      target_tab: 'comercial',
+      href: `#interessado/${unattendedLeads[0].id}`
+    });
+  }
+  if (financialData.available && financialData.delinquency.overdue_students > 0) {
+    alerts.push({
+      severity: 'warn',
+      title: `${financialData.delinquency.overdue_students} aluno${financialData.delinquency.overdue_students === 1 ? '' : 's'} com cobranças vencidas (${financialData.delinquency.delinquency_pct}% de inadimplência)`,
+      detail: 'Dados consumidos diretamente do módulo Financeiro.',
+      target_tab: 'financeiro',
+      href: '#financeiro'
+    });
+  }
+
+  return {
+    filters: f,
+    filter_options: {
+      classes: classesAll.filter(c => c.active === 1).map(c => ({ id: c.id, name: c.name, weekday: c.weekday, start_time: c.start_time, modality: c.modality })),
+      instructors: staffAll.filter(s => s.active === 1).map(s => ({ id: s.id, name: s.name, role: s.role })),
+      modalities: [
+        { value: 'gi', label: 'Kimono (Gi)' },
+        { value: 'nogi', label: 'Sem kimono (No-Gi)' },
+        { value: 'livre', label: 'Treino livre' }
+      ]
+    },
+    definitions: {
+      avg_attendance_per_lesson: 'Total de presenças registradas em aulas do período ÷ total de aulas com chamada realizada no período.',
+      class_occupancy_pct: 'Soma de matrículas ativas em turmas com capacidade definida ÷ soma das capacidades máximas dessas turmas.',
+      cohort_retention_pct: 'Alunos iniciados antes do período que permanecem ativos hoje ÷ base ativa no início do período.',
+      frequency_drop: 'Alunos ativos iniciados antes do período anterior, com ≥ 3 presenças no período anterior e redução ≥ 50% no período atual.',
+      cohort_conversion_pct: 'Interessados criados no período já convertidos em alunos ÷ total de interessados criados no período.'
+    },
+    principal: {
+      students: {
+        active: activeStudents.length,
+        locked: lockedStudents.length,
+        inactive: inactiveStudents.length,
+        total: students.length,
+        new_period: { cur: newCur, prev: newPrev, delta_pct: intelDeltaPct(newCur, newPrev) },
+        cancellations: {
+          cur: totalCancelsCur,
+          prev: totalCancelsPrev,
+          delta_pct: intelDeltaPct(totalCancelsCur, totalCancelsPrev),
+          status_inactivations: inactCurSet.size,
+          class_cancellations: enrCancelCur
+        }
+      },
+      attendance: {
+        avg_per_lesson: { cur: avgPerLessonCur, prev: avgPerLessonPrev, delta_pct: intelDeltaPct(avgPerLessonCur, avgPerLessonPrev), numerator: totalAttCur, denominator: rollCalledCur.length },
+        avg_per_active_student: avgLessonsPerActive,
+        total_presences: { cur: totalAttCur, prev: totalAttPrev, delta_pct: intelDeltaPct(totalAttCur, totalAttPrev) },
+        lessons_held: { cur: rollCalledCur.length, prev: rollCalledPrev.length, delta_pct: intelDeltaPct(rollCalledCur.length, rollCalledPrev.length), pending_roll_call: pendingRollCur }
+      },
+      occupancy: {
+        pct: globalOccupancyPct,
+        enrolled_in_capped: totalCapEnrolled,
+        total_capacity: totalCap,
+        total_enrolled_all: totalEnrolledAll,
+        available_spots: totalSpotsLeft,
+        waitlist_total: totalWaitlist
+      },
+      base_evolution: baseEvolution,
+      upcoming_events: eventsData.upcoming,
+      alerts
+    },
+    retention: {
+      risk_days: riskDays,
+      cohort_retention: {
+        retained: cohortRetained,
+        base_start: cohortCandidates.length,
+        pct: cohortRetentionPct
+      },
+      no_recent_attendance: {
+        total: noRecentItems.length,
+        buckets: {
+          d14_29: noRecentItems.filter(x => x.bucket === '14_29').length,
+          d30_59: noRecentItems.filter(x => x.bucket === '30_59').length,
+          d60_plus: noRecentItems.filter(x => x.bucket === '60_plus').length
+        },
+        items: noRecentItems.slice(0, 60)
+      },
+      frequency_drop: {
+        total: dropItems.length,
+        min_prev_lessons: 3,
+        min_drop_pct: 50,
+        items: dropItems.slice(0, 60)
+      },
+      consecutive_absences: {
+        total: consecutiveAbsences.length,
+        items: consecutiveAbsences.slice(0, 60)
+      },
+      cancellations_comparison: {
+        cur_inactivations: inactCurSet.size,
+        prev_inactivations: inactPrevSet.size,
+        cur_enrollment_cancels: enrCancelCur,
+        prev_enrollment_cancels: enrCancelPrev,
+        monthly: baseEvolution.map(b => ({ month: b.month, label: b.label, exits: b.exits, new_students: b.new_students }))
+      },
+      watchlist
+    },
+    attendance: {
+      by_student: attendanceByStudent.slice(0, 120),
+      by_class: classAnalytics.slice().sort((a, b) => b.avg_present - a.avg_present),
+      by_modality: attendanceByModality,
+      by_instructor: attendanceByInstructor,
+      consecutive_absences: consecutiveAbsences.slice(0, 60),
+      weekly_evolution: weeklyEvolution,
+      monthly_comparison: monthlyAttendance
+    },
+    classes: {
+      summary: {
+        active_classes: activeClasses.length,
+        classes_with_capacity: capClasses.length,
+        total_capacity: totalCap,
+        total_enrolled: totalEnrolledAll,
+        available_spots: totalSpotsLeft,
+        occupancy_pct: globalOccupancyPct,
+        full_count: classAnalytics.filter(c => c.state === 'full').length,
+        low_occupancy_count: lowClasses.length,
+        waitlist_total: totalWaitlist
+      },
+      items: classAnalytics,
+      full_classes: classAnalytics.filter(c => c.state === 'full'),
+      low_occupancy_classes: lowClasses,
+      waitlist_classes: classAnalytics.filter(c => c.waitlist_count > 0),
+      by_modality: classesByModality,
+      by_time_band: classesByTimeBand
+    },
+    commercial: {
+      kpis: {
+        new_leads: { cur: leadsCur.length, prev: leadsPrev.length, delta_pct: intelDeltaPct(leadsCur.length, leadsPrev.length) },
+        conversions: { cur: convCur.length, prev: convPrev.length, delta_pct: intelDeltaPct(convCur.length, convPrev.length) },
+        cohort_conversion_rate: { pct: cohortConvPct, converted: cohortConverted, total: leadsCur.length },
+        closed_win_rate: { pct: closedWinPct, won: convCur.length, closed: closedTotal },
+        avg_conversion_days: { days: avgConvDays, median_days: medianConvDays, sample_size: convDurations.length },
+        unattended_count: unattendedLeads.length
+      },
+      by_source: bySource,
+      funnel: funnelStages,
+      lost_reasons: lostReasons,
+      unattended_leads: unattendedLeads
+    },
+    financial: financialData,
+    events: eventsData
+  };
+}
+
+function intelCsvCell(v) {
+  let s = String(v ?? '').replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g, '');
+  if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
+  return `"${s.replace(/"/g, '""')}"`;
+}
+
+async function exportIntelligenceCsv(db, me, q) {
+  const type = oneOf(q.get('type') || 'operacional', INTEL_REPORT_TYPES, 'Tipo de relatório', 'operacional');
+  const data = await buildIntelligenceDashboard(db, q);
+  const f = data.filters;
+
+  if (type === 'financeiro' && !data.financial.available) {
+    throw new HttpError(501, 'Relatório financeiro indisponível: o módulo Financeiro ainda não está integrado neste banco.');
+  }
+
+  let head = [];
+  let rows = [];
+  if (type === 'operacional') {
+    head = ['Indicador', 'Período Atual', 'Período Anterior', 'Variação %', 'Critério / Fórmula'];
+    const p = data.principal;
+    rows = [
+      ['Alunos ativos', p.students.active, '', '', 'Cadastros com situação Ativo'],
+      ['Alunos trancados', p.students.locked, '', '', 'Cadastros com situação Trancado'],
+      ['Alunos inativos', p.students.inactive, '', '', 'Cadastros com situação Inativo'],
+      ['Novos alunos no período', p.students.new_period.cur, p.students.new_period.prev, p.students.new_period.delta_pct ?? '', `${f.from} a ${f.to}`],
+      ['Cancelamentos / saídas no período', p.students.cancellations.cur, p.students.cancellations.prev, p.students.cancellations.delta_pct ?? '', 'Inativações/trancamentos + cancelamentos de matrícula'],
+      ['Aulas realizadas com chamada', p.attendance.lessons_held.cur, p.attendance.lessons_held.prev, p.attendance.lessons_held.delta_pct ?? '', 'Aulas não canceladas com chamada'],
+      ['Total de presenças no período', p.attendance.total_presences.cur, p.attendance.total_presences.prev, p.attendance.total_presences.delta_pct ?? '', 'Presenças registradas na chamada'],
+      ['Frequência média por aula', String(p.attendance.avg_per_lesson.cur).replace('.', ','), String(p.attendance.avg_per_lesson.prev).replace('.', ','), p.attendance.avg_per_lesson.delta_pct ?? '', data.definitions.avg_attendance_per_lesson],
+      ['Taxa de ocupação das turmas (%)', p.occupancy.pct != null ? String(p.occupancy.pct).replace('.', ',') : '', '', '', data.definitions.class_occupancy_pct],
+      ['Vagas disponíveis nas turmas', p.occupancy.available_spots, '', '', 'Soma de vagas livres em turmas com capacidade'],
+      ['Alunos em fila de espera', p.occupancy.waitlist_total, '', '', 'Matrículas em situação waitlist']
+    ];
+  } else if (type === 'retencao') {
+    head = ['Aluno', 'Faixa', 'Graus', 'Última presença', 'Último contato CRM', 'Tarefas abertas', 'Critérios objetivos identificados'];
+    rows = data.retention.watchlist.map(w => [
+      w.name, w.belt, w.degrees, w.last_attendance || 'nunca', w.last_crm_at ? w.last_crm_at.slice(0, 10) : '', w.open_tasks, w.reasons.join(' | ')
+    ]);
+  } else if (type === 'frequencia') {
+    head = ['Aluno', 'Faixa', 'Graus', 'Presenças no período', 'Período anterior', 'Variação', 'Média semanal', 'Total histórico', 'Última presença'];
+    rows = data.attendance.by_student.map(s => [
+      s.name, s.belt, s.degrees, s.cur_count, s.prev_count, s.delta, String(s.weekly_avg).replace('.', ','), s.total_all_time, s.last_attendance || ''
+    ]);
+  } else if (type === 'turmas') {
+    const WDL = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
+    head = ['Turma', 'Dia', 'Horário', 'Modalidade', 'Professor', 'Matriculados', 'Capacidade', 'Vagas livres', 'Ocupação %', 'Lista de espera', 'Aulas no período', 'Média presentes/aula'];
+    rows = data.classes.items.map(c => [
+      c.name, WDL[c.weekday], `${c.start_time}-${c.end_time}`, c.modality, c.instructor_name || '', c.enrolled_count,
+      c.max_capacity ?? 'Livre', c.spots_left ?? 'Livre', c.occupancy_pct != null ? String(c.occupancy_pct).replace('.', ',') : '',
+      c.waitlist_count, c.lessons_held, String(c.avg_present).replace('.', ',')
+    ]);
+  } else if (type === 'comercial') {
+    head = ['Origem', 'Novos contatos (atual)', 'Novos contatos (anterior)', 'Convertidos da safra', 'Taxa de conversão %'];
+    rows = data.commercial.by_source.map(s => [
+      s.source, s.leads_cur, s.leads_prev, s.converted_cur, s.conversion_pct != null ? String(s.conversion_pct).replace('.', ',') : ''
+    ]);
+  } else if (type === 'eventos') {
+    head = ['Evento', 'Modalidade', 'Data', 'Situação', 'Inscritos', 'Fila de espera', 'Presenças confirmadas', 'Medalhas registradas'];
+    rows = data.events.items.map(e => [
+      e.name, e.modality, e.event_date, e.status, e.registered_count, e.waitlist_count, e.checked_in_count, e.medals_count
+    ]);
+  } else if (type === 'financeiro') {
+    const brl = c => ((c || 0) / 100).toFixed(2).replace('.', ',');
+    head = ['Competência', 'Receita recebida (R$)', 'Receita prevista (R$)', 'Despesas pagas (R$)', 'Resultado líquido (R$)'];
+    rows = data.financial.monthly_series.map(m => [
+      m.month, brl(m.received_cents), brl(m.expected_cents), brl(m.expenses_cents), brl(m.result_cents)
+    ]);
+  }
+
+  const appliedFilters = ['periodo'];
+  if (f.modality) appliedFilters.push('modalidade');
+  if (f.class_id) appliedFilters.push('turma');
+  if (f.instructor_id) appliedFilters.push('professor');
+
+  await audit(db, 'intelligence_exported', {
+    actor: me.id,
+    target: ['export', 'inteligencia.csv'],
+    detail: { relatorio: type, linhas: rows.length, filtros: appliedFilters }
+  }).run();
+
+  const csv = '\uFEFF' + [head, ...rows].map(r => r.map(intelCsvCell).join(';')).join('\r\n');
+  const filename = `tatame-${type}-${f.from}-a-${f.to}.csv`;
+  return new Response(csv, {
+    headers: {
+      'content-type': 'text/csv; charset=utf-8',
+      'content-disposition': `attachment; filename="${filename}"`,
+      'cache-control': 'no-store'
+    }
+  });
+}
+
 const eventNorm = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
 const EVENT_NOW = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 
@@ -6233,6 +7226,16 @@ async function route(req, env, url, ctx) {
       ]);
       return json(await eventDetailView(db, eid));
     }
+  }
+
+  // ---------- Dashboard Gerencial e Inteligência da Academia ----------
+  if (path === '/api/intelligence/dashboard' && method === 'GET') {
+    await admin('intelligence_view');
+    return json(await buildIntelligenceDashboard(db, url.searchParams));
+  }
+  if (path === '/api/intelligence/export.csv' && method === 'GET') {
+    await admin('intelligence_export', ['export', 'inteligencia.csv']);
+    return exportIntelligenceCsv(db, me, url.searchParams);
   }
 
   if (path === '/api/export/alunos.csv' && method === 'GET') {
