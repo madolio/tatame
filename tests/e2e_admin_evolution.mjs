@@ -145,12 +145,13 @@ for (const WID of [1280, 360]) {
 
   // ================= PROFESSOR =================
   const finCalls = []; const t = await ctxFor(WID, prof, finCalls); const q = t.page;
-  await step(`professor (${WID}px): Painel com aulas e fila de check-ins, SEM inadimplência e sem nenhuma chamada ao financeiro`, async () => {
-    await q.goto('https://tatame.test/'); await q.waitForSelector('.cc');
-    await q.waitForFunction(() => document.querySelector('#cc-checkins .skeleton') === null);
-    const cc = await txt(q, '.cc');
-    assert.match(cc, /Check-ins para validar/); assert.match(cc, /Ana Aluna/); assert.match(cc, /4\s*ativos/);
-    assert.ok(!/inadimplent|R\$|Abrir Financeiro/.test(cc), 'o professor não vê inadimplência nem valores no centro de comando');
+  await step(`professor (${WID}px): Painel do professor (Minhas aulas hoje), SEM inadimplência, convites e sem nenhuma chamada ao financeiro`, async () => {
+    await q.goto('https://tatame.test/'); await q.waitForSelector('.ma-home');
+    await q.waitForFunction(() => /aguardando/.test(document.querySelector('#ma-home-pend')?.textContent || ''));
+    const cc = await txt(q, '.ma-home');
+    assert.match(cc, /Jiu-Jitsu Noite/); assert.match(cc, /1 check-in aguardando/);
+    assert.ok(!/inadimplent|R\$|Abrir Financeiro|Emitir convite/.test(cc), 'o professor não vê inadimplência, valores nem convites no Painel');
+    assert.equal(await q.locator('.cc-grid, [data-act=cc-invite]').count(), 0, 'o bloco do administrador não aparece para o professor');
     assert.ok(await noHScroll(q)); await shot(q, `prof-painel-${WID}`);
   });
   await step(`professor (${WID}px): Ficha 360° sem o cartão Financeiro e sem aba Financeiro`, async () => {
@@ -161,12 +162,6 @@ for (const WID of [1280, 360]) {
     assert.equal(await q.locator('.f360 [data-inv-student]').count(), 0, 'a Gestão de Convites é só do administrador');
     assert.ok(!/R\$\s*150|Mensal Kids|Em atraso/.test(body), 'valores do financeiro vazaram para o professor');
     await shot(q, `prof-ficha-${WID}`);
-  });
-  await step(`professor (${WID}px): "Emitir convite" segue o fluxo da ficha (escolhe o aluno e abre a aba Portal), sem a Gestão de Convites`, async () => {
-    await q.goto('https://tatame.test/#painel'); await q.waitForSelector('.cc'); await q.click('[data-act=cc-invite]');
-    await q.fill('#cc-q', 'caio'); await q.waitForSelector('#cc-pick [data-act=cc-open-portal]');
-    assert.equal(await q.locator('#tk-inv-modal').count(), 0); await q.click('#cc-pick [data-act=cc-open-portal]');
-    await q.waitForFunction(() => /#aluno\//.test(location.hash)); await q.waitForSelector('.tabs [data-id=portal].on');
   });
   await step(`professor (${WID}px): o navegador NUNCA chamou /api/fin durante o Painel e a ficha`, async () => { assert.deepEqual(finCalls, []); });
   await t.ctx.close();

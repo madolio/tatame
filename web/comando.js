@@ -11,6 +11,7 @@ const ccPlural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
 // ---------- Painel: Centro de comando ----------
 function ccPanel() {
+  if (!isAdmin() && typeof maProfPanel === 'function') return maProfPanel();   // professor: "Minhas aulas hoje" (web/modoaula.js), sem financeiro nem convites
   const todays = todaysSorted(), done = todays.filter(c => c.lesson), pending = todays.length - done.length;
   const present = done.reduce((a, c) => a + c.lesson.n, 0), K = S.dashboard.kpis;
   const today = !todays.length
@@ -35,6 +36,7 @@ const ccSkel = () => '<div class="skeleton" style="height:34px;margin-top:8px"><
 
 // Carrega a fila de check-ins (toda a equipe) e, só para o administrador, a inadimplência (leitura do financeiro atual).
 async function ccLoad() {
+  if (!isAdmin() && typeof maProfLoad === 'function') return maProfLoad();
   const my = ++CC.seq, stale = () => my !== CC.seq || route()[0] !== 'painel';
   api('GET', '/api/checkin/requests?date=' + S.today).then(d => {
     const box = $('#cc-checkins'); if (!box || stale()) return;

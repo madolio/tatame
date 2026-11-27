@@ -305,7 +305,7 @@ VIEWS.painel = () => {
     : `<section class="today quiet"><div class="today-k">Hoje no tatame</div><h2>Chamadas de hoje feitas</h2><p class="muted">${presentToday} presença${presentToday === 1 ? '' : 's'} em ${done.length} aula${done.length === 1 ? '' : 's'}.</p></section>`;
   const html = `
   <div class="top"><div><h1>${esc(S.settings.academy_name || 'Academia')}</h1><div class="sub">${cap(WD[pd(S.today).getDay()])}, ${ld(S.today)}</div></div></div>
-  ${hero}
+  ${isAdmin() || typeof maProfPanel !== 'function' ? hero : ''}
   ${typeof ccPanel === 'function' ? ccPanel() : ''}
   <div class="stats">
     <a class="stat" href="#alunos"><div class="stat-label">Alunos ativos</div><div class="stat-value">${K.active_students}</div><div class="delta">${K.new_this_month} novo${K.new_this_month === 1 ? '' : 's'} no mês</div></a>
@@ -317,7 +317,7 @@ VIEWS.painel = () => {
   <div class="dash">
     <div class="dash-col">
       ${crmDashSection()}
-      ${others.length ? `<section style="--o:1"><div class="section-title"><h2>${nx ? 'Outras aulas de hoje' : 'Aulas de hoje'}</h2><a class="link" href="#aulas">Horários</a></div><div class="list">${others.map(c => slotRow(c)).join('')}</div></section>` : ''}
+      ${others.length && (isAdmin() || typeof maProfPanel !== 'function') ? `<section style="--o:1"><div class="section-title"><h2>${nx ? 'Outras aulas de hoje' : 'Aulas de hoje'}</h2><a class="link" href="#aulas">Horários</a></div><div class="list">${others.map(c => slotRow(c)).join('')}</div></section>` : ''}
       <section style="--o:3"><div class="section-title"><h2>Presenças por semana</h2><span class="muted xs">12 semanas</span></div><div id="ch-week"></div></section>
       <section style="--o:5"><div class="section-title"><h2>Horários mais cheios</h2><span class="muted xs">média de alunos · 8 semanas</span></div>
         ${D.heat.length ? `<div class="heat" style="grid-template-columns:40px repeat(${wds.length},1fr)"><div></div>${wds.map(w => `<div class="h">${WDS[w]}</div>`).join('')}
