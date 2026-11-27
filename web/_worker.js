@@ -517,7 +517,13 @@ const AUDIT_EVENTS = {
   comm_provider_updated: { target: [null], outcomes: ['ok'], detail: { canal: AUD_ONE('email', 'whatsapp'), provedor: AUD_ONE(...COMM_PROVIDERS), ativo: AUD_BOOL } },
   comm_automation_updated: { target: [null], outcomes: ['ok'], detail: { regra: AUD_ID, gatilho: AUD_ONE(...COMM_TRIGGERS), campos: AUD_LIST(AUD_ONE(...COMM_AUTO_FIELDS), COMM_AUTO_FIELDS.length) } },
   comm_automation_ran: { target: [null], outcomes: ['ok'], anon: true, detail: { execucao: AUD_ID, gatilho: AUD_ONE(...COMM_TRIGGERS, 'agendamento'), enviados: AUD_INT(0, 5000), ignorados: AUD_INT(0, 5000), falhas: AUD_INT(0, 5000) } },
-  comm_message_read: { target: [null], outcomes: ['ok'], anon: true, detail: { entrega: AUD_ID, perfil: AUD_ONE('staff', 'portal') } }
+  comm_message_read: { target: [null], outcomes: ['ok'], anon: true, detail: { entrega: AUD_ID, perfil: AUD_ONE('staff', 'portal') } },
+  // ----- Gestão de Convites e Recuperação de Acesso 72h (migração 016). Só ids e domínios fechados: zero PII ou token. -----
+  invite_created: { target: [null], outcomes: ['ok'], detail: { convite: AUD_ID, tipo: AUD_ONE('entry', 'recovery'), perfil: AUD_ONE('admin', 'professor', 'student', 'guardian') } },
+  invite_revoked: { target: [null], outcomes: ['ok'], detail: { convite: AUD_ID } },
+  invite_reissued: { target: [null], outcomes: ['ok'], detail: { anterior: AUD_ID, novo: AUD_ID } },
+  invite_entry_consumed: { target: [null], outcomes: ['ok'], anon: true, detail: { convite: AUD_ID, perfil: AUD_ONE('admin', 'professor', 'student', 'guardian') } },
+  invite_recovery_consumed: { target: [null, 'staff'], outcomes: ['ok'], anon: true, detail: { convite: AUD_ID, perfil: AUD_ONE('admin', 'professor', 'student', 'guardian') } }
 };
 // Valores da linha, já conferidos. target = [tipo, id] ou null. targetSql: id do alvo calculado no banco (técnica recém-criada).
 function auditValues(event, { actor = null, target = null, outcome = 'ok', detail = null } = {}, targetSql = false) {
@@ -6481,6 +6487,44 @@ async function studentDeletePreview(db, id, staffAuth) {
   };
 }
 
+// ---------- Gestão de Convites e Recuperação de Acesso (migração 016, validade estrita 72h) ----------
+const INVITE_TTL_MS = 72 * 3600 * 1000;
+const INVITE_KINDS = ['entry', 'recovery'];
+const INVITE_ROLES = ['admin', 'professor', 'student', 'guardian'];
+
+async function hasAccessInvites(db) {
+  return !!(await first(db, "SELECT 1 x FROM sqlite_master WHERE type = 'table' AND name = 'access_invites'"));
+}
+function inviteGenToken() {
+  const b = new Uint8Array(32);
+  crypto.getRandomValues(b);
+  return [...b].map(x => x.toString(16).padStart(2, '0')).join('');
+}
+async function inviteHashToken(token) {
+  const buf = await crypto.subtle.digest('SHA-256', enc.encode('tatame-invite:' + String(token || '').trim()));
+  return [...new Uint8Array(buf)].map(x => x.toString(16).padStart(2, '0')).join('');
+}
+function inviteStatusOf(row, nowMs = Date.now()) {
+  if (row.used_at) return 'utilizado';
+  if (row.revoked_at) return 'revogado';
+  if (Date.parse(row.expires_at) <= nowMs) return 'expirado';
+  return 'pendente';
+}
+function isMinorDate(birthDate, refDate = todayStr()) {
+  if (!birthDate || !/^\d{4}-\d{2}-\d{2}$/.test(birthDate)) return false;
+  const [by, bm, bd] = birthDate.split('-').map(Number);
+  const [ry, rm, rd] = refDate.split('-').map(Number);
+  let age = ry - by;
+  if (rm < bm || (rm === bm && rd < bd)) age--;
+  return age < 18;
+}
+function buildInviteLink(url, kind, targetRole, token) {
+  const isPortal = targetRole === 'student' || targetRole === 'guardian';
+  const basePath = isPortal ? '/aluno/' : '/';
+  const action = kind === 'recovery' ? 'recuperar' : 'convite';
+  return `${url.origin}${basePath}#/${action}?token=${encodeURIComponent(token)}`;
+}
+
 async function route(req, env, url, ctx) {
   const db = env.DB;
   if (!db) throw new HttpError(500, 'Banco de dados não configurado (binding DB).');
@@ -6500,6 +6544,92 @@ async function route(req, env, url, ctx) {
   if (method !== 'GET' && req.headers.get('x-tatame') !== '1') throw new HttpError(403, 'Requisição bloqueada.');
 
   if (path === '/api/health') return json({ ok: true });
+
+  // ---------- Rotas públicas de validação e consumo de convite/recuperação (72h, uso único) ----------
+  if (path === '/api/invites/public/check' && method === 'GET') {
+    if (!(await hasAccessInvites(db))) throw new HttpError(501, 'Módulo de convites ainda não disponível.');
+    const token = String(url.searchParams.get('token') || '').trim();
+    if (token.length < 32) return json({ valid: false, status: 'invalido' }, 404);
+    const th = await inviteHashToken(token);
+    const row = await first(db, 'SELECT id, kind, target_role, email, name, expires_at, used_at, revoked_at FROM access_invites WHERE token_hash = ?', th);
+    if (!row) return json({ valid: false, status: 'invalido' }, 404);
+    const status = inviteStatusOf(row);
+    return json({ valid: status === 'pendente', status, kind: row.kind, target_role: row.target_role, email: row.email, name: row.name, expires_at: row.expires_at }, status === 'pendente' ? 200 : 410);
+  }
+
+  if (path === '/api/invites/public/consume' && method === 'POST') {
+    if (!(await hasAccessInvites(db))) throw new HttpError(501, 'Módulo de convites ainda não disponível.');
+    const b = await body();
+    const token = String(b.token || '').trim();
+    if (token.length < 32) throw new HttpError(400, 'Token de convite inválido.');
+    const th = await inviteHashToken(token);
+    const row = await first(db, 'SELECT * FROM access_invites WHERE token_hash = ?', th);
+    if (!row) throw new HttpError(404, 'Convite não encontrado.');
+    const st = inviteStatusOf(row);
+    if (st === 'utilizado') throw new HttpError(410, 'Este link já foi utilizado (uso único).');
+    if (st === 'revogado') throw new HttpError(410, 'Este link foi revogado pela academia.');
+    if (st === 'expirado') throw new HttpError(410, 'Este link expirou (validade de 72 horas).');
+
+    const name = str(b.name || row.name || row.email.split('@')[0], { min: 2, max: 100, field: 'Nome', required: true });
+    const pw = checkPassword(b.password, { email: row.email, name });
+    const { hash, salt } = await hashPassword(pw);
+    const nowIso = new Date().toISOString();
+
+    // Marca como utilizado atomicamente (uso único + expiração estrita no banco)
+    const claim = await run(db, 'UPDATE access_invites SET used_at = ? WHERE id = ? AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?', nowIso, row.id, nowIso);
+    if (claim?.meta?.changes !== 1) throw new HttpError(410, 'Este link não está mais disponível para uso.');
+
+    if (row.kind === 'entry') {
+      if (row.target_role === 'admin' || row.target_role === 'professor') {
+        const existsStaff = await first(db, 'SELECT id FROM staff WHERE lower(email) = lower(?)', row.email);
+        if (existsStaff) throw new HttpError(409, 'Já existe uma conta da equipe com este e-mail.');
+        const sid = uuid();
+        await db.batch([
+          db.prepare('INSERT INTO staff (id, name, email, pass_hash, pass_salt, role, active) VALUES (?, ?, ?, ?, ?, ?, 1)').bind(sid, name, row.email.toLowerCase(), hash, salt, row.target_role),
+          audit(db, 'invite_entry_consumed', { detail: { convite: row.id, perfil: row.target_role } })
+        ]);
+        return json({ ok: true, kind: 'entry', target_role: row.target_role, account_id: sid });
+      } else {
+        let acc = await first(db, 'SELECT id FROM portal_accounts WHERE lower(email) = lower(?)', row.email);
+        const accId = acc ? acc.id : uuid();
+        const stmts = [];
+        if (!acc) {
+          stmts.push(db.prepare('INSERT INTO portal_accounts (id, email, name, kind, pass_hash, pass_salt, active) VALUES (?, ?, ?, ?, ?, ?, 1)').bind(accId, row.email.toLowerCase(), name, row.target_role, hash, salt));
+        } else {
+          stmts.push(db.prepare('UPDATE portal_accounts SET pass_hash = ?, pass_salt = ?, active = 1 WHERE id = ?').bind(hash, salt, accId));
+        }
+        if (row.student_id) {
+          stmts.push(db.prepare('INSERT OR IGNORE INTO portal_links (id, account_id, student_id, relation) VALUES (?, ?, ?, ?)').bind(uuid(), accId, row.student_id, row.target_role === 'guardian' ? 'guardian' : 'self'));
+        }
+        stmts.push(audit(db, 'invite_entry_consumed', { detail: { convite: row.id, perfil: row.target_role } }));
+        await db.batch(stmts);
+        return json({ ok: true, kind: 'entry', target_role: row.target_role, account_id: accId });
+      }
+    } else {
+      if (row.target_role === 'admin' || row.target_role === 'professor') {
+        const stf = row.staff_id
+          ? await first(db, 'SELECT id FROM staff WHERE id = ?', row.staff_id)
+          : await first(db, 'SELECT id FROM staff WHERE lower(email) = lower(?)', row.email);
+        if (!stf) throw new HttpError(404, 'Conta da equipe não encontrada para recuperação.');
+        await db.batch([
+          db.prepare('UPDATE staff SET pass_hash = ?, pass_salt = ? WHERE id = ?').bind(hash, salt, stf.id),
+          audit(db, 'invite_recovery_consumed', { target: ['staff', stf.id], detail: { convite: row.id, perfil: row.target_role } })
+        ]);
+        return json({ ok: true, kind: 'recovery', target_role: row.target_role, account_id: stf.id });
+      } else {
+        const acc = row.portal_account_id
+          ? await first(db, 'SELECT id FROM portal_accounts WHERE id = ?', row.portal_account_id)
+          : await first(db, 'SELECT id FROM portal_accounts WHERE lower(email) = lower(?)', row.email);
+        if (!acc) throw new HttpError(404, 'Conta do portal não encontrada para recuperação.');
+        await db.batch([
+          db.prepare('UPDATE portal_accounts SET pass_hash = ?, pass_salt = ?, active = 1 WHERE id = ?').bind(hash, salt, acc.id),
+          db.prepare('DELETE FROM portal_sessions WHERE account_id = ?').bind(acc.id),
+          audit(db, 'invite_recovery_consumed', { detail: { convite: row.id, perfil: row.target_role } })
+        ]);
+        return json({ ok: true, kind: 'recovery', target_role: row.target_role, account_id: acc.id });
+      }
+    }
+  }
 
   if (path === '/api/status' && method === 'GET') {
     const s = await getSettings(db);
@@ -9612,6 +9742,140 @@ async function route(req, env, url, ctx) {
       return json(await commUpdateProvider(db, env, me, m[1], await body()));
     }
     throw new HttpError(404, 'Rota não encontrada.');
+  }
+
+  // ---------- Gestão de Convites e Recuperação de Acesso (migração 016 — exclusivo Admin) ----------
+  if (path === '/api/admin/invites' && method === 'GET') {
+    await admin('invites_list');
+    if (!(await hasAccessInvites(db))) throw new HttpError(501, 'Módulo de convites ainda não disponível.');
+    const kindF = url.searchParams.get('kind') || '';
+    const statusF = url.searchParams.get('status') || '';
+    const qF = String(url.searchParams.get('q') || '').trim().toLowerCase();
+    const rows = await all(db, `SELECT i.id, i.kind, i.target_role, i.email, i.name, i.student_id, s.name student_name,
+        i.guardian_name, i.guardian_email, i.expires_at, i.used_at, i.revoked_at, i.reissued_from_id, i.created_at
+      FROM access_invites i LEFT JOIN students s ON s.id = i.student_id
+      ORDER BY i.created_at DESC LIMIT 200`);
+    const nowMs = Date.now();
+    const enriched = rows.map(r => ({ ...r, status: inviteStatusOf(r, nowMs) }));
+    const counts = {
+      total: enriched.length,
+      pendente: enriched.filter(x => x.status === 'pendente').length,
+      utilizado: enriched.filter(x => x.status === 'utilizado').length,
+      expirado: enriched.filter(x => x.status === 'expirado').length,
+      revogado: enriched.filter(x => x.status === 'revogado').length
+    };
+    const items = enriched.filter(x => {
+      if (kindF && x.kind !== kindF) return false;
+      if (statusF && x.status !== statusF) return false;
+      if (qF && !`${x.name || ''} ${x.email || ''} ${x.student_name || ''}`.toLowerCase().includes(qF)) return false;
+      return true;
+    });
+    const commExternal = !!(env.COMM_EMAIL_API_KEY || env.COMM_WHATSAPP_TOKEN);
+    return json({ items, counts, comm_external_configured: commExternal });
+  }
+
+  if (path === '/api/admin/invites' && method === 'POST') {
+    await admin('invites_create');
+    if (!(await hasAccessInvites(db))) throw new HttpError(501, 'Módulo de convites ainda não disponível.');
+    const b = await body();
+    const kind = oneOf(b.kind, INVITE_KINDS, 'Tipo de convite', 'entry');
+    const targetRole = oneOf(b.target_role, INVITE_ROLES, 'Perfil', 'student');
+    const email = checkEmail(b.email).toLowerCase();
+    const name = b.name ? str(b.name, { min: 2, max: 100, field: 'Nome' }) : null;
+    const studentId = b.student_id ? String(b.student_id).trim() : null;
+    const guardianName = b.guardian_name ? str(b.guardian_name, { min: 2, max: 100, field: 'Nome do responsável' }) : null;
+    const guardianEmail = b.guardian_email ? checkEmail(b.guardian_email).toLowerCase() : null;
+
+    let staffId = null, portalAccId = null;
+    if (kind === 'entry') {
+      if (targetRole === 'student' || targetRole === 'guardian') {
+        if (!studentId) bad('Selecione o aluno vinculado ao convite.');
+        const stu = await first(db, 'SELECT id, name, birth_date FROM students WHERE id = ?', studentId);
+        if (!stu) throw new HttpError(404, 'Aluno não encontrado.');
+        // Regra de menores de 18 anos: podem ter conta individual respeitando vínculo com responsável
+        if (targetRole === 'student' && isMinorDate(stu.birth_date)) {
+          const hasGuardianLink = await first(db, `SELECT 1 x FROM portal_links l JOIN portal_accounts a ON a.id = l.account_id
+            WHERE l.student_id = ? AND a.kind = 'guardian' AND a.active = 1 AND l.revoked_at IS NULL`, studentId);
+          if (!hasGuardianLink && !guardianEmail) {
+            bad('Aluno menor de 18 anos precisa ter responsável vinculado (ou informe o e-mail do responsável no convite).');
+          }
+        }
+      }
+    } else {
+      // Recuperação de senha (72h)
+      if (targetRole === 'admin' || targetRole === 'professor') {
+        const stf = await first(db, 'SELECT id, name FROM staff WHERE lower(email) = lower(?) AND active = 1', email);
+        if (!stf) throw new HttpError(404, 'Conta da equipe ativa não encontrada para este e-mail.');
+        staffId = stf.id;
+      } else {
+        const acc = await first(db, 'SELECT id, name FROM portal_accounts WHERE lower(email) = lower(?) AND active = 1', email);
+        if (!acc) throw new HttpError(404, 'Conta do portal ativa não encontrada para este e-mail.');
+        portalAccId = acc.id;
+      }
+    }
+
+    const token = inviteGenToken();
+    const tokenHash = await inviteHashToken(token);
+    const id = uuid();
+    const expiresAt = new Date(Date.now() + INVITE_TTL_MS).toISOString();
+    await db.batch([
+      db.prepare(`INSERT INTO access_invites (id, kind, target_role, email, name, student_id, guardian_name, guardian_email, staff_id, portal_account_id, token_hash, expires_at, created_by)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(id, kind, targetRole, email, name, studentId, guardianName, guardianEmail, staffId, portalAccId, tokenHash, expiresAt, me.id),
+      audit(db, 'invite_created', { actor: me.id, detail: { convite: id, tipo: kind, perfil: targetRole } })
+    ]);
+    const inviteLink = buildInviteLink(url, kind, targetRole, token);
+    const commExternal = !!(env.COMM_EMAIL_API_KEY || env.COMM_WHATSAPP_TOKEN);
+    return json({
+      invite: { id, kind, target_role: targetRole, email, name, student_id: studentId, expires_at: expiresAt, status: 'pendente' },
+      token,
+      invite_link: inviteLink,
+      expires_at: expiresAt,
+      external_delivery: { sent: false, configured: commExternal, mode: 'manual_copy' }
+    }, 201);
+  }
+
+  if ((m = path.match(/^\/api\/admin\/invites\/([0-9a-f-]{36})\/revoke$/)) && method === 'POST') {
+    await admin('invites_revoke');
+    if (!(await hasAccessInvites(db))) throw new HttpError(501, 'Módulo de convites ainda não disponível.');
+    const id = m[1];
+    const row = await first(db, 'SELECT * FROM access_invites WHERE id = ?', id);
+    if (!row) throw new HttpError(404, 'Convite não encontrado.');
+    if (row.used_at) throw new HttpError(409, 'Convite já utilizado não pode ser revogado.');
+    if (row.revoked_at) return json({ ok: true, status: 'revogado' });
+    const nowIso = new Date().toISOString();
+    await db.batch([
+      db.prepare('UPDATE access_invites SET revoked_at = ?, revoked_by = ? WHERE id = ? AND used_at IS NULL AND revoked_at IS NULL').bind(nowIso, me.id, id),
+      audit(db, 'invite_revoked', { actor: me.id, detail: { convite: id } })
+    ]);
+    return json({ ok: true, status: 'revogado', revoked_at: nowIso });
+  }
+
+  if ((m = path.match(/^\/api\/admin\/invites\/([0-9a-f-]{36})\/reissue$/)) && method === 'POST') {
+    await admin('invites_reissue');
+    if (!(await hasAccessInvites(db))) throw new HttpError(501, 'Módulo de convites ainda não disponível.');
+    const oldId = m[1];
+    const old = await first(db, 'SELECT * FROM access_invites WHERE id = ?', oldId);
+    if (!old) throw new HttpError(404, 'Convite original não encontrado.');
+    const token = inviteGenToken();
+    const tokenHash = await inviteHashToken(token);
+    const newId = uuid();
+    const nowIso = new Date().toISOString();
+    const expiresAt = new Date(Date.now() + INVITE_TTL_MS).toISOString();
+    await db.batch([
+      db.prepare('UPDATE access_invites SET revoked_at = ?, revoked_by = ? WHERE id = ? AND used_at IS NULL AND revoked_at IS NULL').bind(nowIso, me.id, oldId),
+      db.prepare(`INSERT INTO access_invites (id, kind, target_role, email, name, student_id, guardian_name, guardian_email, staff_id, portal_account_id, token_hash, expires_at, reissued_from_id, created_by)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(newId, old.kind, old.target_role, old.email, old.name, old.student_id, old.guardian_name, old.guardian_email, old.staff_id, old.portal_account_id, tokenHash, expiresAt, oldId, me.id),
+      audit(db, 'invite_reissued', { actor: me.id, detail: { anterior: oldId, novo: newId } })
+    ]);
+    const inviteLink = buildInviteLink(url, old.kind, old.target_role, token);
+    const commExternal = !!(env.COMM_EMAIL_API_KEY || env.COMM_WHATSAPP_TOKEN);
+    return json({
+      invite: { id: newId, kind: old.kind, target_role: old.target_role, email: old.email, name: old.name, student_id: old.student_id, expires_at: expiresAt, status: 'pendente' },
+      token,
+      invite_link: inviteLink,
+      expires_at: expiresAt,
+      external_delivery: { sent: false, configured: commExternal, mode: 'manual_copy' }
+    }, 201);
   }
 
   if (path === '/api/export/alunos.csv' && method === 'GET') {

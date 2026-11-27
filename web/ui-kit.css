@@ -1,0 +1,287 @@
+/* =====================================================================
+   TATAME — UI Kit Padronizado do Admin (Design System Reutilizável)
+   Identidade oficial:
+     - Fundo quase preto (#0A0A0B), superfícies grafite (#121214 / #18181B / #222226)
+     - Bordas finas e discretas (rgba(255,255,255,.08))
+     - Vermelho principal #E5383B e vermelho escuro #C8191F (zero azul antigo)
+     - Tipografia Plus Jakarta Sans, textos secundários azul-acinzentados (#94A3B8)
+     - Cantos moderados e densidade compacta
+   Prefixo exclusivo `.tk-*` para reutilização segura em qualquer módulo do Admin.
+   ===================================================================== */
+:root {
+  --tk-bg: #0A0A0B;
+  --tk-surface: #121214;
+  --tk-surface-2: #18181B;
+  --tk-surface-3: #222226;
+  --tk-border: rgba(255, 255, 255, .08);
+  --tk-border-strong: rgba(255, 255, 255, .15);
+  --tk-text: #F4F4F5;
+  --tk-text-sec: #94A3B8;
+  --tk-text-muted: #64748B;
+  --tk-red: #E5383B;
+  --tk-red-dark: #C8191F;
+  --tk-red-hover: #DC2228;
+  --tk-red-soft: rgba(229, 56, 59, .14);
+  --tk-red-line: rgba(229, 56, 59, .38);
+  --tk-good: #3CC08E;
+  --tk-good-soft: rgba(60, 192, 142, .14);
+  --tk-warn: #E8B44C;
+  --tk-warn-soft: rgba(232, 180, 76, .14);
+  --tk-bad: #FF5C6C;
+  --tk-bad-soft: rgba(255, 92, 108, .14);
+  --tk-r-sm: 6px;
+  --tk-r: 9px;
+  --tk-r-lg: 12px;
+  --tk-font: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+}
+
+/* ---------- Cartões e cabeçalhos compactos ---------- */
+.tk-card {
+  background: var(--tk-surface);
+  border: 1px solid var(--tk-border);
+  border-radius: var(--tk-r-lg);
+  padding: 14px 16px;
+  font-family: var(--tk-font);
+}
+.tk-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.tk-card-title {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 700;
+  letter-spacing: -.015em;
+  color: var(--tk-text);
+}
+.tk-sub {
+  font-size: 12.5px;
+  color: var(--tk-text-sec);
+  line-height: 1.4;
+}
+
+/* ---------- KPIs compactos ---------- */
+.tk-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.tk-kpi {
+  background: var(--tk-surface);
+  border: 1px solid var(--tk-border);
+  border-radius: var(--tk-r-lg);
+  padding: 11px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.tk-kpi-lbl {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--tk-text-sec);
+}
+.tk-kpi-val {
+  font-size: 22px;
+  font-weight: 800;
+  line-height: 1.15;
+  letter-spacing: -.025em;
+  font-variant-numeric: tabular-nums;
+  color: var(--tk-text);
+}
+.tk-kpi.accent .tk-kpi-val { color: var(--tk-red); }
+.tk-kpi.good .tk-kpi-val { color: var(--tk-good); }
+.tk-kpi.warn .tk-kpi-val { color: var(--tk-warn); }
+
+/* ---------- Botões padronizados ---------- */
+.tk-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 13px;
+  border-radius: var(--tk-r);
+  font-family: var(--tk-font);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1;
+  border: 1px solid transparent;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background .14s ease, border-color .14s ease, color .14s ease, opacity .14s ease;
+}
+.tk-btn:disabled { opacity: .52; cursor: not-allowed; }
+.tk-btn.sm { height: 30px; padding: 0 10px; font-size: 12px; border-radius: var(--tk-r-sm); }
+.tk-btn.primary { background: var(--tk-red-dark); color: #fff; border-color: rgba(255,255,255,.08); }
+.tk-btn.primary:hover:not(:disabled) { background: var(--tk-red-hover); }
+.tk-btn.secondary { background: var(--tk-surface-2); color: var(--tk-text); border-color: var(--tk-border-strong); }
+.tk-btn.secondary:hover:not(:disabled) { background: var(--tk-surface-3); border-color: rgba(255,255,255,.22); }
+.tk-btn.ghost { background: transparent; color: var(--tk-text-sec); border-color: var(--tk-border); }
+.tk-btn.ghost:hover:not(:disabled) { background: var(--tk-surface-2); color: var(--tk-text); }
+.tk-btn.danger { background: var(--tk-bad-soft); color: var(--tk-bad); border-color: rgba(255,92,108,.32); }
+.tk-btn.danger:hover:not(:disabled) { background: rgba(255,92,108,.22); }
+
+/* ---------- Inputs e campos compactos ---------- */
+.tk-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+.tk-field > span {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--tk-text-sec);
+}
+.tk-input, .tk-select {
+  width: 100%;
+  height: 38px;
+  padding: 0 11px;
+  border-radius: var(--tk-r);
+  background: var(--tk-surface-2);
+  border: 1px solid var(--tk-border-strong);
+  color: var(--tk-text);
+  font-family: var(--tk-font);
+  font-size: 13.5px;
+  transition: border-color .14s ease, box-shadow .14s ease;
+}
+.tk-input:focus, .tk-select:focus {
+  outline: none;
+  border-color: var(--tk-red);
+  box-shadow: 0 0 0 3px var(--tk-red-soft);
+}
+.tk-input::placeholder { color: var(--tk-text-muted); }
+
+/* ---------- Badges de status ---------- */
+.tk-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: .01em;
+  border: 1px solid var(--tk-border);
+  background: var(--tk-surface-2);
+  color: var(--tk-text-sec);
+  white-space: nowrap;
+}
+.tk-badge.pending { background: var(--tk-warn-soft); color: var(--tk-warn); border-color: rgba(232,180,76,.35); }
+.tk-badge.used { background: var(--tk-good-soft); color: var(--tk-good); border-color: rgba(60,192,142,.35); }
+.tk-badge.expired { background: rgba(148,163,184,.12); color: var(--tk-text-sec); border-color: rgba(148,163,184,.28); }
+.tk-badge.revoked { background: var(--tk-bad-soft); color: var(--tk-bad); border-color: rgba(255,92,108,.35); }
+.tk-badge.accent { background: var(--tk-red-soft); color: #FF7B7E; border-color: var(--tk-red-line); }
+
+/* ---------- Tabela compacta ---------- */
+.tk-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  border: 1px solid var(--tk-border);
+  border-radius: var(--tk-r-lg);
+  background: var(--tk-surface);
+}
+.tk-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.8px;
+  font-family: var(--tk-font);
+}
+.tk-table th, .tk-table td {
+  padding: 9px 11px;
+  text-align: left;
+  border-bottom: 1px solid var(--tk-border);
+  vertical-align: middle;
+}
+.tk-table th {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: .04em;
+  color: var(--tk-text-sec);
+  background: var(--tk-surface-2);
+  white-space: nowrap;
+}
+.tk-table tbody tr:last-child td { border-bottom: 0; }
+.tk-table tbody tr:hover { background: rgba(255, 255, 255, .02); }
+.tk-table .tk-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; flex-wrap: wrap; }
+
+/* ---------- Modal padronizado ---------- */
+.tk-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  background: rgba(5, 5, 7, .76);
+  backdrop-filter: blur(4px);
+  display: grid;
+  place-items: center;
+  padding: 16px;
+}
+.tk-modal {
+  width: 100%;
+  max-width: 500px;
+  max-height: min(90dvh, 720px);
+  overflow-y: auto;
+  background: var(--tk-surface);
+  border: 1px solid var(--tk-border-strong);
+  border-radius: var(--tk-r-lg);
+  padding: 18px;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, .6);
+}
+.tk-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-bottom: 12px;
+  margin-bottom: 14px;
+  border-bottom: 1px solid var(--tk-border);
+}
+.tk-modal-head h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 800;
+  letter-spacing: -.02em;
+}
+.tk-modal-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--tk-border);
+}
+
+/* ---------- Caixa de cópia manual de link ---------- */
+.tk-copy-box {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 10px;
+  border-radius: var(--tk-r);
+  background: var(--tk-surface-2);
+  border: 1px solid var(--tk-red-line);
+}
+.tk-copy-box code {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--tk-text);
+}
+
+@media (max-width: 780px) {
+  .tk-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .tk-input, .tk-select { font-size: 16px; height: 42px; }
+}

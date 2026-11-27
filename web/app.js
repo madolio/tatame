@@ -141,8 +141,8 @@ async function refresh() {
 // =====================================================================
 const TABS_MAIN = [['painel', 'Painel', 'home', false], ['alunos', 'Alunos', 'users', false], ['checkin', 'Check-in', 'check', false], ['aulas', 'Agenda', 'calendar', false], ['diario', 'Diário', 'edit', false], ['tecnicas', 'Técnicas', 'book', true]];
 // Gestão (só no desktop; no celular entram pelo "Mais"). Financeiro e Inteligência são exclusivos do administrador (data-admin: o shell é desenhado antes de o perfil ser conhecido).
-const TABS_MGMT = [['estoque', 'Estoque', 'box', true], ['graduacao', 'Graduação', 'medal', true], ['comunicacao', 'Comunicação', 'send', true], ['financeiro', 'Financeiro', 'money', true, true], ['inteligencia', 'Inteligência', 'list', true, true], ['ajustes', 'Ajustes', 'gear', true]];
-const MORE_ROUTES = ['tecnicas', 'estoque', 'produto', 'graduacao', 'grad-sistema', 'comunicacao', 'comunicado', 'financeiro', 'inteligencia', 'ajustes'];
+const TABS_MGMT = [['estoque', 'Estoque', 'box', true], ['graduacao', 'Graduação', 'medal', true], ['comunicacao', 'Comunicação', 'send', true], ['financeiro', 'Financeiro', 'money', true, true], ['inteligencia', 'Inteligência', 'list', true, true], ['convites', 'Convites', 'users', true, true], ['ajustes', 'Ajustes', 'gear', true]];
+const MORE_ROUTES = ['tecnicas', 'estoque', 'produto', 'graduacao', 'grad-sistema', 'comunicacao', 'comunicado', 'financeiro', 'inteligencia', 'convites', 'ajustes'];
 const route = () => (location.hash.replace('#', '') || 'painel').split('/');
 // Alunos tem subabas (CRM, decisão D2 em docs/crm.md), cada uma com o próprio endereço: #alunos, #interessados e #acompanhamento.
 // A barra inferior do celular tem 6 itens (Painel, Alunos, Check-in, Agenda, Diário e Mais); o resto entra pelo "Mais".
@@ -199,6 +199,7 @@ function openMoreMenu() {
     ${item('#comunicacao', 'send', 'Comunicação e automações', 'Comunicados segmentados, caixa interna e regras automáticas', r === 'comunicacao' || r === 'comunicado')}
     ${isAdmin() ? item('#financeiro', 'money', 'Financeiro', 'Planos, mensalidades, pagamentos, inadimplência e caixa', r === 'financeiro') : ''}
     ${isAdmin() ? item('#inteligencia', 'list', 'Dashboard gerencial', 'Indicadores executivos, retenção e relatórios', r === 'inteligencia') : ''}
+    ${isAdmin() ? item('#convites', 'users', 'Gestão de convites', 'Convites de entrada e recuperação de senha (72h)', r === 'convites') : ''}
     ${item('#ajustes', 'gear', 'Ajustes', 'Critérios, equipe, conta e exportação', r === 'ajustes')}
     <button type="button" class="more-item danger" data-act="logout"><span class="more-ic">${I('logout', 19)}</span><span class="grow"><b>Sair</b><small>Encerrar sessão neste aparelho</small></span></button>
   </div>`);
