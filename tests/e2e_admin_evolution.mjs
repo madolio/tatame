@@ -100,12 +100,12 @@ for (const WID of [1280, 360]) {
     assert.match(cc, /4\s*ativos/); assert.match(cc, /1 inadimplente/); assert.match(cc, /R\$\s*150,00/);
     assert.equal(await p.locator('.cc-actions button').count(), 3); assert.ok(await noHScroll(p)); await shot(p, `admin-painel-${WID}`);
   });
-  await step(`administrador (${WID}px): "Emitir convite" escolhe o aluno e abre a aba Portal da ficha`, async () => {
-    await p.click('[data-act=cc-invite]'); await p.fill('#cc-q', 'caio'); await p.waitForSelector('#cc-pick [data-act=cc-open-portal]');
-    assert.equal(await p.locator('#cc-pick [data-act=cc-open-portal]').count(), 1);
-    await p.click('#cc-pick [data-act=cc-open-portal]');
-    await p.waitForFunction(() => /#aluno\//.test(location.hash)); await p.waitForSelector('.tabs [data-id=portal].on');
-    assert.match(await txt(p, 'body'), /Acesso ao portal/);
+  await step(`administrador (${WID}px): "Emitir convite" abre a Gestão de Convites (72h) em modal do UI Kit`, async () => {
+    await p.click('[data-act=cc-invite]'); await p.waitForSelector('#tk-inv-modal .tk-modal');
+    const m = await txt(p, '#tk-inv-modal'); assert.match(m, /Novo convite de acesso/); assert.match(m, /E-mail de acesso/);
+    assert.equal(await p.locator('#sheet').count(), 0, 'o fluxo antigo (escolher aluno) não deve abrir para o administrador');
+    assert.ok(await noHScroll(p)); await shot(p, `admin-convite-modal-${WID}`);
+    await p.click('#tk-inv-modal [data-inv-close]'); await p.waitForSelector('#tk-inv-modal', { state: 'detached' });
   });
   await step(`administrador (${WID}px): atalhos "Novo aluno" e "Nova aula" abrem os formulários que já existem`, async () => {
     await p.goto('https://tatame.test/#painel'); await p.waitForSelector('.cc'); await p.click('.cc [data-act=student-new]');
@@ -124,6 +124,9 @@ for (const WID of [1280, 360]) {
     assert.match(t, /Check-ins confirmados\s*1/); assert.match(t, /Aguardando\s*1/); assert.match(t, /Recusados\s*1/);
     assert.match(t, /Só a confirmação da equipe cria a presença oficial/);
     assert.match(t, /Conta do próprio aluno/); assert.match(t, /Financeiro/); assert.ok(await noHScroll(p)); await shot(p, `admin-ficha-ana-${WID}`);
+    assert.equal(await p.locator('.f360 [data-inv-student]').count(), 1, 'botão de convite do aluno (Gestão de Convites) ausente na ficha do administrador');
+    await p.click('.f360 [data-inv-student]'); await p.waitForSelector('#tk-inv-modal .tk-modal');
+    assert.equal(await p.locator('#tk-inv-role').inputValue(), 'student'); await p.click('#tk-inv-modal [data-inv-close]');
   });
   await step(`administrador (${WID}px): ficha do filho mostra o vínculo familiar e o financeiro em atraso (somente leitura)`, async () => {
     await p.goto(`https://tatame.test/#aluno/${TEO}`); await p.waitForSelector('.f360');
@@ -155,8 +158,15 @@ for (const WID of [1280, 360]) {
     await q.waitForFunction(() => document.querySelector('#f360-portal .skeleton') === null);
     const body = await txt(q, 'body');
     assert.equal(await q.locator('#f360-fin').count(), 0); assert.equal(await q.locator('.tabs [data-id=financeiro]').count(), 0);
+    assert.equal(await q.locator('.f360 [data-inv-student]').count(), 0, 'a Gestão de Convites é só do administrador');
     assert.ok(!/R\$\s*150|Mensal Kids|Em atraso/.test(body), 'valores do financeiro vazaram para o professor');
     await shot(q, `prof-ficha-${WID}`);
+  });
+  await step(`professor (${WID}px): "Emitir convite" segue o fluxo da ficha (escolhe o aluno e abre a aba Portal), sem a Gestão de Convites`, async () => {
+    await q.goto('https://tatame.test/#painel'); await q.waitForSelector('.cc'); await q.click('[data-act=cc-invite]');
+    await q.fill('#cc-q', 'caio'); await q.waitForSelector('#cc-pick [data-act=cc-open-portal]');
+    assert.equal(await q.locator('#tk-inv-modal').count(), 0); await q.click('#cc-pick [data-act=cc-open-portal]');
+    await q.waitForFunction(() => /#aluno\//.test(location.hash)); await q.waitForSelector('.tabs [data-id=portal].on');
   });
   await step(`professor (${WID}px): o navegador NUNCA chamou /api/fin durante o Painel e a ficha`, async () => { assert.deepEqual(finCalls, []); });
   await t.ctx.close();

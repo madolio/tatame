@@ -64,7 +64,10 @@ async function ccLoad() {
 }
 
 // Atalho "Emitir convite": escolhe o aluno e abre a aba Portal da ficha, onde o convite nasce pelo fluxo normal.
+// Administrador: abre a Gestão de Convites (módulo convites.js, convite de entrada de 72 h). Sem o módulo, ou para o professor, cai no fluxo antigo:
+// escolhe o aluno e abre a aba Portal da ficha.
 ACT['cc-invite'] = () => {
+  if (isAdmin() && window.TatameConvites?.openQuickModal) return window.TatameConvites.openQuickModal({ mode: 'entry' });
   const w = sheet(`${sheetHead('Emitir convite do portal')}<p class="muted small" style="margin:0 0 10px">Escolha o aluno. O convite é emitido na aba Portal da ficha, pelo fluxo normal.</p>
     <input class="input" id="cc-q" type="search" placeholder="Buscar aluno" autocomplete="off" autofocus aria-label="Buscar aluno"><div class="list" id="cc-pick" style="margin-top:10px"></div>`);
   const draw = () => {
@@ -79,7 +82,8 @@ ACT['cc-open-portal'] = el => { closeSheet(); S.ui.nextTab = 'portal'; location.
 
 // ---------- Ficha 360° (aba "Visão 360°") ----------
 const F360 = { sid: null, portal: null, fin: null };
-const CHK = { pending: ['Aguardando', 'warn'], confirmed: ['Confirmado', 'good'], rejected: ['Recusado', 'bad'], cancelled: ['Cancelado', ''] };
+// Estados do check-in com as etiquetas do UI Kit (ui-kit.css): pendente / utilizado / revogado / expirado têm as mesmas cores dos convites.
+const CHK = { pending: ['Aguardando', 'pending'], confirmed: ['Confirmado', 'used'], rejected: ['Recusado', 'revoked'], cancelled: ['Cancelado', 'expired'] };
 
 function f360Load(sid) {
   F360.sid = sid; F360.portal = null; F360.fin = null;
@@ -148,9 +152,9 @@ function f360Section(s, detail) {
       <div class="f360-two"><div><div class="muted xs f360-h">Últimas presenças oficiais</div>
         ${lessons.length ? `<ul class="cc-list">${lessons.slice(0, 5).map(l => `<li><b class="small">${sd(l.date)}</b><span class="muted xs ellipsis">${esc(l.class_name || l.title || 'Aula')}</span></li>`).join('')}</ul>` : '<p class="muted xs">Ainda sem presença.</p>'}</div>
         <div><div class="muted xs f360-h">Últimos check-ins</div>
-        ${checkins.length ? `<ul class="cc-list">${checkins.slice(0, 5).map(c => `<li><b class="small">${sd(c.date)}</b><span class="muted xs ellipsis">${esc(c.name || 'Aula')}</span><span class="tag ${(CHK[c.status] || ['', ''])[1]}">${(CHK[c.status] || [c.status])[0]}</span></li>`).join('')}</ul>` : '<p class="muted xs">Nenhum pedido de check-in.</p>'}</div></div></article>
+        ${checkins.length ? `<ul class="cc-list">${checkins.slice(0, 5).map(c => `<li><b class="small">${sd(c.date)}</b><span class="muted xs ellipsis">${esc(c.name || 'Aula')}</span><span class="tk-badge ${(CHK[c.status] || ['', ''])[1]}">${(CHK[c.status] || [c.status])[0]}</span></li>`).join('')}</ul>` : '<p class="muted xs">Nenhum pedido de check-in.</p>'}</div></div></article>
 
-    <article class="card"><div class="row between"><h3 style="margin:0">Vínculos familiares</h3><button class="link-btn" data-act="detail-tab" data-id="portal">Portal</button></div>
+    <article class="card"><div class="row between"><h3 style="margin:0">Vínculos familiares</h3><span class="row" style="gap:8px">${isAdmin() ? (window.TatameConvites?.renderStudentActionButton(s) || '') : ''}<button class="link-btn" data-act="detail-tab" data-id="portal">Portal</button></span></div>
       <div id="f360-portal" style="margin-top:8px">${f360PortalHtml()}</div></article>
 
     ${adm ? `<article class="card"><div class="row between"><h3 style="margin:0">Financeiro</h3><button class="link-btn" data-act="detail-tab" data-id="financeiro">Abrir</button></div>

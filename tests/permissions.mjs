@@ -402,6 +402,13 @@ const T = [
   // FIN: visibilidade das mensalidades no Portal (só o administrador consulta e muda).
   ['GET', '/api/fin/portal-settings', null, [401, 403, 'ok']],
   ['PUT', '/api/fin/portal-settings', { enabled: false }, [401, 403, 'ok']],
+  // Gestão de convites e recuperação (016): só o administrador emite, lista, revoga e reemite; a validação e o consumo do link são públicos (o token é o segredo).
+  ['GET', '/api/admin/invites', null, [401, 403, 'ok']],
+  ['POST', '/api/admin/invites', { kind: 'entry', target_role: 'professor', email: 'novo.prof@x.test' }, [401, 403, 'ok']],
+  ['POST', '/api/admin/invites/00000000-0000-4000-8000-0000000000aa/revoke', {}, [401, 403, 404]],
+  ['POST', '/api/admin/invites/00000000-0000-4000-8000-0000000000aa/reissue', {}, [401, 403, 404]],
+  ['GET', '/api/invites/public/check', null, [404, 404, 404]],
+  ['POST', '/api/invites/public/consume', { token: 'curto' }, [400, 400, 400]],
   ['GET', '/api/fin/nada', null, [401, 403, 404]],
   ['GET', '/api/nao-existe', null, [401, 404, 404]]
 ];

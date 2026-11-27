@@ -50,6 +50,7 @@ export const RULES = {
     pass_hash: ifSet('pass_hash', "'anonimizado'"), pass_salt: ifSet('pass_salt', "'anonimizado'"), active: 'keep', created_by: 'keep', created_at: dayOnly('created_at'), activated_at: dayOnly('activated_at'), last_login_at: 'NULL' } },
   portal_links: { columns: { id: 'keep', account_id: 'keep', student_id: 'keep', relation: 'keep', created_by: 'keep', created_at: 'keep', revoked_by: 'keep', revoked_at: 'keep' } },
   portal_invites: { drop: true },
+  access_invites: { drop: true },   // 016: convites de entrada e recuperação (e-mail, nome, hash do token): descartada na cópia, como portal_invites e password_resets
   portal_sessions: { drop: true },
   // 006 (Diário de Aulas): texto livre escrito pela equipe (pode citar alunos): sempre substituído. Técnicas citadas são ids.
   lesson_journal: { columns: { lesson_id: 'keep', content: REDACTED, objective: ifSet('objective', REDACTED), guidance: ifSet('guidance', REDACTED), movements: "'[]'",
@@ -186,7 +187,7 @@ function sensitiveValues(db, tables) {
   grab('crm_leads', ['name', 'contact_name', 'phone', 'email', 'interest', 'source_detail', 'lost_reason'], ['name', 'contact_name']);
   // Portal (005): nome, e-mail e segredos da conta; códigos de convite e sessões (as duas tabelas são descartadas na cópia,
   // mas o valor original não pode reaparecer em outro lugar). Diário (006): textos livres e os movimentos (JSON de textos).
-  grab('portal_accounts', ['name', 'email', 'pass_hash', 'pass_salt'], ['name']); grab('portal_invites', ['code_hash']); grab('portal_sessions', ['token_hash']);
+  grab('portal_accounts', ['name', 'email', 'pass_hash', 'pass_salt'], ['name']); grab('portal_invites', ['code_hash']); grab('access_invites', ['token_hash', 'email', 'name', 'guardian_name', 'guardian_email'], ['name', 'guardian_name']); grab('portal_sessions', ['token_hash']);
   grab('lesson_journal', ['content', 'objective', 'guidance']);
   if (tables.includes('lesson_journal')) for (const r of db.prepare('SELECT movements FROM lesson_journal').all()) { try { (function walk(v) { if (typeof v === 'string') add(v, false); else if (v && typeof v === 'object') Object.values(v).forEach(walk); })(JSON.parse(r.movements)); } catch { add(r.movements, false); } }
   grab('notices', ['title', 'body']);   // mural de avisos (011): título e texto livres

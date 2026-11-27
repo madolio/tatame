@@ -76,7 +76,7 @@ try {
   const stm = []; let cur = [];
   for (const line of sql.split(/\r?\n/)) { if (/^\s*--/.test(line)) continue; cur.push(line); if (/;\s*$/.test(line)) { stm.push(cur.join('\n').trim()); cur = []; } }
   let row = null; for (const s of stm) { if (/^select/i.test(s)) row = db.prepare(s).get(); else db.exec(s); }
-  add('Fumaça', row && row.ok === 1 ? 'ok' : 'erro', row && row.ok === 1 ? 'financeiro_d1_smoke.sql executa sobre a cadeia 000..015 aplicada em SQLite local com ok = 1 (o que falta provar é o motor do D1)' : 'financeiro_d1_smoke.sql não terminou com ok = 1');
+  add('Fumaça', row && row.ok === 1 ? 'ok' : 'erro', row && row.ok === 1 ? `financeiro_d1_smoke.sql executa sobre a cadeia 000..${files.at(-1).slice(0, 3)} aplicada em SQLite local com ok = 1 (o que falta provar é o motor do D1)` : 'financeiro_d1_smoke.sql não terminou com ok = 1');
   db.close();
 } catch (e) { add('Fumaça', 'erro', 'a fumaça falhou sobre a cadeia local: ' + e.message); }
 

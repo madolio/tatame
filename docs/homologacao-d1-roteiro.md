@@ -196,3 +196,12 @@ Só com F3.5 aprovada. Em `https://tatame-homolog.pages.dev`, com a academia cri
 
 Não toca `tatame-db` (produção), `tatame-staging` nem `tatame-preview`; não usa `--remote` fora do wrapper; não configura segredo; não envia
 mensagem externa; não cria domínio; não faz push; não restaura backup com dados reais.
+
+## 8. Atualização: a cadeia passou a ter a migração 016 (Gestão de Convites)
+
+O código da branch `feat/admin-evolution` inclui `db/migrations/016_convites_acesso.sql` (tabela `access_invites`, aditiva, com reversão). O banco
+`tatame-restore-test` foi migrado só até a **015** na F2 (schema `5f1f3945f8a0a1d5…`, igual ao esperado daquela cadeia). Com a 016 o schema esperado muda
+(`node tools/homologacao-preflight.mjs` mostra o valor novo). O ambiente publicado `tatame-homolog` continua com o commit `7fb4b25` e **não foi alterado**.
+
+Para homologar a Gestão de Convites em D1 real, seria preciso, com autorização própria (fase B): `node tools\db.mjs migrate --env restore-test` (aplica só a 016) e `check`.
+Sem isso, as rotas `/api/admin/invites` respondem 501 nesse banco. Nada disso foi executado.
