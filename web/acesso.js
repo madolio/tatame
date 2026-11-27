@@ -43,7 +43,7 @@
     $('#root').innerHTML = `<div class="ax-page"><div class="ax-shell">
       <header class="ax-topbar">
         <a class="ax-brand" href="#acesso" data-ax="home">
-          ${belt('preta', 4)}
+          <span class="mark" aria-hidden="true">T</span>
           <span class="ax-brand-text"><b>Tatame</b><span>${esc(S.academy || 'Gestão de academias')}</span></span>
         </a>
         <a class="ax-portal-link" href="/aluno/">Portal do Aluno ${axIco('external', 14)}</a>

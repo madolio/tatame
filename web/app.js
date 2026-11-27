@@ -130,77 +130,11 @@ async function refresh() {
 }
 
 // =====================================================================
-// Login e configuração inicial
+// Login, primeiro acesso, convite e recuperação
 // =====================================================================
-const pwField = (name, label, ac, min = 8) => `<label class="field"><span>${label}</span><div class="input-wrap">
-    <input class="input" name="${name}" type="password" autocomplete="${ac}" minlength="${min}" required>
-    <button type="button" class="peek" data-act="peek" aria-label="Mostrar senha">Mostrar</button></div></label>`;
-const authBrand = sub => `<div class="auth-top"><div class="auth-brand"><span class="mark" aria-hidden="true">T</span><div><b>Tatame</b><small>${esc(sub)}</small></div></div></div>`;
-
-function renderLogin(msg = '', setup = false) {
-  $('#root').innerHTML = `<div class="auth">${authBrand(setup ? 'Configuração da academia' : S.academy || 'Gestão da academia de jiu-jitsu')}
-    <div class="auth-box"><div class="auth-head"><h1>${setup ? 'Configure sua <em>academia.</em>' : 'Painel da <em>equipe.</em>'}</h1>
-      <p>${setup ? 'Primeiro acesso: crie a conta do administrador.' : 'Entre com seu e-mail e senha de professor ou administrador.'}</p></div>
-    <form id="auth" class="stack" novalidate>
-      ${setup ? `${S.setupCode ? '<label class="field"><span>Código de ativação</span><input class="input" name="setup_code" autocomplete="off" required style="text-transform:uppercase;letter-spacing:.08em"></label>' : ''}
-        <label class="field"><span>Nome da academia</span><input class="input" name="academy_name" maxlength="80" required autofocus></label>
-        <label class="field"><span>Seu nome</span><input class="input" name="name" autocomplete="name" maxlength="80" required></label>` : ''}
-      <label class="field"><span>E-mail</span><input class="input" name="email" type="email" autocomplete="email" required ${setup ? '' : 'autofocus'}></label>
-      ${pwField('password', 'Senha', setup ? 'new-password' : 'current-password', setup ? 10 : 8)}
-      <div class="err" id="auth-err" role="alert">${esc(msg)}</div>
-      <button class="btn block" type="submit">${setup ? 'Criar academia' : 'Entrar'}</button>
-    </form>
-    ${setup ? '' : '<p class="muted xs" style="text-align:center;margin-top:18px">Esqueceu a senha? Peça ao administrador da academia para redefinir.</p><button type="button" class="btn ghost sm block" id="to-reset">Tenho um código de recuperação</button>'}
-    </div><p class="auth-foot">Tatame · Acesso restrito à equipe da academia.</p></div>`;
-  if (!setup) $('#to-reset').onclick = () => renderReset();
-  $('#auth').onsubmit = async e => {
-    e.preventDefault();
-    const b = formObj(e.target), err = $('#auth-err'); err.textContent = '';
-    if (setup && String(b.academy_name).trim().length < 2) return err.textContent = 'Informe o nome da academia.';
-    if (setup && String(b.name).trim().length < 2) return err.textContent = 'Informe seu nome.';
-    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(b.email).trim())) return err.textContent = 'Informe um e-mail válido.';
-    // Login: senhas antigas (8–9) continuam valendo. Senha nova (setup): política atual, conferida de verdade no servidor.
-    if (String(b.password).length < (setup ? 10 : 8)) return err.textContent = `A senha precisa ter pelo menos ${setup ? 10 : 8} caracteres.`;
-    const btn = e.target.querySelector('button'); btn.classList.add('loading');
-    try {
-      await api('POST', setup ? '/api/setup' : '/api/login', b);
-      await start();
-    } catch (ex) { err.textContent = ex.message; }
-    finally { btn.classList.remove('loading'); }
-  };
-}
-
-// Recuperação de senha com código entregue pelo operador (ver tools/reset-code.mjs). A validação é toda do servidor.
-function renderReset(msg = '') {
-  $('#root').innerHTML = `<div class="auth">${authBrand(S.academy || 'Recuperar acesso')}
-    <div class="auth-box"><div class="auth-head"><h1>Recuperar <em>acesso.</em></h1>
-      <p>Digite seu e-mail, o código de uso único (30 min) e escolha uma nova senha.</p></div>
-    <form id="reset" class="stack" novalidate>
-      <label class="field"><span>E-mail</span><input class="input" name="email" type="email" autocomplete="email" required autofocus></label>
-      <label class="field"><span>Código de recuperação</span><input class="input" name="code" autocomplete="off" autocapitalize="characters" spellcheck="false" required style="text-transform:uppercase;letter-spacing:.08em"></label>
-      ${pwField('password', 'Nova senha', 'new-password', 10)}
-      ${pwField('password_confirm', 'Repita a nova senha', 'new-password', 10)}
-      <div class="err" id="reset-err" role="alert">${esc(msg)}</div>
-      <button class="btn block" type="submit">Redefinir senha</button>
-    </form>
-    <button type="button" class="btn ghost sm block" id="to-login" style="margin-top:16px">Voltar para o login</button>
-    </div><p class="auth-foot">Tatame · Recuperação de conta administrativa.</p></div>`;
-  $('#to-login').onclick = () => renderLogin();
-  $('#reset').onsubmit = async e => {
-    e.preventDefault();
-    const b = formObj(e.target), err = $('#reset-err'); err.textContent = '';
-    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(b.email).trim())) return err.textContent = 'Informe um e-mail válido.';
-    if (!String(b.code).trim()) return err.textContent = 'Informe o código de recuperação.';
-    if (String(b.password).length < 10) return err.textContent = 'A senha precisa ter pelo menos 10 caracteres.';
-    if (b.password !== b.password_confirm) return err.textContent = 'As senhas não conferem.';
-    const btn = e.target.querySelector('button'); btn.classList.add('loading');
-    try {
-      await api('POST', '/api/reset', b);
-      renderLogin('Senha redefinida. Entre com a nova senha.');
-    } catch (ex) { err.textContent = ex.message; }
-    finally { btn.classList.remove('loading'); }
-  };
-}
+// Uma só implementação: web/acesso.js (carregado logo depois deste arquivo) define window.renderLogin e window.renderReset.
+// As chamadas abaixo (init, 401 e sair) resolvem para elas em tempo de execução; o init só avança depois de um fetch, quando o
+// acesso.js já foi carregado. Não existe mais uma segunda tela de login neste arquivo.
 
 // =====================================================================
 // Shell
@@ -1264,7 +1198,6 @@ async function inactivateStudent(id) {
 const ACT = {
   'close-sheet': () => closeSheet(),
   'more-menu': () => openMoreMenu(),
-  peek: el => { const i = el.parentElement.querySelector('input'); const show = i.type === 'password'; i.type = show ? 'text' : 'password'; el.textContent = show ? 'Ocultar' : 'Mostrar'; el.setAttribute('aria-label', show ? 'Ocultar senha' : 'Mostrar senha'); },
   reload: () => location.reload(),
   'filter-ready': () => { S.ui.stuFilter = 'aptos'; },
   'filter-risk': () => { S.ui.stuFilter = 'risco'; },

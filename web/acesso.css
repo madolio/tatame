@@ -61,13 +61,14 @@
   min-width: 0;
 }
 
+/* Selo T da identidade Tatame (o mesmo do shell da equipe e do Portal); título da marca no mesmo peso da identidade aprovada. */
+.ax-brand .mark { width: 40px; height: 40px; border-radius: 11px; font-size: 20px; flex: none; }
 .ax-brand-text b {
   font-family: var(--display);
-  font-stretch: 78%;
-  font-size: 21px;
-  font-weight: 700;
-  line-height: 1;
-  letter-spacing: -.01em;
+  font-size: 20px;
+  font-weight: 800;
+  line-height: 1.05;
+  letter-spacing: -.02em;
 }
 
 .ax-brand-text span {
