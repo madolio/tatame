@@ -90,6 +90,10 @@ const evReg1 = (await call(admin, 'POST', `/api/events/${evPub.id}/registrations
 const evRegW = (await call(admin, 'POST', `/api/events/${evPub.id}/registrations`, { student_id: stuProf.id, category_id: evCat.id, allow_waitlist: true })).body.registration;
 const evResAdmin = (await call(admin, 'POST', `/api/events/${evPub.id}/results`, { registration_id: evReg1.id, outcome: 'podium', placement: 1 })).body.result;
 const evCancel = (await call(admin, 'POST', '/api/events', { name: 'Copa Cancelar', modality: 'Jiu-jitsu (Gi)', event_date: ago(-25), start_time: '10:00' })).body.event;
+// Comunicação e automações (014): comunicado enviado à equipe, um agendado pelo administrador (professor não cancela o de outro autor) e caixa de entrada.
+const commCamp = (await call(admin, 'POST', '/api/comm/campaigns', { title: 'Comunicado Equipe Matriz', body: 'Reunião geral.', category: 'equipe', audience_type: 'staff' })).body.campaign;
+const commSchedAdmin = (await call(admin, 'POST', '/api/comm/campaigns', { title: 'Agendado Admin', body: 'Lembrete programado.', audience_type: 'individual', segment: { student_ids: [stu.id] }, scheduled_for: `${ago(-5)}T10:00` })).body.campaign;
+const commStaffDelivId = (await call(prof, 'GET', '/api/comm/inbox')).body.items[0].id;
 
 // ---------- tabela ----------
 // esperado: 'ok' = 2xx; número = status exato. Ordem: anônimo, professor, administrador.
@@ -180,6 +184,8 @@ const T = [
   ['POST', `/api/portal/students/${stu.id}/events/${evPub.id}/register`, {}, [401, 401, 401]],
   ['POST', `/api/portal/students/${stu.id}/events/00000000-0000-4000-8000-000000000000/cancel`, {}, [401, 401, 401]],
   ['GET', `/api/portal/students/${stu.id}/evolution`, null, [401, 401, 401]],
+  ['GET', '/api/portal/messages', null, [401, 401, 401]],
+  ['POST', '/api/portal/messages/00000000-0000-4000-8000-000000000000/read', {}, [401, 401, 401]],
   // Diário de Aulas (equipe). Escrever: professor da aula, quem a registrou ou admin (a aula da matriz foi registrada pelo admin).
   ['GET', '/api/journal', null, [401, 'ok', 'ok']],
   ['GET', `/api/lessons/${lessonJournal.id}/journal`, null, [401, 'ok', 'ok']],
@@ -327,6 +333,23 @@ const T = [
   ['DELETE', `/api/events/${evPub.id}/results/${evResAdmin.id}`, null, [401, 403, 'ok']],
   ['POST', `/api/events/${evPub.id}/registrations/${evReg1.id}/cancel`, {}, [401, 'ok', 'skip']],
   ['POST', `/api/events/${evPub.id}/registrations/${evRegW.id}/promote`, {}, [401, 'skip', 'ok']],
+  // Comunicação e automações (014)
+  ['GET', `/api/students/${stu.id}/communications`, null, [401, 'ok', 'ok']],
+  ['GET', '/api/comm/overview', null, [401, 'ok', 'ok']],
+  ['POST', '/api/comm/segment-preview', { audience_type: 'students', segment: { student_status: 'ativo' } }, [401, 'ok', 'ok']],
+  ['GET', '/api/comm/campaigns', null, [401, 'ok', 'ok']],
+  ['POST', '/api/comm/campaigns', { title: 'Comunicado Matriz', body: 'Texto do comunicado.', audience_type: 'individual', segment: { student_ids: [stu.id] } }, [401, 'ok', 'ok']],
+  ['GET', `/api/comm/campaigns/${commCamp.id}`, null, [401, 'ok', 'ok']],
+  ['POST', `/api/comm/campaigns/${commSchedAdmin.id}/cancel`, { reason: 'Cancelado na matriz' }, [401, 403, 'ok']],
+  ['POST', '/api/comm/deliveries/00000000-0000-4000-8000-000000000000/retry', {}, [401, 403, 404]],
+  ['GET', '/api/comm/inbox', null, [401, 'ok', 'ok']],
+  ['POST', `/api/comm/inbox/${commStaffDelivId}/read`, {}, [401, 'ok', 404]],
+  ['GET', '/api/comm/automations', null, [401, 'ok', 'ok']],
+  ['PUT', '/api/comm/automations/c0a00000-0000-4000-8000-000000000001', { enabled: true }, [401, 403, 'ok']],
+  ['POST', '/api/comm/automations/run', { dry_run: true }, [401, 403, 'ok']],
+  ['POST', '/api/comm/process-due', {}, [401, 'ok', 'ok']],
+  ['GET', '/api/comm/providers', null, [401, 'ok', 'ok']],
+  ['PUT', '/api/comm/providers/email', { provider: 'none', enabled: false }, [401, 403, 'ok']],
   ['GET', '/api/grad/nada', null, [401, 404, 404]],
   ['GET', '/api/nao-existe', null, [401, 404, 404]]
 ];

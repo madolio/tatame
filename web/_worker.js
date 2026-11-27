@@ -323,12 +323,20 @@ const EVENT_STATUSES = ['draft', 'published', 'closed', 'cancelled'];
 const EVENT_OUTCOMES = ['podium', 'participated', 'disqualified', 'walkover'];
 const EVENT_EDIT_FIELDS = ['name', 'kind', 'description', 'modality', 'location', 'event_date', 'start_time', 'end_time', 'responsible_id', 'max_participants'];
 const EVENT_CAT_FIELDS = ['name', 'modality', 'belt_filter', 'grad_system_id', 'min_age', 'max_age', 'min_weight_kg', 'max_weight_kg', 'sex', 'max_participants', 'position'];
+const COMM_KINDS = ['geral', 'segmentado', 'individual', 'agendado', 'automacao'];
+const COMM_CATEGORIES = ['aviso', 'aula', 'frequencia', 'retencao', 'evento', 'horario', 'financeiro', 'boas_vindas', 'aniversario', 'equipe', 'geral'];
+const COMM_CHANNELS = ['internal', 'email', 'whatsapp'];
+const COMM_PROVIDERS = ['tatame', 'none', 'resend', 'smtp_relay', 'whatsapp_cloud', 'webhook_https'];
+const COMM_AUDIENCES = ['students', 'guardians', 'students_and_guardians', 'staff', 'individual'];
+const COMM_TRIGGERS = ['proxima_aula', 'faltas_consecutivas', 'sem_frequencia', 'evento_lembrete', 'mudanca_horario', 'mensalidade_vencida', 'boas_vindas', 'aniversario'];
+const COMM_AUTO_FIELDS = ['enabled', 'channels', 'audience_type', 'threshold_days', 'threshold_count', 'cooldown_days', 'daily_limit', 'log_crm', 'create_crm_task', 'template_title', 'template_body'];
 const DENY_ACTIONS = ['student_delete', 'student_graduation_fix', 'promotion_undo', 'lesson_update', 'lesson_delete', 'class_delete',
   'technique_create', 'technique_update', 'technique_delete', 'rules_update', 'settings_update', 'staff_create', 'staff_update', 'students_export',
   'lesson_cancel', 'agenda_holiday', 'portal_link_revoke', 'portal_account_revoke', 'journal_save', 'checkin_decide', 'crm_lead_delete', 'crm_interaction_update', 'crm_interaction_delete',
   'crm_task_update', 'crm_task_delete', 'crm_task_done', 'crm_reports', 'crm_reports_export', 'stock_admin', 'stock_adjust',
   'grad_admin', 'grad_correct', 'grad_evaluation_annul', 'notice_update', 'notice_delete',
-  'event_cancel', 'event_reopen', 'event_category_delete', 'event_result_delete'];
+  'event_cancel', 'event_reopen', 'event_category_delete', 'event_result_delete',
+  'comm_provider_update', 'comm_automation_update', 'comm_automation_run', 'comm_campaign_cancel', 'comm_delivery_retry'];
 const TARGET_ID = { staff: AUD_ID, student: AUD_ID, lesson: AUD_ID, promotion: AUD_ID, class: AUD_ID, technique: v => typeof v === 'string' && /^\d{1,10}$/.test(v),
   rules: v => v === null, settings: AUD_ONE('academy_name', 'risk_days'), export: AUD_ONE('alunos.csv', 'crm_relatorio.csv') };
 const PROMO = { aluno: AUD_ID, tipo: AUD_ONE('grau', 'faixa'), de_faixa: AUD_ONE(...BELTS), de_graus: AUD_INT(0, 6), para_faixa: AUD_ONE(...BELTS), para_graus: AUD_INT(0, 6) };
@@ -487,7 +495,16 @@ const AUDIT_EVENTS = {
   event_registration_cancelled: { target: ['student'], outcomes: ['ok'], detail: { evento: AUD_ID, inscricao: AUD_ID, de: AUD_ONE('registered', 'waitlist') } },
   event_checkin_updated: { target: ['student'], outcomes: ['ok'], detail: { evento: AUD_ID, inscricao: AUD_ID, presente: AUD_BOOL } },
   event_result_recorded: { target: ['student'], outcomes: ['ok'], detail: { evento: AUD_ID, categoria: AUD_NULL(AUD_ID), inscricao: AUD_ID, resultado: AUD_ID, tipo: AUD_ONE(...EVENT_OUTCOMES), colocacao: AUD_NULL(AUD_INT(1, 3)) } },
-  event_result_deleted: { target: ['student'], outcomes: ['ok'], detail: { evento: AUD_ID, resultado: AUD_ID } }
+  event_result_deleted: { target: ['student'], outcomes: ['ok'], detail: { evento: AUD_ID, resultado: AUD_ID } },
+  // ----- Central de Comunicação e Automações (migração 014). Só ids, domínios fechados e contagens: nunca textos, nomes, e-mails ou telefones. -----
+  comm_campaign_created: { target: [null], outcomes: ['ok'], anon: true, detail: { campanha: AUD_ID, tipo: AUD_ONE(...COMM_KINDS), categoria: AUD_ONE(...COMM_CATEGORIES), publico: AUD_ONE(...COMM_AUDIENCES), canais: AUD_LIST(AUD_ONE(...COMM_CHANNELS), 3), agendada: AUD_BOOL, destinatarios: AUD_INT(0, 5000) } },
+  comm_campaign_dispatched: { target: [null], outcomes: ['ok'], anon: true, detail: { campanha: AUD_ID, enviados: AUD_INT(0, 5000), falhas: AUD_INT(0, 5000), bloqueados: AUD_INT(0, 5000) } },
+  comm_campaign_cancelled: { target: [null], outcomes: ['ok'], detail: { campanha: AUD_ID } },
+  comm_delivery_retried: { target: [null], outcomes: ['ok'], detail: { entrega: AUD_ID, canal: AUD_ONE(...COMM_CHANNELS), enviado: AUD_BOOL } },
+  comm_provider_updated: { target: [null], outcomes: ['ok'], detail: { canal: AUD_ONE('email', 'whatsapp'), provedor: AUD_ONE(...COMM_PROVIDERS), ativo: AUD_BOOL } },
+  comm_automation_updated: { target: [null], outcomes: ['ok'], detail: { regra: AUD_ID, gatilho: AUD_ONE(...COMM_TRIGGERS), campos: AUD_LIST(AUD_ONE(...COMM_AUTO_FIELDS), COMM_AUTO_FIELDS.length) } },
+  comm_automation_ran: { target: [null], outcomes: ['ok'], anon: true, detail: { execucao: AUD_ID, gatilho: AUD_ONE(...COMM_TRIGGERS, 'agendamento'), enviados: AUD_INT(0, 5000), ignorados: AUD_INT(0, 5000), falhas: AUD_INT(0, 5000) } },
+  comm_message_read: { target: [null], outcomes: ['ok'], anon: true, detail: { entrega: AUD_ID, perfil: AUD_ONE('staff', 'portal') } }
 };
 // Valores da linha, já conferidos. target = [tipo, id] ou null. targetSql: id do alvo calculado no banco (técnica recém-criada).
 function auditValues(event, { actor = null, target = null, outcome = 'ok', detail = null } = {}, targetSql = false) {
@@ -1073,6 +1090,16 @@ async function portalRoute(req, db, path, method, body, ctx) {
     const sid = me.students.some(s => s.id === m[1]) ? m[1] : null;
     if (!sid) throw new HttpError(404, 'Aluno não encontrado.');
     return json(await portalEvolutionView(db, sid));
+  }
+
+  // ----- Caixa de mensagens internas no Portal (migração 014; projeção fechada para conta/alunos vinculados) -----
+  if (path === '/api/portal/messages' && method === 'GET') {
+    if (!(await hasComm(db))) throw new HttpError(501, 'A central de mensagens ainda não está disponível nesta academia.');
+    return json(await portalMessagesView(db, me));
+  }
+  if ((m = path.match(/^\/api\/portal\/messages\/([0-9a-f-]{36})\/read$/)) && method === 'POST') {
+    if (!(await hasComm(db))) throw new HttpError(501, 'A central de mensagens ainda não está disponível nesta academia.');
+    return json(await portalMarkMessageRead(db, me, m[1]));
   }
 
   throw new HttpError(404, 'Rota não encontrada.');
@@ -2827,6 +2854,1438 @@ async function hasEvents(db) {
   if (r) eventsSeen.add(db);
   return !!r;
 }
+
+// =====================================================================
+// Central de Comunicação e Automações (migração 014)
+// =====================================================================
+const commSeen = new WeakSet();
+async function hasComm(db) {
+  if (commSeen.has(db)) return true;
+  const r = await first(db, "SELECT 1 x FROM sqlite_master WHERE type = 'table' AND name = 'comm_campaigns'");
+  if (r) commSeen.add(db);
+  return !!r;
+}
+const finSeen = new WeakSet();
+async function hasFinanceiro(db) {
+  if (finSeen.has(db)) return true;
+  const r = await first(db, "SELECT 1 x FROM sqlite_master WHERE type = 'table' AND name = 'fin_charges'");
+  if (r) finSeen.add(db);
+  return !!r;
+}
+
+const COMM_RECIPIENTS_MAX = 500, COMM_MASS_CONFIRM_THRESHOLD = 25, COMM_RETRY_MAX = 5;
+const COMM_WD_NAMES = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
+const COMM_MOD_NAMES = { gi: 'Kimono', nogi: 'Sem kimono', livre: 'Treino livre' };
+
+function commLocalNowParts() {
+  return Object.fromEntries(new Intl.DateTimeFormat('en-CA', {
+    timeZone: TZ, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit'
+  }).formatToParts(new Date()).map(x => [x.type, x.value]));
+}
+function commParseScheduledLocal(raw) {
+  if (!raw) return null;
+  const s = String(raw).trim();
+  const m = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})$/.exec(s);
+  if (!m || !isDate(m[1]) || !isTime(m[2])) bad('Informe data e horário válidos para o agendamento (AAAA-MM-DDTHH:MM).');
+  const ms = Date.parse(`${m[1]}T${m[2]}:00.000-03:00`);
+  if (isNaN(ms)) bad('Data/horário de agendamento inválidos.');
+  if (ms <= Date.now() - 30e3) bad('O horário agendado precisa estar no futuro.');
+  if (ms > Date.now() + 366 * 864e5) bad('Agende para no máximo 1 ano à frente.');
+  return { local: s, utc: new Date(ms).toISOString() };
+}
+
+function commNormalizePhone(phone) {
+  if (!phone) return null;
+  const d = String(phone).replace(/\D+/g, '');
+  if (d.length < 10 || d.length > 15) return null;
+  return d.length <= 11 && !d.startsWith('55') ? '55' + d : d;
+}
+
+function commRenderTemplate(tpl, vars = {}) {
+  let out = String(tpl || '');
+  const map = {
+    aluno: vars.aluno || 'aluno(a)',
+    responsavel: vars.responsavel || vars.aluno || 'responsável',
+    destinatario: vars.destinatario || vars.aluno || 'você',
+    academia: vars.academia || 'Academia',
+    turma: vars.turma || 'sua turma',
+    horario: vars.horario || '',
+    evento: vars.evento || 'evento',
+    data: vars.data || '',
+    dias: vars.dias != null ? String(vars.dias) : '',
+    faltas: vars.faltas != null ? String(vars.faltas) : ''
+  };
+  for (const [k, v] of Object.entries(map)) {
+    out = out.split(`{${k}}`).join(String(v));
+  }
+  return out.trim();
+}
+
+function commProviderSecretPresent(env, channel, provider) {
+  if (!env || provider === 'none') return false;
+  if (provider === 'tatame') return true;
+  if (provider === 'webhook_https') return !!(env.COMM_WEBHOOK_SECRET && String(env.COMM_WEBHOOK_SECRET).trim());
+  if (channel === 'email') return !!(env.COMM_EMAIL_API_KEY && String(env.COMM_EMAIL_API_KEY).trim());
+  if (channel === 'whatsapp') return !!(env.COMM_WHATSAPP_TOKEN && String(env.COMM_WHATSAPP_TOKEN).trim());
+  return false;
+}
+
+function commProviderReady(env, row) {
+  if (!row || !row.enabled) return false;
+  if (row.channel === 'internal') return row.provider === 'tatame';
+  if (row.provider === 'none') return false;
+  if (!commProviderSecretPresent(env, row.channel, row.provider)) return false;
+  if (row.provider === 'resend') return !!row.sender_id;
+  if (row.provider === 'smtp_relay') return !!(row.endpoint_url && row.sender_id);
+  if (row.provider === 'whatsapp_cloud') return !!row.sender_id;
+  if (row.provider === 'webhook_https') return !!row.endpoint_url;
+  return false;
+}
+
+async function commGetProvidersMap(db, env) {
+  const rows = await all(db, 'SELECT * FROM comm_providers ORDER BY CASE channel WHEN \'internal\' THEN 0 WHEN \'email\' THEN 1 ELSE 2 END');
+  const map = new Map();
+  for (const r of rows) {
+    map.set(r.channel, {
+      channel: r.channel,
+      provider: r.provider,
+      enabled: r.enabled === 1,
+      endpoint_url: r.endpoint_url || null,
+      sender_id: r.sender_id || null,
+      sender_name: r.sender_name || null,
+      secret_configured: commProviderSecretPresent(env, r.channel, r.provider),
+      ready: commProviderReady(env, r),
+      updated_at: r.updated_at
+    });
+  }
+  if (!map.has('internal')) map.set('internal', { channel: 'internal', provider: 'tatame', enabled: true, endpoint_url: null, sender_id: null, sender_name: null, secret_configured: true, ready: true, updated_at: null });
+  if (!map.has('email')) map.set('email', { channel: 'email', provider: 'none', enabled: false, endpoint_url: null, sender_id: null, sender_name: null, secret_configured: false, ready: false, updated_at: null });
+  if (!map.has('whatsapp')) map.set('whatsapp', { channel: 'whatsapp', provider: 'none', enabled: false, endpoint_url: null, sender_id: null, sender_name: null, secret_configured: false, ready: false, updated_at: null });
+  return map;
+}
+
+async function commProvidersView(db, env) {
+  const map = await commGetProvidersMap(db, env);
+  return {
+    providers: [...map.values()],
+    env_bindings: {
+      email_api_key: !!(env && env.COMM_EMAIL_API_KEY && String(env.COMM_EMAIL_API_KEY).trim()),
+      whatsapp_token: !!(env && env.COMM_WHATSAPP_TOKEN && String(env.COMM_WHATSAPP_TOKEN).trim()),
+      webhook_secret: !!(env && env.COMM_WEBHOOK_SECRET && String(env.COMM_WEBHOOK_SECRET).trim())
+    }
+  };
+}
+
+async function commUpdateProvider(db, env, me, channel, b) {
+  const allowedProviders = channel === 'email' ? ['none', 'resend', 'smtp_relay', 'webhook_https'] : ['none', 'whatsapp_cloud', 'webhook_https'];
+  const provider = oneOf(b.provider, allowedProviders, 'Provedor', 'none');
+  const enabled = provider === 'none' ? 0 : flag(b.enabled, 'Ativo', 0);
+  let endpoint_url = str(b.endpoint_url, { min: 8, max: 300, field: 'URL do endpoint' });
+  if (endpoint_url && !/^https:\/\/[^\s]+$/i.test(endpoint_url)) bad('O endpoint do provedor deve usar HTTPS (https://...).');
+  const sender_id = str(b.sender_id, { min: 2, max: 120, field: channel === 'email' ? 'E-mail remetente' : 'Identificador do remetente' });
+  if (channel === 'email' && sender_id && provider !== 'webhook_https' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(sender_id)) bad('Informe um e-mail remetente válido.');
+  const sender_name = str(b.sender_name, { min: 2, max: 80, field: 'Nome do remetente' });
+  if (enabled === 1) {
+    if ((provider === 'smtp_relay' || provider === 'webhook_https') && !endpoint_url) bad('Informe o endpoint HTTPS para ativar este provedor.');
+    if ((provider === 'resend' || provider === 'smtp_relay' || provider === 'whatsapp_cloud') && !sender_id) bad('Informe o remetente/identificador para ativar este provedor.');
+  }
+  const nowIso = new Date().toISOString();
+  await db.batch([
+    db.prepare(`INSERT INTO comm_providers (channel, provider, enabled, endpoint_url, sender_id, sender_name, updated_by, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT (channel) DO UPDATE SET provider = excluded.provider, enabled = excluded.enabled, endpoint_url = excluded.endpoint_url,
+        sender_id = excluded.sender_id, sender_name = excluded.sender_name, updated_by = excluded.updated_by, updated_at = excluded.updated_at`)
+      .bind(channel, provider, enabled, endpoint_url, sender_id, sender_name, me.id, nowIso),
+    audit(db, 'comm_provider_updated', { actor: me.id, detail: { canal: channel, provedor: provider, ativo: enabled === 1 } })
+  ]);
+  return commProvidersView(db, env);
+}
+
+// Envio externo REAL: nunca simula sucesso e nunca marca como enviado sem confirmação (HTTP 2xx + ID retornado pelo provedor).
+async function commDispatchExternal(env, prov, deliv) {
+  if (!prov || !prov.enabled || prov.provider === 'none') {
+    return { status: 'blocked_unconfigured', provider_ref: null, error_code: 'provider_disabled', error_detail: 'Canal externo desativado ou sem provedor configurado.' };
+  }
+  if (!prov.ready) {
+    return { status: 'blocked_unconfigured', provider_ref: null, error_code: 'missing_credentials', error_detail: 'Credencial de ambiente ou remetente não configurado no servidor.' };
+  }
+  if (!deliv.destination) {
+    return { status: 'skipped_no_contact', provider_ref: null, error_code: 'missing_contact', error_detail: 'Destinatário sem contato válido cadastrado para este canal.' };
+  }
+  let url = prov.endpoint_url;
+  let headers = { 'content-type': 'application/json' };
+  let payload = null;
+  if (deliv.channel === 'email') {
+    if (prov.provider === 'resend') {
+      url = url || 'https://api.resend.com/emails';
+      headers.authorization = `Bearer ${String(env.COMM_EMAIL_API_KEY).trim()}`;
+      const from = prov.sender_name ? `${prov.sender_name} <${prov.sender_id}>` : prov.sender_id;
+      payload = { from, to: [deliv.destination], subject: deliv.rendered_title, text: deliv.rendered_body };
+    } else if (prov.provider === 'smtp_relay') {
+      headers.authorization = `Bearer ${String(env.COMM_EMAIL_API_KEY).trim()}`;
+      payload = { from: prov.sender_id, from_name: prov.sender_name || null, to: deliv.destination, subject: deliv.rendered_title, text: deliv.rendered_body, delivery_id: deliv.id };
+    } else if (prov.provider === 'webhook_https') {
+      headers.authorization = `Bearer ${String(env.COMM_WEBHOOK_SECRET).trim()}`;
+      headers['x-tatame-channel'] = 'email';
+      payload = { channel: 'email', sender_id: prov.sender_id || null, sender_name: prov.sender_name || null, to: deliv.destination, subject: deliv.rendered_title, body: deliv.rendered_body, delivery_id: deliv.id };
+    }
+  } else if (deliv.channel === 'whatsapp') {
+    if (prov.provider === 'whatsapp_cloud') {
+      url = url || `https://graph.facebook.com/v20.0/${encodeURIComponent(prov.sender_id)}/messages`;
+      headers.authorization = `Bearer ${String(env.COMM_WHATSAPP_TOKEN).trim()}`;
+      payload = { messaging_product: 'whatsapp', recipient_type: 'individual', to: deliv.destination, type: 'text', text: { preview_url: false, body: `*${deliv.rendered_title}*\n\n${deliv.rendered_body}` } };
+    } else if (prov.provider === 'webhook_https') {
+      headers.authorization = `Bearer ${String(env.COMM_WEBHOOK_SECRET).trim()}`;
+      headers['x-tatame-channel'] = 'whatsapp';
+      payload = { channel: 'whatsapp', sender_id: prov.sender_id || null, to: deliv.destination, title: deliv.rendered_title, body: deliv.rendered_body, delivery_id: deliv.id };
+    }
+  }
+  if (!url || !payload) {
+    return { status: 'blocked_unconfigured', provider_ref: null, error_code: 'invalid_provider', error_detail: 'Configuração de provedor incompleta.' };
+  }
+  try {
+    const signal = typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(8000) : undefined;
+    const res = await fetch(url, { method: 'POST', headers, body: JSON.stringify(payload), ...(signal ? { signal } : {}) });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const errMsg = String(data?.error?.message || data?.message || data?.error || `HTTP ${res.status}`).slice(0, 260);
+      return { status: 'failed', provider_ref: null, error_code: `http_${res.status}`, error_detail: errMsg };
+    }
+    const refRaw = prov.provider === 'whatsapp_cloud'
+      ? data?.messages?.[0]?.id
+      : (data?.id ?? data?.message_id ?? data?.provider_ref);
+    const providerRef = typeof refRaw === 'string' && refRaw.trim() ? refRaw.trim().slice(0, 160) : null;
+    if (!providerRef) {
+      return { status: 'failed', provider_ref: null, error_code: 'unconfirmed_provider_response', error_detail: 'O provedor respondeu sem identificador de confirmação de envio.' };
+    }
+    return { status: 'sent', provider_ref: providerRef, error_code: null, error_detail: null };
+  } catch (e) {
+    return { status: 'failed', provider_ref: null, error_code: 'network_error', error_detail: String((e && e.message) || 'Falha de comunicação com o provedor externo.').slice(0, 260) };
+  }
+}
+
+function commParseChannels(raw, def = ['internal']) {
+  const arr = raw === undefined || raw === null ? def : list(raw, 'Canais');
+  const uniq = [...new Set(arr.map(x => String(x || '').trim()))];
+  if (!uniq.length || uniq.length > 3 || uniq.some(c => !COMM_CHANNELS.includes(c))) bad('Selecione pelo menos um canal válido (internal, email ou whatsapp).');
+  return uniq;
+}
+
+function commSanitizeSegment(raw) {
+  if (raw === undefined || raw === null) return {};
+  if (typeof raw !== 'object' || Array.isArray(raw)) bad('Filtro de segmentação inválido.');
+  const seg = {};
+  if (raw.class_id) seg.class_id = idOf(raw.class_id, 'Turma');
+  if (raw.modality) seg.modality = str(raw.modality, { min: 2, max: 40, field: 'Modalidade' });
+  if (raw.instructor_id) seg.instructor_id = idOf(raw.instructor_id, 'Professor');
+  if (raw.enrollment_status) seg.enrollment_status = oneOf(raw.enrollment_status, ['enrolled', 'waitlist', 'sem_turma'], 'Situação da matrícula', null);
+  if (raw.student_status) seg.student_status = oneOf(raw.student_status, ['ativo', 'trancado', 'inativo', 'todos'], 'Situação do aluno', 'ativo');
+  if (raw.financial_overdue !== undefined && raw.financial_overdue !== null && raw.financial_overdue !== false && raw.financial_overdue !== 0) {
+    seg.financial_overdue = flag(raw.financial_overdue, 'Inadimplência', 0) === 1;
+  }
+  if (raw.event_id) seg.event_id = idOf(raw.event_id, 'Evento');
+  if (raw.event_reg_status) seg.event_reg_status = oneOf(raw.event_reg_status, ['registered', 'waitlist', 'checked_in'], 'Situação no evento', 'registered');
+  if (raw.staff_role) seg.staff_role = oneOf(raw.staff_role, ['todos', 'professor', 'admin'], 'Função da equipe', 'todos');
+  if (Array.isArray(raw.student_ids) && raw.student_ids.length) {
+    if (raw.student_ids.length > COMM_RECIPIENTS_MAX) bad(`No máximo ${COMM_RECIPIENTS_MAX} alunos selecionados.`);
+    seg.student_ids = [...new Set(raw.student_ids.map(x => idOf(x, 'Aluno', true)))];
+  }
+  if (Array.isArray(raw.staff_ids) && raw.staff_ids.length) {
+    if (raw.staff_ids.length > 200) bad('No máximo 200 membros da equipe selecionados.');
+    seg.staff_ids = [...new Set(raw.staff_ids.map(x => idOf(x, 'Membro da equipe', true)))];
+  }
+  if (Array.isArray(raw.portal_account_ids) && raw.portal_account_ids.length) {
+    if (raw.portal_account_ids.length > COMM_RECIPIENTS_MAX) bad(`No máximo ${COMM_RECIPIENTS_MAX} contas do portal selecionadas.`);
+    seg.portal_account_ids = [...new Set(raw.portal_account_ids.map(x => idOf(x, 'Conta do portal', true)))];
+  }
+  return seg;
+}
+
+// Resolve destinatários reais da própria academia conforme público e segmentação (sem inventar contatos nem cruzar dados externos).
+async function commResolveRecipients(db, audienceType, seg) {
+  const finAvail = await hasFinanceiro(db);
+  if (seg.financial_overdue && !finAvail) {
+    throw new HttpError(409, 'O filtro de inadimplência requer o módulo Financeiro integrado neste banco de dados.');
+  }
+  const hasEnr = await hasEnrollments(db), hasEv = await hasEvents(db);
+  const today = todayStr();
+
+  if (audienceType === 'staff') {
+    const staffRows = await all(db, 'SELECT id, name, email, role FROM staff WHERE active = 1 ORDER BY name COLLATE NOCASE');
+    const filtered = staffRows.filter(s => {
+      if (seg.staff_ids && seg.staff_ids.length && !seg.staff_ids.includes(s.id)) return false;
+      if (seg.staff_role && seg.staff_role !== 'todos' && s.role !== seg.staff_role) return false;
+      return true;
+    });
+    return filtered.map(s => ({
+      target_key: `staff:${s.id}`,
+      recipient_kind: 'staff',
+      student_id: null,
+      portal_account_id: null,
+      staff_id: s.id,
+      display_name: s.name,
+      student_name: null,
+      email: s.email || null,
+      phone_digits: null,
+      has_portal: true,
+      vars: { aluno: s.name, destinatario: s.name }
+    }));
+  }
+
+  if (audienceType === 'individual') {
+    const out = [];
+    if (seg.staff_ids && seg.staff_ids.length) {
+      const stRows = await all(db, 'SELECT id, name, email FROM staff WHERE active = 1 AND id IN (SELECT value FROM json_each(?))', JSON.stringify(seg.staff_ids));
+      for (const s of stRows) {
+        out.push({
+          target_key: `staff:${s.id}`, recipient_kind: 'staff', student_id: null, portal_account_id: null, staff_id: s.id,
+          display_name: s.name, student_name: null, email: s.email || null, phone_digits: null, has_portal: true,
+          vars: { aluno: s.name, destinatario: s.name }
+        });
+      }
+    }
+    if (seg.portal_account_ids && seg.portal_account_ids.length) {
+      const paRows = await all(db, `SELECT a.id, a.kind, a.name, a.email,
+          (SELECT l.student_id FROM portal_links l WHERE l.account_id = a.id AND l.revoked_at IS NULL ORDER BY l.created_at LIMIT 1) student_id,
+          (SELECT s.name FROM portal_links l JOIN students s ON s.id = l.student_id WHERE l.account_id = a.id AND l.revoked_at IS NULL ORDER BY l.created_at LIMIT 1) student_name,
+          (SELECT s.phone FROM portal_links l JOIN students s ON s.id = l.student_id WHERE l.account_id = a.id AND l.revoked_at IS NULL ORDER BY l.created_at LIMIT 1) student_phone
+        FROM portal_accounts a WHERE a.active = 1 AND a.id IN (SELECT value FROM json_each(?))`, JSON.stringify(seg.portal_account_ids));
+      for (const a of paRows) {
+        if (!a.student_id) continue;
+        out.push({
+          target_key: `portal:${a.id}`, recipient_kind: a.kind === 'guardian' ? 'guardian' : 'student',
+          student_id: a.student_id, portal_account_id: a.id, staff_id: null,
+          display_name: a.name, student_name: a.student_name || a.name, email: a.email || null,
+          phone_digits: commNormalizePhone(a.student_phone), has_portal: true,
+          vars: { aluno: a.student_name || a.name, responsavel: a.name, destinatario: a.name }
+        });
+      }
+    }
+    if (seg.student_ids && seg.student_ids.length) {
+      const stuRows = await all(db, `SELECT s.id, s.name, s.email, s.phone,
+          (SELECT l.account_id FROM portal_links l JOIN portal_accounts a ON a.id = l.account_id WHERE l.student_id = s.id AND l.relation = 'self' AND l.revoked_at IS NULL AND a.active = 1 LIMIT 1) self_account_id
+        FROM students s WHERE s.id IN (SELECT value FROM json_each(?)) ORDER BY s.name COLLATE NOCASE`, JSON.stringify(seg.student_ids));
+      for (const s of stuRows) {
+        out.push({
+          target_key: `stu:${s.id}`, recipient_kind: 'student', student_id: s.id, portal_account_id: s.self_account_id || null, staff_id: null,
+          display_name: s.name, student_name: s.name, email: s.email || null, phone_digits: commNormalizePhone(s.phone), has_portal: !!s.self_account_id,
+          vars: { aluno: s.name, destinatario: s.name }
+        });
+      }
+    }
+    return out;
+  }
+
+  // Segmentação sobre a base de alunos (students, guardians ou students_and_guardians)
+  const stuStatus = seg.student_status || 'ativo';
+  const where = [];
+  const params = [];
+  if (stuStatus !== 'todos') { where.push('s.status = ?'); params.push(stuStatus); }
+  if (seg.student_ids && seg.student_ids.length) {
+    where.push('s.id IN (SELECT value FROM json_each(?))');
+    params.push(JSON.stringify(seg.student_ids));
+  }
+  if (seg.class_id) {
+    if (!hasEnr) throw new HttpError(409, 'A segmentação por turma exige o módulo de matrículas.');
+    const es = seg.enrollment_status === 'waitlist' ? "e.status = 'waitlist'" : seg.enrollment_status === 'enrolled' ? "e.status = 'enrolled'" : "e.status IN ('enrolled', 'waitlist')";
+    where.push(`EXISTS (SELECT 1 FROM class_enrollments e WHERE e.student_id = s.id AND e.class_id = ? AND ${es})`);
+    params.push(seg.class_id);
+  } else if (seg.enrollment_status) {
+    if (!hasEnr) throw new HttpError(409, 'A segmentação por situação de matrícula exige o módulo de turmas.');
+    if (seg.enrollment_status === 'sem_turma') {
+      where.push("NOT EXISTS (SELECT 1 FROM class_enrollments e JOIN classes c ON c.id = e.class_id WHERE e.student_id = s.id AND e.status = 'enrolled' AND c.active = 1)");
+    } else {
+      where.push('EXISTS (SELECT 1 FROM class_enrollments e JOIN classes c ON c.id = e.class_id WHERE e.student_id = s.id AND e.status = ? AND c.active = 1)');
+      params.push(seg.enrollment_status);
+    }
+  }
+  if (seg.modality) {
+    const modNorm = eventNorm(seg.modality);
+    const modParts = [];
+    const modParams = [];
+    if (['gi', 'nogi', 'livre'].includes(modNorm)) {
+      if (hasEnr) {
+        modParts.push("EXISTS (SELECT 1 FROM class_enrollments e JOIN classes c ON c.id = e.class_id WHERE e.student_id = s.id AND e.status IN ('enrolled', 'waitlist') AND c.modality = ?)");
+        modParams.push(modNorm);
+      }
+      modParts.push('EXISTS (SELECT 1 FROM attendance a JOIN lessons l ON l.id = a.lesson_id WHERE a.student_id = s.id AND l.modality = ?)');
+      modParams.push(modNorm);
+    }
+    modParts.push('EXISTS (SELECT 1 FROM grad_enrollments ge JOIN grad_systems gs ON gs.id = ge.system_id WHERE ge.student_id = s.id AND lower(gs.modality) = ?)');
+    modParams.push(seg.modality.toLowerCase());
+    if (hasEv) {
+      modParts.push("EXISTS (SELECT 1 FROM event_registrations er JOIN events ev ON ev.id = er.event_id WHERE er.student_id = s.id AND er.status IN ('registered', 'waitlist') AND lower(ev.modality) = ?)");
+      modParams.push(seg.modality.toLowerCase());
+    }
+    where.push('(' + modParts.join(' OR ') + ')');
+    params.push(...modParams);
+  }
+  if (seg.instructor_id) {
+    const instParts = ["EXISTS (SELECT 1 FROM student_instructors si WHERE si.student_id = s.id AND si.staff_id = ? AND si.ended_at IS NULL)"];
+    const instParams = [seg.instructor_id];
+    if (hasEnr) {
+      instParts.push("EXISTS (SELECT 1 FROM class_enrollments e JOIN classes c ON c.id = e.class_id WHERE e.student_id = s.id AND e.status = 'enrolled' AND c.active = 1 AND c.instructor_id = ?)");
+      instParams.push(seg.instructor_id);
+    }
+    where.push('(' + instParts.join(' OR ') + ')');
+    params.push(...instParams);
+  }
+  if (seg.event_id) {
+    if (!hasEv) throw new HttpError(409, 'A segmentação por evento exige o módulo de Eventos.');
+    const evSt = seg.event_reg_status || 'registered';
+    if (evSt === 'checked_in') {
+      where.push("EXISTS (SELECT 1 FROM event_registrations er WHERE er.student_id = s.id AND er.event_id = ? AND er.status = 'registered' AND er.checked_in = 1)");
+      params.push(seg.event_id);
+    } else {
+      where.push('EXISTS (SELECT 1 FROM event_registrations er WHERE er.student_id = s.id AND er.event_id = ? AND er.status = ?)');
+      params.push(seg.event_id, evSt);
+    }
+  }
+  if (seg.financial_overdue) {
+    where.push("EXISTS (SELECT 1 FROM fin_charges fc WHERE fc.student_id = s.id AND fc.cancelled_at IS NULL AND fc.due_date < ? AND fc.paid_cents < (fc.amount_cents - fc.discount_cents + fc.surcharge_cents))");
+    params.push(today);
+  }
+
+  const sqlWhere = where.length ? 'WHERE ' + where.join(' AND ') : '';
+  const matchedStudents = await all(db, `SELECT s.id, s.name, s.email, s.phone, s.status
+    FROM students s ${sqlWhere} ORDER BY s.name COLLATE NOCASE LIMIT 1000`, ...params);
+  if (!matchedStudents.length) return [];
+
+  const sidsJson = JSON.stringify(matchedStudents.map(s => s.id));
+  const links = await all(db, `SELECT l.student_id, l.relation, a.id account_id, a.name account_name, a.email account_email
+    FROM portal_links l JOIN portal_accounts a ON a.id = l.account_id
+    WHERE l.revoked_at IS NULL AND a.active = 1 AND l.student_id IN (SELECT value FROM json_each(?))
+    ORDER BY l.created_at ASC`, sidsJson);
+
+  const selfByStu = new Map(), guardiansByStu = new Map();
+  for (const l of links) {
+    if (l.relation === 'self') selfByStu.set(l.student_id, l);
+    else {
+      if (!guardiansByStu.has(l.student_id)) guardiansByStu.set(l.student_id, []);
+      guardiansByStu.get(l.student_id).push(l);
+    }
+  }
+
+  const out = [];
+  const seenTargets = new Set();
+  for (const s of matchedStudents) {
+    const selfAcc = selfByStu.get(s.id) || null;
+    const guards = guardiansByStu.get(s.id) || [];
+    if (audienceType === 'students' || audienceType === 'students_and_guardians') {
+      const tk = `stu:${s.id}`;
+      if (!seenTargets.has(tk)) {
+        seenTargets.add(tk);
+        out.push({
+          target_key: tk,
+          recipient_kind: 'student',
+          student_id: s.id,
+          portal_account_id: selfAcc ? selfAcc.account_id : null,
+          staff_id: null,
+          display_name: s.name,
+          student_name: s.name,
+          email: s.email || (selfAcc ? selfAcc.account_email : null) || null,
+          phone_digits: commNormalizePhone(s.phone),
+          has_portal: !!(selfAcc || guards.length),
+          vars: { aluno: s.name, destinatario: s.name }
+        });
+      }
+    }
+    if (audienceType === 'guardians' || audienceType === 'students_and_guardians') {
+      for (const g of guards) {
+        const tk = `guard:${g.account_id}:${s.id}`;
+        const dedupeGuardAccount = audienceType === 'guardians' ? `guardacc:${g.account_id}` : `guardacc:${g.account_id}`;
+        if (seenTargets.has(dedupeGuardAccount)) continue;
+        seenTargets.add(dedupeGuardAccount);
+        out.push({
+          target_key: tk,
+          recipient_kind: 'guardian',
+          student_id: s.id,
+          portal_account_id: g.account_id,
+          staff_id: null,
+          display_name: `${g.account_name} (resp. ${s.name})`,
+          student_name: s.name,
+          email: g.account_email || null,
+          phone_digits: commNormalizePhone(s.phone),
+          has_portal: true,
+          vars: { aluno: s.name, responsavel: g.account_name, destinatario: g.account_name }
+        });
+      }
+    }
+  }
+  return out;
+}
+
+async function commSegmentPreview(db, env, b) {
+  const audience_type = oneOf(b.audience_type, COMM_AUDIENCES, 'Público', 'students');
+  const channels = commParseChannels(b.channels, ['internal']);
+  const seg = commSanitizeSegment(b.segment);
+  const [recipients, provMap, finAvail] = await Promise.all([
+    commResolveRecipients(db, audience_type, seg),
+    commGetProvidersMap(db, env),
+    hasFinanceiro(db)
+  ]);
+  const reach = {
+    total: recipients.length,
+    internal: recipients.filter(r => r.recipient_kind === 'staff' || r.has_portal || r.student_id).length,
+    portal_active: recipients.filter(r => r.has_portal).length,
+    email: recipients.filter(r => !!r.email).length,
+    whatsapp: recipients.filter(r => !!r.phone_digits).length
+  };
+  const channelWarnings = [];
+  for (const ch of channels) {
+    if (ch === 'internal') continue;
+    const p = provMap.get(ch);
+    if (!p || !p.ready) {
+      channelWarnings.push({
+        channel: ch,
+        code: 'provider_not_ready',
+        message: ch === 'email'
+          ? 'Provedor de e-mail não está configurado/ativo. Envios por e-mail ficarão registrados como bloqueados (não simulados).'
+          : 'Provedor de WhatsApp não está configurado/ativo. Envios por WhatsApp ficarão registrados como bloqueados (não simulados).'
+      });
+    }
+  }
+  return {
+    audience_type,
+    channels,
+    financial_available: finAvail,
+    requires_mass_confirm: recipients.length > COMM_MASS_CONFIRM_THRESHOLD,
+    reach,
+    channel_warnings: channelWarnings,
+    sample: recipients.slice(0, 15).map(r => ({
+      recipient_kind: r.recipient_kind,
+      display_name: r.display_name,
+      has_portal: r.has_portal,
+      has_email: !!r.email,
+      has_whatsapp: !!r.phone_digits
+    }))
+  };
+}
+
+// Executa efetivamente as entregas pendentes/criadas de uma campanha, registrando CRM quando aplicável e contadores reais.
+async function commExecuteCampaignDeliveries(db, env, camp, recipients, actorId = null, dedupePrefix = null) {
+  const [settings, provMap] = await Promise.all([getSettings(db), commGetProvidersMap(db, env)]);
+  const academyName = settings.academy_name || 'Academia';
+  const channels = JSON.parse(camp.channels || '["internal"]');
+  const nowIso = new Date().toISOString();
+
+  let sentCount = 0, failedCount = 0, blockedCount = 0, skippedDedupe = 0;
+  const stmts = [];
+  const crmLoggedStudents = new Set();
+
+  for (const r of recipients) {
+    const titleRendered = commRenderTemplate(camp.title, { ...r.vars, academia: academyName }).slice(0, 140);
+    const bodyRendered = commRenderTemplate(camp.body, { ...r.vars, academia: academyName }).slice(0, 4000);
+    for (const ch of channels) {
+      const prov = provMap.get(ch);
+      const dedupeKey = dedupePrefix
+        ? `${dedupePrefix}:${ch}:${r.target_key}`
+        : `camp:${camp.id}:${ch}:${r.target_key}`;
+      const existing = await first(db, 'SELECT id, status FROM comm_deliveries WHERE dedupe_key = ?', dedupeKey);
+      if (existing) { skippedDedupe++; continue; }
+
+      const delivId = uuid();
+      const destination = ch === 'email' ? r.email : ch === 'whatsapp' ? r.phone_digits : null;
+      let status = 'queued', attempts = 1, providerRef = null, errorCode = null, errorDetail = null, sentAt = null;
+      const provName = ch === 'internal' ? 'tatame' : (prov ? prov.provider : 'none');
+
+      if (ch === 'internal') {
+        status = 'sent';
+        sentAt = nowIso;
+        sentCount++;
+      } else {
+        const extRes = await commDispatchExternal(env, prov, {
+          id: delivId,
+          channel: ch,
+          destination,
+          rendered_title: titleRendered,
+          rendered_body: bodyRendered
+        });
+        status = extRes.status;
+        providerRef = extRes.provider_ref;
+        errorCode = extRes.error_code;
+        errorDetail = extRes.error_detail;
+        if (status === 'sent') { sentAt = nowIso; sentCount++; }
+        else if (status === 'blocked_unconfigured' || status === 'skipped_no_contact') { blockedCount++; failedCount++; }
+        else { failedCount++; }
+      }
+
+      let crmIntId = null;
+      if (status === 'sent' && camp.log_crm === 1 && r.student_id && !crmLoggedStudents.has(`${r.student_id}:${ch}`)) {
+        crmLoggedStudents.add(`${r.student_id}:${ch}`);
+        crmIntId = uuid();
+        const crmKind = ch === 'whatsapp' ? 'whatsapp' : ch === 'email' ? 'email' : 'nota';
+        const crmBody = `[Comunicado · ${camp.category}] ${titleRendered}\n${bodyRendered}`.slice(0, 1900);
+        stmts.push(
+          db.prepare(`INSERT INTO crm_interactions (id, student_id, kind, body, occurred_at, staff_id) VALUES (?, ?, ?, ?, ?, ?)`)
+            .bind(crmIntId, r.student_id, crmKind, crmBody, nowIso, actorId)
+        );
+      }
+
+      stmts.push(
+        db.prepare(`INSERT OR IGNORE INTO comm_deliveries
+          (id, campaign_id, recipient_kind, student_id, portal_account_id, staff_id, channel, provider, destination, rendered_title, rendered_body, status, attempts, provider_ref, error_code, error_detail, dedupe_key, crm_interaction_id, last_attempt_at, sent_at, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+          .bind(delivId, camp.id, r.recipient_kind, r.student_id, r.portal_account_id, r.staff_id, ch, provName, destination, titleRendered, bodyRendered, status, attempts, providerRef, errorCode, errorDetail, dedupeKey, crmIntId, nowIso, sentAt, nowIso)
+      );
+    }
+  }
+
+  // Executa em blocos seguros para o D1 (máx. 60 statements por batch)
+  for (let i = 0; i < stmts.length; i += 60) {
+    await db.batch(stmts.slice(i, i + 60));
+  }
+
+  const agg = await first(db, `SELECT count(*) total,
+      coalesce(sum(CASE WHEN status IN ('sent', 'delivered', 'read') THEN 1 ELSE 0 END), 0) sent,
+      coalesce(sum(CASE WHEN status IN ('failed', 'blocked_unconfigured', 'skipped_no_contact') THEN 1 ELSE 0 END), 0) failed,
+      coalesce(sum(CASE WHEN read_at IS NOT NULL THEN 1 ELSE 0 END), 0) read_n
+    FROM comm_deliveries WHERE campaign_id = ?`, camp.id);
+
+  const finalStatus = agg.total === 0 ? 'completed'
+    : agg.sent > 0 && agg.failed > 0 ? 'partial'
+    : agg.sent > 0 ? 'completed'
+    : 'failed';
+
+  await db.batch([
+    db.prepare(`UPDATE comm_campaigns SET status = ?, total_recipients = ?, sent_count = ?, failed_count = ?, read_count = ?, executed_at = ?, updated_at = ? WHERE id = ?`)
+      .bind(finalStatus, recipients.length, agg.sent, agg.failed, agg.read_n, nowIso, nowIso, camp.id),
+    audit(db, 'comm_campaign_dispatched', { actor: actorId, detail: { campanha: camp.id, enviados: agg.sent, falhas: agg.failed, bloqueados: blockedCount } })
+  ]);
+
+  return { status: finalStatus, sent_count: agg.sent, failed_count: agg.failed, blocked_count: blockedCount, skipped_dedupe: skippedDedupe };
+}
+
+async function commCreateCampaign(db, env, me, b) {
+  const request_id = b.request_id !== undefined && b.request_id !== null && b.request_id !== ''
+    ? str(b.request_id, { min: 8, max: 80, field: 'request_id' })
+    : null;
+  if (request_id) {
+    const prev = await first(db, 'SELECT id FROM comm_campaigns WHERE request_id = ?', request_id);
+    if (prev) return { ...(await commCampaignDetailView(db, prev.id, me)), idempotent: true };
+  }
+
+  const title = str(b.title, { min: 2, max: 120, field: 'Assunto / título', required: true });
+  const msgBody = str(b.body, { min: 2, max: 4000, field: 'Mensagem', required: true });
+  const category = oneOf(b.category, COMM_CATEGORIES, 'Categoria', 'aviso');
+  const audience_type = oneOf(b.audience_type, COMM_AUDIENCES, 'Público', 'students');
+  const channels = commParseChannels(b.channels, ['internal']);
+  const seg = commSanitizeSegment(b.segment);
+  const log_crm = flag(b.log_crm, 'Registrar no CRM', 1);
+  const sched = commParseScheduledLocal(b.scheduled_for);
+
+  const recipients = await commResolveRecipients(db, audience_type, seg);
+  if (!recipients.length) bad('Nenhum destinatário encontrado para a segmentação escolhida.');
+  if (recipients.length > COMM_RECIPIENTS_MAX) {
+    bad(`A segmentação retornou ${recipients.length} destinatários (limite de segurança por envio: ${COMM_RECIPIENTS_MAX}). Refine os filtros.`);
+  }
+  if (recipients.length > COMM_MASS_CONFIRM_THRESHOLD && flag(b.confirm_mass, 'Confirmação de envio em lote', 0) !== 1) {
+    return json({
+      error: `Este envio alcançará ${recipients.length} destinatários. Confirme a prévia antes de disparar.`,
+      code: 'mass_confirm_required',
+      recipient_count: recipients.length
+    }, 409);
+  }
+
+  const hasFilters = Object.keys(seg).some(k => k !== 'student_status' || seg[k] !== 'ativo');
+  const kind = sched ? 'agendado' : audience_type === 'individual' ? 'individual' : hasFilters ? 'segmentado' : 'geral';
+  const cid = uuid();
+  const nowIso = new Date().toISOString();
+  const initialStatus = sched ? 'scheduled' : 'processing';
+
+  try {
+    await db.batch([
+      db.prepare(`INSERT INTO comm_campaigns
+        (id, kind, category, title, body, channels, audience_type, segment_json, status, scheduled_for, scheduled_local, request_id, total_recipients, log_crm, created_by, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .bind(cid, kind, category, title, msgBody, JSON.stringify(channels), audience_type, JSON.stringify(seg), initialStatus, sched ? sched.utc : null, sched ? sched.local : null, request_id, recipients.length, log_crm, me.id, nowIso, nowIso),
+      audit(db, 'comm_campaign_created', { actor: me.id, detail: { campanha: cid, tipo: kind, categoria: category, publico: audience_type, canais: channels, agendada: !!sched, destinatarios: recipients.length } })
+    ]);
+  } catch (e) {
+    if (request_id && /UNIQUE/i.test(String(e && e.message))) {
+      const prev = await first(db, 'SELECT id FROM comm_campaigns WHERE request_id = ?', request_id);
+      if (prev) return { ...(await commCampaignDetailView(db, prev.id, me)), idempotent: true };
+    }
+    throw e;
+  }
+
+  if (!sched) {
+    await commExecuteCampaignDeliveries(db, env, {
+      id: cid, category, title, body: msgBody, channels: JSON.stringify(channels), log_crm
+    }, recipients, me.id);
+  }
+
+  return commCampaignDetailView(db, cid, me);
+}
+
+// Processa comunicados agendados cujo horário já chegou (atômico contra dupla execução concorrente).
+async function commProcessDueCampaigns(db, env, actorId = null) {
+  const nowIso = new Date().toISOString();
+  const due = await all(db, `SELECT * FROM comm_campaigns WHERE status = 'scheduled' AND scheduled_for <= ? ORDER BY scheduled_for ASC LIMIT 10`, nowIso);
+  let processed = 0, sentTotal = 0, failedTotal = 0;
+  for (const camp of due) {
+    const claim = await run(db, `UPDATE comm_campaigns SET status = 'processing', updated_at = ? WHERE id = ? AND status = 'scheduled'`, nowIso, camp.id);
+    if (claim.meta?.changes !== 1) continue;
+    processed++;
+    const seg = JSON.parse(camp.segment_json || '{}');
+    let recipients = [];
+    try {
+      recipients = await commResolveRecipients(db, camp.audience_type, seg);
+    } catch {
+      recipients = [];
+    }
+    const execRes = await commExecuteCampaignDeliveries(db, env, camp, recipients, camp.created_by || actorId);
+    sentTotal += execRes.sent_count;
+    failedTotal += execRes.failed_count;
+    const runId = uuid();
+    await db.batch([
+      db.prepare(`INSERT INTO comm_automation_runs (id, automation_id, campaign_id, trigger_type, mode, status, matched_count, dispatched_count, skipped_dedupe_count, failed_count, triggered_by)
+        VALUES (?, NULL, ?, 'agendamento', 'scheduled', ?, ?, ?, ?, ?, ?)`)
+        .bind(runId, camp.id, execRes.failed_count > 0 && execRes.sent_count === 0 ? 'failed' : execRes.failed_count > 0 ? 'partial' : 'ok', recipients.length, execRes.sent_count, execRes.skipped_dedupe, execRes.failed_count, actorId),
+      audit(db, 'comm_automation_ran', { actor: actorId, detail: { execucao: runId, gatilho: 'agendamento', enviados: execRes.sent_count, ignorados: execRes.skipped_dedupe, falhas: execRes.failed_count } })
+    ]);
+  }
+  return { processed, sent: sentTotal, failed: failedTotal };
+}
+
+async function commRetryDelivery(db, env, me, delivId) {
+  const d = await first(db, `SELECT d.*, c.category, c.log_crm FROM comm_deliveries d JOIN comm_campaigns c ON c.id = d.campaign_id WHERE d.id = ?`, delivId);
+  if (!d) throw new HttpError(404, 'Registro de envio não encontrado.');
+  if (d.channel === 'internal') throw new HttpError(409, 'Notificações internas não precisam de reenvio externo.');
+  if (['sent', 'delivered', 'read'].includes(d.status)) throw new HttpError(409, 'Esta mensagem já foi confirmada pelo provedor.');
+  if (d.attempts >= COMM_RETRY_MAX) throw new HttpError(409, `Limite de ${COMM_RETRY_MAX} tentativas atingido para este destinatário.`);
+
+  // Atualiza contato do destinatário caso tenha sido cadastrado depois da falha
+  let dest = d.destination;
+  if (!dest && d.student_id) {
+    const stu = await first(db, 'SELECT email, phone FROM students WHERE id = ?', d.student_id);
+    if (stu) dest = d.channel === 'email' ? (stu.email || null) : commNormalizePhone(stu.phone);
+  }
+  const provMap = await commGetProvidersMap(db, env);
+  const prov = provMap.get(d.channel);
+  const extRes = await commDispatchExternal(env, prov, { ...d, destination: dest });
+  const nowIso = new Date().toISOString();
+  const isSent = extRes.status === 'sent';
+  const stmts = [
+    db.prepare(`UPDATE comm_deliveries SET provider = ?, destination = ?, status = ?, attempts = attempts + 1, provider_ref = ?, error_code = ?, error_detail = ?, last_attempt_at = ?, sent_at = CASE WHEN ? = 1 THEN ? ELSE sent_at END WHERE id = ?`)
+      .bind(prov ? prov.provider : 'none', dest, extRes.status, extRes.provider_ref, extRes.error_code, extRes.error_detail, nowIso, isSent ? 1 : 0, nowIso, d.id),
+    audit(db, 'comm_delivery_retried', { actor: me.id, detail: { entrega: d.id, canal: d.channel, enviado: isSent } })
+  ];
+  await db.batch(stmts);
+
+  const agg = await first(db, `SELECT count(*) total,
+      coalesce(sum(CASE WHEN status IN ('sent', 'delivered', 'read') THEN 1 ELSE 0 END), 0) sent,
+      coalesce(sum(CASE WHEN status IN ('failed', 'blocked_unconfigured', 'skipped_no_contact') THEN 1 ELSE 0 END), 0) failed
+    FROM comm_deliveries WHERE campaign_id = ?`, d.campaign_id);
+  const campStatus = agg.sent > 0 && agg.failed > 0 ? 'partial' : agg.sent > 0 ? 'completed' : 'failed';
+  await run(db, 'UPDATE comm_campaigns SET status = ?, sent_count = ?, failed_count = ?, updated_at = ? WHERE id = ?', campStatus, agg.sent, agg.failed, nowIso, d.campaign_id);
+
+  return commCampaignDetailView(db, d.campaign_id, me);
+}
+
+// ---------- Automações configuráveis e idempotentes ----------
+async function commAutomationsView(db, env) {
+  const [rules, runs, finAvail] = await Promise.all([
+    all(db, 'SELECT a.*, s.name updated_by_name FROM comm_automations a LEFT JOIN staff s ON s.id = a.updated_by ORDER BY a.id ASC'),
+    all(db, `SELECT r.*, a.name automation_name, s.name triggered_by_name
+      FROM comm_automation_runs r LEFT JOIN comm_automations a ON a.id = r.automation_id LEFT JOIN staff s ON s.id = r.triggered_by
+      ORDER BY r.ran_at DESC LIMIT 40`),
+    hasFinanceiro(db)
+  ]);
+  return {
+    financial_available: finAvail,
+    automations: rules.map(r => ({
+      id: r.id,
+      trigger_type: r.trigger_type,
+      name: r.name,
+      enabled: r.enabled === 1,
+      channels: JSON.parse(r.channels || '["internal"]'),
+      audience_type: r.audience_type,
+      threshold_days: r.threshold_days,
+      threshold_count: r.threshold_count,
+      cooldown_days: r.cooldown_days,
+      daily_limit: r.daily_limit,
+      log_crm: r.log_crm === 1,
+      create_crm_task: r.create_crm_task === 1,
+      template_title: r.template_title,
+      template_body: r.template_body,
+      last_run_at: r.last_run_at,
+      updated_at: r.updated_at,
+      updated_by_name: r.updated_by_name || null,
+      available: r.trigger_type !== 'mensalidade_vencida' || finAvail
+    })),
+    runs: runs.map(r => ({
+      id: r.id,
+      automation_id: r.automation_id,
+      campaign_id: r.campaign_id,
+      trigger_type: r.trigger_type,
+      automation_name: r.automation_name || (r.trigger_type === 'agendamento' ? 'Comunicado programado' : r.trigger_type),
+      mode: r.mode,
+      status: r.status,
+      matched_count: r.matched_count,
+      dispatched_count: r.dispatched_count,
+      skipped_dedupe_count: r.skipped_dedupe_count,
+      failed_count: r.failed_count,
+      note: r.note,
+      triggered_by_name: r.triggered_by_name || null,
+      ran_at: r.ran_at
+    }))
+  };
+}
+
+async function commUpdateAutomation(db, me, id, b) {
+  const ex = await first(db, 'SELECT * FROM comm_automations WHERE id = ?', id);
+  if (!ex) throw new HttpError(404, 'Regra de automação não encontrada.');
+  const has = k => Object.prototype.hasOwnProperty.call(b, k);
+  const enabled = has('enabled') ? flag(b.enabled, 'Ativa', ex.enabled) : ex.enabled;
+  const channels = has('channels') ? commParseChannels(b.channels) : JSON.parse(ex.channels || '["internal"]');
+  const audience_type = has('audience_type') ? oneOf(b.audience_type, ['students', 'guardians', 'students_and_guardians'], 'Público da regra', ex.audience_type) : ex.audience_type;
+  const threshold_days = has('threshold_days') ? (b.threshold_days === null || b.threshold_days === '' ? null : int(b.threshold_days, 1, 365, 'Dias de referência', true)) : ex.threshold_days;
+  const threshold_count = has('threshold_count') ? (b.threshold_count === null || b.threshold_count === '' ? null : int(b.threshold_count, 1, 60, 'Quantidade de faltas', true)) : ex.threshold_count;
+  const cooldown_days = has('cooldown_days') ? int(b.cooldown_days, 0, 365, 'Intervalo mínimo (dias)', true) : ex.cooldown_days;
+  const daily_limit = has('daily_limit') ? int(b.daily_limit, 1, 500, 'Limite por execução', true) : ex.daily_limit;
+  const log_crm = has('log_crm') ? flag(b.log_crm, 'Registrar no CRM', ex.log_crm) : ex.log_crm;
+  const create_crm_task = has('create_crm_task') ? flag(b.create_crm_task, 'Criar tarefa de acompanhamento', ex.create_crm_task) : ex.create_crm_task;
+  const template_title = has('template_title') ? str(b.template_title, { min: 2, max: 120, field: 'Título da mensagem', required: true }) : ex.template_title;
+  const template_body = has('template_body') ? str(b.template_body, { min: 2, max: 2000, field: 'Texto da mensagem', required: true }) : ex.template_body;
+
+  const nextObj = {
+    enabled, channels: JSON.stringify(channels), audience_type, threshold_days, threshold_count,
+    cooldown_days, daily_limit, log_crm, create_crm_task, template_title, template_body
+  };
+  const campos = COMM_AUTO_FIELDS.filter(k => {
+    const curVal = k === 'channels' ? ex.channels : ex[k];
+    const nxtVal = nextObj[k];
+    return (curVal ?? null) !== (nxtVal ?? null);
+  });
+  const nowIso = new Date().toISOString();
+  await db.batch([
+    db.prepare(`UPDATE comm_automations SET enabled=?, channels=?, audience_type=?, threshold_days=?, threshold_count=?, cooldown_days=?, daily_limit=?, log_crm=?, create_crm_task=?, template_title=?, template_body=?, updated_by=?, updated_at=? WHERE id=?`)
+      .bind(enabled, nextObj.channels, audience_type, threshold_days, threshold_count, cooldown_days, daily_limit, log_crm, create_crm_task, template_title, template_body, me.id, nowIso, id),
+    ...(campos.length ? [audit(db, 'comm_automation_updated', { actor: me.id, detail: { regra: id, gatilho: ex.trigger_type, campos } })] : [])
+  ]);
+  return commAutomationsView(db, null);
+}
+
+// Avalia os candidatos reais para uma regra automática específica, respeitando cooldown e chaves determinísticas.
+async function commEvaluateAutomationCandidates(db, rule, extraCtx = {}) {
+  const today = todayStr();
+  const [finAvail, hasEnr, hasEv] = await Promise.all([hasFinanceiro(db), hasEnrollments(db), hasEvents(db)]);
+  const trigger = rule.trigger_type;
+
+  if (trigger === 'mensalidade_vencida' && !finAvail) {
+    return { skippedReason: 'Módulo Financeiro ainda não integrado neste banco.', matches: [] };
+  }
+  if ((trigger === 'proxima_aula' || trigger === 'faltas_consecutivas' || trigger === 'mudanca_horario') && !hasEnr) {
+    return { skippedReason: 'Módulo de Turmas e Matrículas não disponível.', matches: [] };
+  }
+  if (trigger === 'evento_lembrete' && !hasEv) {
+    return { skippedReason: 'Módulo de Eventos não disponível.', matches: [] };
+  }
+
+  const matches = []; // { student_id, dedupe_token, vars }
+
+  if (trigger === 'proxima_aula') {
+    const ahead = rule.threshold_days || 1;
+    const targetDates = [];
+    for (let d = 0; d <= ahead; d++) targetDates.push(addDays(today, d));
+    const A = await agenda(db, today, addDays(today, ahead));
+    const openSlots = A.items.filter(it => it.status !== 'cancelled' && it.class_id && targetDates.includes(it.date));
+    if (openSlots.length) {
+      const classIds = [...new Set(openSlots.map(s => s.class_id))];
+      const enrs = await all(db, `SELECT e.class_id, e.student_id, c.name class_name
+        FROM class_enrollments e JOIN classes c ON c.id = e.class_id JOIN students s ON s.id = e.student_id
+        WHERE e.status = 'enrolled' AND s.status = 'ativo' AND e.class_id IN (SELECT value FROM json_each(?))`, JSON.stringify(classIds));
+      for (const slot of openSlots) {
+        const dp = slot.date.split('-').reverse().join('/');
+        for (const e of enrs.filter(x => x.class_id === slot.class_id)) {
+          matches.push({
+            student_id: e.student_id,
+            dedupe_token: `proxima_aula:${slot.class_id}:${slot.date}`,
+            vars: { turma: e.class_name, horario: `${slot.start_time}–${slot.end_time}`, data: dp }
+          });
+        }
+      }
+    }
+  } else if (trigger === 'faltas_consecutivas') {
+    const minAbs = rule.threshold_count || 3;
+    const classes = await all(db, 'SELECT id, name, start_time, end_time FROM classes WHERE active = 1');
+    for (const cls of classes) {
+      const recentLessons = await all(db, `SELECT l.id, l.date FROM lessons l
+        WHERE l.class_id = ? AND l.date <= ? AND (l.roll_called = 1 OR EXISTS (SELECT 1 FROM attendance a WHERE a.lesson_id = l.id))
+        ORDER BY l.date DESC, l.start_time DESC LIMIT ?`, cls.id, today, minAbs);
+      if (recentLessons.length < minAbs) continue;
+      const lessonIds = recentLessons.map(l => l.id);
+      const oldestDate = recentLessons[recentLessons.length - 1].date;
+      const latestLessonId = recentLessons[0].id;
+      const absentees = await all(db, `SELECT e.student_id FROM class_enrollments e JOIN students s ON s.id = e.student_id
+        WHERE e.class_id = ? AND e.status = 'enrolled' AND s.status = 'ativo' AND s.start_date <= ?
+          AND NOT EXISTS (SELECT 1 FROM attendance a WHERE a.student_id = e.student_id AND a.lesson_id IN (SELECT value FROM json_each(?)))`,
+        cls.id, oldestDate, JSON.stringify(lessonIds));
+      for (const ab of absentees) {
+        matches.push({
+          student_id: ab.student_id,
+          dedupe_token: `faltas_consecutivas:${cls.id}:${latestLessonId}`,
+          vars: { turma: cls.name, horario: `${cls.start_time}–${cls.end_time}`, faltas: minAbs }
+        });
+      }
+    }
+  } else if (trigger === 'sem_frequencia') {
+    const minDays = rule.threshold_days || 14;
+    const cutoff = addDays(today, -minDays);
+    const bucket = Math.floor(dnum(today) / Math.max(1, rule.cooldown_days || 14));
+    const rows = await all(db, `SELECT s.id student_id, s.start_date,
+        (SELECT max(l.date) FROM attendance a JOIN lessons l ON l.id = a.lesson_id WHERE a.student_id = s.id) last_att
+      FROM students s WHERE s.status = 'ativo'`);
+    for (const r of rows) {
+      const refDate = r.last_att || r.start_date;
+      if (refDate && refDate <= cutoff) {
+        const diff = daysBetween(refDate, today);
+        matches.push({
+          student_id: r.student_id,
+          dedupe_token: `sem_frequencia:${r.student_id}:b${bucket}`,
+          vars: { dias: diff }
+        });
+      }
+    }
+  } else if (trigger === 'evento_lembrete') {
+    const ahead = rule.threshold_days || 5;
+    const evs = await all(db, `SELECT id, name, event_date, start_time FROM events WHERE status = 'published' AND event_date BETWEEN ? AND ?`, today, addDays(today, ahead));
+    for (const ev of evs) {
+      const regs = await all(db, `SELECT r.student_id FROM event_registrations r JOIN students s ON s.id = r.student_id
+        WHERE r.event_id = ? AND r.status = 'registered' AND s.status = 'ativo'`, ev.id);
+      const dp = ev.event_date.split('-').reverse().join('/');
+      for (const reg of regs) {
+        matches.push({
+          student_id: reg.student_id,
+          dedupe_token: `evento_lembrete:${ev.id}:${ev.event_date}`,
+          vars: { evento: ev.name, data: dp, horario: ev.start_time }
+        });
+      }
+    }
+  } else if (trigger === 'mudanca_horario') {
+    if (extraCtx.classId && extraCtx.newClass) {
+      const cls = extraCtx.newClass;
+      const enrs = await all(db, `SELECT e.student_id FROM class_enrollments e JOIN students s ON s.id = e.student_id
+        WHERE e.class_id = ? AND e.status IN ('enrolled', 'waitlist') AND s.status = 'ativo'`, extraCtx.classId);
+      const horario = `${COMM_WD_NAMES[cls.weekday]} · ${cls.start_time}–${cls.end_time}`;
+      for (const e of enrs) {
+        matches.push({
+          student_id: e.student_id,
+          dedupe_token: `mudanca_horario:${extraCtx.classId}:${cls.weekday}-${cls.start_time}-${cls.end_time}`,
+          vars: { turma: cls.name, horario }
+        });
+      }
+    }
+  } else if (trigger === 'mensalidade_vencida') {
+    const minDays = rule.threshold_days || 3;
+    const cutoff = addDays(today, -minDays);
+    const bucket = Math.floor(dnum(today) / Math.max(1, rule.cooldown_days || 7));
+    const overdue = await all(db, `SELECT fc.id charge_id, fc.student_id, fc.due_date
+      FROM fin_charges fc JOIN students s ON s.id = fc.student_id
+      WHERE s.status IN ('ativo', 'trancado') AND fc.cancelled_at IS NULL AND fc.due_date <= ?
+        AND fc.paid_cents < (fc.amount_cents - fc.discount_cents + fc.surcharge_cents)
+      ORDER BY fc.due_date ASC`, cutoff);
+    const seenStu = new Set();
+    for (const c of overdue) {
+      if (seenStu.has(c.student_id)) continue;
+      seenStu.add(c.student_id);
+      matches.push({
+        student_id: c.student_id,
+        dedupe_token: `mensalidade_vencida:${c.charge_id}:b${bucket}`,
+        vars: { dias: daysBetween(c.due_date, today), data: c.due_date.split('-').reverse().join('/') }
+      });
+    }
+  } else if (trigger === 'boas_vindas') {
+    const windowDays = rule.threshold_days || 7;
+    const since = addDays(today, -windowDays);
+    const stuRows = extraCtx.studentId
+      ? await all(db, "SELECT id, start_date FROM students WHERE id = ? AND status = 'ativo'", extraCtx.studentId)
+      : await all(db, "SELECT id, start_date FROM students WHERE status = 'ativo' AND start_date >= ?", since);
+    for (const s of stuRows) {
+      matches.push({
+        student_id: s.id,
+        dedupe_token: `boas_vindas:${s.id}`,
+        vars: { data: s.start_date.split('-').reverse().join('/') }
+      });
+    }
+  } else if (trigger === 'aniversario') {
+    const mmdd = today.slice(5, 10);
+    const year = Number(today.slice(0, 4));
+    const isLeap = (year % 4 === 0 && year % 100 !== 0) || (year % 400 === 0);
+    const bdays = await all(db, `SELECT id, birth_date FROM students WHERE status = 'ativo' AND birth_date IS NOT NULL
+      AND (substr(birth_date, 6, 5) = ? ${!isLeap && mmdd === '02-28' ? "OR substr(birth_date, 6, 5) = '02-29'" : ''})`, mmdd);
+    for (const s of bdays) {
+      matches.push({
+        student_id: s.id,
+        dedupe_token: `aniversario:${year}:${s.id}`,
+        vars: { data: today.split('-').reverse().join('/') }
+      });
+    }
+  }
+
+  return { skippedReason: null, matches: matches.slice(0, rule.daily_limit || 100) };
+}
+
+const COMM_TRIGGER_CATEGORY = {
+  proxima_aula: 'aula',
+  faltas_consecutivas: 'frequencia',
+  sem_frequencia: 'retencao',
+  evento_lembrete: 'evento',
+  mudanca_horario: 'horario',
+  mensalidade_vencida: 'financeiro',
+  boas_vindas: 'boas_vindas',
+  aniversario: 'aniversario'
+};
+
+async function commExecuteSingleRule(db, env, rule, actorId, mode = 'manual', dryRun = false, extraCtx = {}) {
+  const evalRes = await commEvaluateAutomationCandidates(db, rule, extraCtx);
+  const nowIso = new Date().toISOString();
+  if (evalRes.skippedReason) {
+    if (!dryRun) {
+      const runId = uuid();
+      await db.batch([
+        db.prepare(`INSERT INTO comm_automation_runs (id, automation_id, trigger_type, mode, status, matched_count, dispatched_count, skipped_dedupe_count, failed_count, note, triggered_by, ran_at)
+          VALUES (?, ?, ?, ?, 'skipped', 0, 0, 0, 0, ?, ?, ?)`).bind(runId, rule.id, rule.trigger_type, mode, evalRes.skippedReason, actorId, nowIso),
+        audit(db, 'comm_automation_ran', { actor: actorId, detail: { execucao: runId, gatilho: rule.trigger_type, enviados: 0, ignorados: 0, falhas: 0 } })
+      ]);
+    }
+    return { rule_id: rule.id, trigger_type: rule.trigger_type, status: 'skipped', matched: 0, sent: 0, skipped_dedupe: 0, failed: 0, note: evalRes.skippedReason };
+  }
+
+  // Filtra alunos em cooldown recente para esta mesma regra (camada adicional além da dedupe_key)
+  const cooldownDays = rule.cooldown_days || 0;
+  const cooldownIso = cooldownDays > 0 ? new Date(Date.now() - cooldownDays * 864e5).toISOString() : null;
+  const eligibleMatches = [];
+  let skippedCooldown = 0;
+
+  for (const m of evalRes.matches) {
+    if (cooldownIso) {
+      const recent = await first(db, `SELECT 1 x FROM comm_deliveries d JOIN comm_campaigns c ON c.id = d.campaign_id
+        WHERE c.automation_id = ? AND d.student_id = ? AND d.status IN ('sent', 'delivered', 'read') AND d.sent_at > ? LIMIT 1`,
+        rule.id, m.student_id, cooldownIso);
+      if (recent) { skippedCooldown++; continue; }
+    }
+    eligibleMatches.push(m);
+  }
+
+  if (dryRun) {
+    return {
+      rule_id: rule.id,
+      trigger_type: rule.trigger_type,
+      status: 'ok',
+      matched: evalRes.matches.length,
+      eligible: eligibleMatches.length,
+      skipped_dedupe: skippedCooldown,
+      sent: 0,
+      failed: 0,
+      dry_run: true
+    };
+  }
+
+  if (!eligibleMatches.length) {
+    const runId = uuid();
+    await db.batch([
+      db.prepare('UPDATE comm_automations SET last_run_at = ? WHERE id = ?').bind(nowIso, rule.id),
+      db.prepare(`INSERT INTO comm_automation_runs (id, automation_id, trigger_type, mode, status, matched_count, dispatched_count, skipped_dedupe_count, failed_count, note, triggered_by, ran_at)
+        VALUES (?, ?, ?, ?, 'ok', ?, 0, ?, 0, ?, ?, ?)`).bind(runId, rule.id, rule.trigger_type, mode, evalRes.matches.length, skippedCooldown, evalRes.matches.length ? 'Todos os destinatários já receberam aviso dentro da janela de proteção.' : 'Nenhum destinatário elegível no momento.', actorId, nowIso),
+      audit(db, 'comm_automation_ran', { actor: actorId, detail: { execucao: runId, gatilho: rule.trigger_type, enviados: 0, ignorados: skippedCooldown, falhas: 0 } })
+    ]);
+    return { rule_id: rule.id, trigger_type: rule.trigger_type, status: 'ok', matched: evalRes.matches.length, sent: 0, skipped_dedupe: skippedCooldown, failed: 0 };
+  }
+
+  // Resolve destinatários (aluno e/ou responsável) preservando as variáveis específicas de cada match
+  const uniqueStudentIds = [...new Set(eligibleMatches.map(m => m.student_id))];
+  const baseRecipients = await commResolveRecipients(db, rule.audience_type, { student_ids: uniqueStudentIds, student_status: 'todos' });
+  const expanded = [];
+  for (const m of eligibleMatches) {
+    for (const r of baseRecipients.filter(x => x.student_id === m.student_id)) {
+      expanded.push({ ...r, dedupe_token: m.dedupe_token, vars: { ...r.vars, ...m.vars } });
+    }
+  }
+
+  const cid = uuid();
+  const channels = JSON.parse(rule.channels || '["internal"]');
+  const category = COMM_TRIGGER_CATEGORY[rule.trigger_type] || 'geral';
+  await db.batch([
+    db.prepare(`INSERT INTO comm_campaigns
+      (id, kind, category, title, body, channels, audience_type, segment_json, status, automation_id, total_recipients, log_crm, created_by, created_at, updated_at)
+      VALUES (?, 'automacao', ?, ?, ?, ?, ?, ?, 'processing', ?, ?, ?, ?, ?, ?)`)
+      .bind(cid, category, rule.template_title, rule.template_body, rule.channels, rule.audience_type, JSON.stringify({ trigger_type: rule.trigger_type }), rule.id, expanded.length, rule.log_crm, actorId, nowIso, nowIso),
+    audit(db, 'comm_campaign_created', { actor: actorId, detail: { campanha: cid, tipo: 'automacao', categoria: category, publico: rule.audience_type, canais: channels, agendada: false, destinatarios: expanded.length } })
+  ]);
+
+  // Entrega cada item usando o dedupe_token determinístico da regra
+  const [settings, provMap] = await Promise.all([getSettings(db), commGetProvidersMap(db, env)]);
+  const academyName = settings.academy_name || 'Academia';
+  let sentCount = 0, failedCount = 0, blockedCount = 0, skippedDedupe = skippedCooldown;
+  const stmts = [];
+  const crmLogged = new Set(), taskCreated = new Set();
+
+  let defaultAssignee = actorId;
+  if (!defaultAssignee && rule.create_crm_task === 1) {
+    const adm = await first(db, "SELECT id FROM staff WHERE active = 1 ORDER BY CASE role WHEN 'admin' THEN 0 ELSE 1 END, created_at ASC LIMIT 1");
+    defaultAssignee = adm ? adm.id : null;
+  }
+
+  for (const r of expanded) {
+    const titleRendered = commRenderTemplate(rule.template_title, { ...r.vars, academia: academyName }).slice(0, 140);
+    const bodyRendered = commRenderTemplate(rule.template_body, { ...r.vars, academia: academyName }).slice(0, 4000);
+    for (const ch of channels) {
+      const dedupeKey = `auto:${r.dedupe_token}:${ch}:${r.target_key}`;
+      if (await first(db, 'SELECT 1 x FROM comm_deliveries WHERE dedupe_key = ?', dedupeKey)) {
+        skippedDedupe++;
+        continue;
+      }
+      const prov = provMap.get(ch);
+      const delivId = uuid();
+      const destination = ch === 'email' ? r.email : ch === 'whatsapp' ? r.phone_digits : null;
+      const provName = ch === 'internal' ? 'tatame' : (prov ? prov.provider : 'none');
+      let status = 'queued', providerRef = null, errorCode = null, errorDetail = null, sentAt = null;
+
+      if (ch === 'internal') {
+        status = 'sent'; sentAt = nowIso; sentCount++;
+      } else {
+        const extRes = await commDispatchExternal(env, prov, { id: delivId, channel: ch, destination, rendered_title: titleRendered, rendered_body: bodyRendered });
+        status = extRes.status; providerRef = extRes.provider_ref; errorCode = extRes.error_code; errorDetail = extRes.error_detail;
+        if (status === 'sent') { sentAt = nowIso; sentCount++; }
+        else { if (status === 'blocked_unconfigured' || status === 'skipped_no_contact') blockedCount++; failedCount++; }
+      }
+
+      let crmIntId = null;
+      if (status === 'sent' && rule.log_crm === 1 && r.student_id && !crmLogged.has(`${r.student_id}:${ch}`)) {
+        crmLogged.add(`${r.student_id}:${ch}`);
+        crmIntId = uuid();
+        const crmKind = ch === 'whatsapp' ? 'whatsapp' : ch === 'email' ? 'email' : 'nota';
+        stmts.push(db.prepare('INSERT INTO crm_interactions (id, student_id, kind, body, occurred_at, staff_id) VALUES (?, ?, ?, ?, ?, ?)')
+          .bind(crmIntId, r.student_id, crmKind, `[Automação · ${rule.name}] ${titleRendered}\n${bodyRendered}`.slice(0, 1900), nowIso, actorId));
+      }
+      if (status === 'sent' && rule.create_crm_task === 1 && r.student_id && defaultAssignee && !taskCreated.has(r.student_id)) {
+        taskCreated.add(r.student_id);
+        const openTask = await first(db, 'SELECT 1 x FROM crm_tasks WHERE student_id = ? AND done_at IS NULL LIMIT 1', r.student_id);
+        if (!openTask) {
+          stmts.push(db.prepare('INSERT INTO crm_tasks (id, student_id, title, notes, due_date, assignee_id, created_by) VALUES (?, ?, ?, ?, ?, ?, ?)')
+            .bind(uuid(), r.student_id, `Acompanhamento: ${rule.name}`.slice(0, 120), titleRendered.slice(0, 900), todayStr(), defaultAssignee, actorId));
+        }
+      }
+
+      stmts.push(db.prepare(`INSERT OR IGNORE INTO comm_deliveries
+        (id, campaign_id, recipient_kind, student_id, portal_account_id, staff_id, channel, provider, destination, rendered_title, rendered_body, status, attempts, provider_ref, error_code, error_detail, dedupe_key, crm_interaction_id, last_attempt_at, sent_at, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .bind(delivId, cid, r.recipient_kind, r.student_id, r.portal_account_id, r.staff_id, ch, provName, destination, titleRendered, bodyRendered, status, providerRef, errorCode, errorDetail, dedupeKey, crmIntId, nowIso, sentAt, nowIso));
+    }
+  }
+
+  for (let i = 0; i < stmts.length; i += 60) await db.batch(stmts.slice(i, i + 60));
+
+  const agg = await first(db, `SELECT count(*) total,
+      coalesce(sum(CASE WHEN status IN ('sent', 'delivered', 'read') THEN 1 ELSE 0 END), 0) sent,
+      coalesce(sum(CASE WHEN status IN ('failed', 'blocked_unconfigured', 'skipped_no_contact') THEN 1 ELSE 0 END), 0) failed
+    FROM comm_deliveries WHERE campaign_id = ?`, cid);
+
+  const campStatus = agg.total === 0 ? 'completed' : agg.sent > 0 && agg.failed > 0 ? 'partial' : agg.sent > 0 ? 'completed' : 'failed';
+  const runStatus = agg.failed > 0 && agg.sent === 0 ? 'failed' : agg.failed > 0 ? 'partial' : 'ok';
+  const runId = uuid();
+
+  await db.batch([
+    db.prepare('UPDATE comm_campaigns SET status = ?, total_recipients = ?, sent_count = ?, failed_count = ?, executed_at = ?, updated_at = ? WHERE id = ?')
+      .bind(campStatus, expanded.length, agg.sent, agg.failed, nowIso, nowIso, cid),
+    db.prepare('UPDATE comm_automations SET last_run_at = ? WHERE id = ?').bind(nowIso, rule.id),
+    db.prepare(`INSERT INTO comm_automation_runs (id, automation_id, campaign_id, trigger_type, mode, status, matched_count, dispatched_count, skipped_dedupe_count, failed_count, triggered_by, ran_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(runId, rule.id, cid, rule.trigger_type, mode, runStatus, evalRes.matches.length, agg.sent, skippedDedupe, agg.failed, actorId, nowIso),
+    audit(db, 'comm_campaign_dispatched', { actor: actorId, detail: { campanha: cid, enviados: agg.sent, falhas: agg.failed, bloqueados: blockedCount } }),
+    audit(db, 'comm_automation_ran', { actor: actorId, detail: { execucao: runId, gatilho: rule.trigger_type, enviados: agg.sent, ignorados: skippedDedupe, falhas: agg.failed } })
+  ]);
+
+  return { rule_id: rule.id, campaign_id: cid, trigger_type: rule.trigger_type, status: runStatus, matched: evalRes.matches.length, sent: agg.sent, skipped_dedupe: skippedDedupe, failed: agg.failed };
+}
+
+async function commRunAutomations(db, env, actorId, b = {}) {
+  const dryRun = flag(b.dry_run, 'Simulação', 0) === 1;
+  const ruleId = b.automation_id ? idOf(b.automation_id, 'Regra de automação', true) : null;
+  const rules = ruleId
+    ? await all(db, 'SELECT * FROM comm_automations WHERE id = ?', ruleId)
+    : await all(db, 'SELECT * FROM comm_automations WHERE enabled = 1 ORDER BY id ASC');
+  if (ruleId && !rules.length) throw new HttpError(404, 'Regra de automação não encontrada.');
+  const dueRes = dryRun ? { processed: 0, sent: 0, failed: 0 } : await commProcessDueCampaigns(db, env, actorId);
+  const results = [];
+  for (const r of rules) {
+    results.push(await commExecuteSingleRule(db, env, r, actorId, 'manual', dryRun));
+  }
+  return { dry_run: dryRun, scheduled_processed: dueRes, results, ...(await commAutomationsView(db, env)) };
+}
+
+async function commTriggerWelcomeIfEnabled(db, env, actorId, studentId) {
+  const rule = await first(db, "SELECT * FROM comm_automations WHERE trigger_type = 'boas_vindas' AND enabled = 1");
+  if (!rule) return;
+  await commExecuteSingleRule(db, env, rule, actorId, 'event_hook', false, { studentId });
+}
+
+async function commTriggerScheduleChangeIfEnabled(db, env, actorId, classId, oldCls, newCls) {
+  const rule = await first(db, "SELECT * FROM comm_automations WHERE trigger_type = 'mudanca_horario' AND enabled = 1");
+  if (!rule) return;
+  await commExecuteSingleRule(db, env, rule, actorId, 'event_hook', false, { classId, oldClass: oldCls, newClass: newCls });
+}
+
+// ---------- Consultas da Central, Caixa de Entrada e Portal ----------
+async function commOverviewView(db, env, me) {
+  const today = todayStr(), since30 = addDays(today, -30);
+  const [kpis, unreadStaff, scheduled, recentCampaigns, recentRuns, provView, finAvail, settings] = await Promise.all([
+    first(db, `SELECT
+        (SELECT count(*) FROM comm_campaigns WHERE substr(created_at, 1, 10) >= ?) campaigns_30d,
+        (SELECT count(*) FROM comm_campaigns WHERE status = 'scheduled') scheduled_pending,
+        (SELECT count(*) FROM comm_deliveries WHERE status IN ('sent', 'delivered', 'read') AND substr(created_at, 1, 10) >= ?) sent_30d,
+        (SELECT count(*) FROM comm_deliveries WHERE read_at IS NOT NULL AND substr(created_at, 1, 10) >= ?) read_30d,
+        (SELECT count(*) FROM comm_deliveries WHERE status IN ('failed', 'blocked_unconfigured', 'skipped_no_contact') AND substr(created_at, 1, 10) >= ?) failed_30d,
+        (SELECT count(*) FROM comm_automations WHERE enabled = 1) active_automations`,
+      since30, since30, since30, since30),
+    first(db, "SELECT count(*) n FROM comm_deliveries WHERE recipient_kind = 'staff' AND staff_id = ? AND channel = 'internal' AND status IN ('sent', 'delivered') AND read_at IS NULL", me.id),
+    all(db, `SELECT c.*, s.name author_name FROM comm_campaigns c LEFT JOIN staff s ON s.id = c.created_by
+      WHERE c.status = 'scheduled' ORDER BY c.scheduled_for ASC LIMIT 15`),
+    all(db, `SELECT c.*, s.name author_name FROM comm_campaigns c LEFT JOIN staff s ON s.id = c.created_by
+      ORDER BY c.created_at DESC LIMIT 20`),
+    all(db, `SELECT r.*, a.name automation_name FROM comm_automation_runs r LEFT JOIN comm_automations a ON a.id = r.automation_id
+      ORDER BY r.ran_at DESC LIMIT 10`),
+    commProvidersView(db, env),
+    hasFinanceiro(db),
+    getSettings(db)
+  ]);
+
+  // Alunos que precisam de acompanhamento de relacionamento/retenção
+  const riskDays = riskDaysOf(settings.risk_days);
+  const cutoff = addDays(today, -riskDays);
+  const followups = await all(db, `SELECT s.id, s.name, s.belt, s.degrees, s.phone, s.email, s.start_date,
+      (SELECT max(l.date) FROM attendance a JOIN lessons l ON l.id = a.lesson_id WHERE a.student_id = s.id) last_attendance,
+      (SELECT max(occurred_at) FROM crm_interactions ci WHERE ci.student_id = s.id) last_contact_at,
+      (SELECT count(*) FROM crm_tasks ct WHERE ct.student_id = s.id AND ct.done_at IS NULL) open_tasks,
+      (SELECT max(sent_at) FROM comm_deliveries cd WHERE cd.student_id = s.id AND cd.status IN ('sent', 'delivered', 'read')) last_message_at
+    FROM students s
+    WHERE s.status = 'ativo'
+      AND coalesce((SELECT max(l.date) FROM attendance a JOIN lessons l ON l.id = a.lesson_id WHERE a.student_id = s.id), s.start_date) <= ?
+    ORDER BY coalesce((SELECT max(l.date) FROM attendance a JOIN lessons l ON l.id = a.lesson_id WHERE a.student_id = s.id), s.start_date) ASC
+    LIMIT 25`, cutoff);
+
+  const [classes, eventsList] = await Promise.all([
+    all(db, 'SELECT id, name, weekday, start_time, end_time, modality FROM classes WHERE active = 1 ORDER BY weekday, start_time'),
+    (await hasEvents(db)) ? all(db, "SELECT id, name, event_date, status, modality FROM events WHERE status IN ('published', 'closed') ORDER BY event_date DESC LIMIT 50") : Promise.resolve([])
+  ]);
+
+  return {
+    today,
+    financial_available: finAvail,
+    risk_days: riskDays,
+    kpis: {
+      campaigns_30d: kpis.campaigns_30d,
+      scheduled_pending: kpis.scheduled_pending,
+      sent_30d: kpis.sent_30d,
+      read_30d: kpis.read_30d,
+      read_rate_30d: kpis.sent_30d > 0 ? Math.round((kpis.read_30d / kpis.sent_30d) * 100) : 0,
+      failed_30d: kpis.failed_30d,
+      active_automations: kpis.active_automations,
+      unread_inbox: unreadStaff.n
+    },
+    providers: provView.providers,
+    scheduled: scheduled.map(c => commCampaignSummaryOut(c, me)),
+    recent_campaigns: recentCampaigns.map(c => commCampaignSummaryOut(c, me)),
+    recent_runs: recentRuns,
+    followups: followups.map(f => ({
+      ...f,
+      days_without_training: daysBetween(f.last_attendance || f.start_date, today)
+    })),
+    filter_options: {
+      classes,
+      events: eventsList
+    }
+  };
+}
+
+function commCampaignSummaryOut(c, me) {
+  const mine = c.created_by === me.id && Date.now() - Date.parse(c.created_at) < 7 * 864e5;
+  return {
+    id: c.id,
+    kind: c.kind,
+    category: c.category,
+    title: c.title,
+    body: c.body,
+    channels: JSON.parse(c.channels || '["internal"]'),
+    audience_type: c.audience_type,
+    segment: JSON.parse(c.segment_json || '{}'),
+    status: c.status,
+    scheduled_for: c.scheduled_for,
+    scheduled_local: c.scheduled_local,
+    automation_id: c.automation_id,
+    total_recipients: c.total_recipients,
+    sent_count: c.sent_count,
+    failed_count: c.failed_count,
+    read_count: c.read_count,
+    log_crm: c.log_crm === 1,
+    author_name: c.author_name || null,
+    created_at: c.created_at,
+    executed_at: c.executed_at,
+    cancelled_at: c.cancelled_at,
+    cancel_reason: c.cancel_reason,
+    can_cancel: c.status === 'scheduled' && (me.role === 'admin' || mine)
+  };
+}
+
+async function commListCampaigns(db, q, me) {
+  const where = [];
+  const params = [];
+  const status = q.get('status');
+  if (status && status !== 'todos') {
+    if (!['draft', 'scheduled', 'processing', 'completed', 'partial', 'failed', 'cancelled'].includes(status)) bad('Situação inválida.');
+    where.push('c.status = ?'); params.push(status);
+  }
+  const category = q.get('category');
+  if (category && category !== 'todas') {
+    if (!COMM_CATEGORIES.includes(category)) bad('Categoria inválida.');
+    where.push('c.category = ?'); params.push(category);
+  }
+  const kind = q.get('kind');
+  if (kind && kind !== 'todos') {
+    if (!COMM_KINDS.includes(kind)) bad('Tipo inválido.');
+    where.push('c.kind = ?'); params.push(kind);
+  }
+  const channel = q.get('channel');
+  if (channel && channel !== 'todos') {
+    if (!COMM_CHANNELS.includes(channel)) bad('Canal inválido.');
+    where.push('EXISTS (SELECT 1 FROM json_each(c.channels) WHERE value = ?)'); params.push(channel);
+  }
+  const search = (q.get('q') || '').trim();
+  if (search) {
+    if (search.length > 80) bad('Busca muito longa.');
+    const pat = `%${search.replace(/[\\%_]/g, '\\$&')}%`;
+    where.push("(c.title LIKE ? ESCAPE '\\' OR c.body LIKE ? ESCAPE '\\')");
+    params.push(pat, pat);
+  }
+  const sqlWhere = where.length ? 'WHERE ' + where.join(' AND ') : '';
+  const rows = await all(db, `SELECT c.*, s.name author_name FROM comm_campaigns c LEFT JOIN staff s ON s.id = c.created_by
+    ${sqlWhere} ORDER BY c.created_at DESC LIMIT 100`, ...params);
+  return { items: rows.map(c => commCampaignSummaryOut(c, me)) };
+}
+
+async function commCampaignDetailView(db, id, me) {
+  const c = await first(db, `SELECT c.*, s.name author_name FROM comm_campaigns c LEFT JOIN staff s ON s.id = c.created_by WHERE c.id = ?`, id);
+  if (!c) throw new HttpError(404, 'Comunicado não encontrado.');
+  const deliveries = await all(db, `SELECT d.id, d.recipient_kind, d.student_id, d.portal_account_id, d.staff_id, d.channel, d.provider,
+      d.status, d.attempts, d.provider_ref, d.error_code, d.error_detail, d.last_attempt_at, d.sent_at, d.read_at, d.created_at,
+      s.name student_name, pa.name portal_name, st.name staff_name
+    FROM comm_deliveries d
+    LEFT JOIN students s ON s.id = d.student_id
+    LEFT JOIN portal_accounts pa ON pa.id = d.portal_account_id
+    LEFT JOIN staff st ON st.id = d.staff_id
+    WHERE d.campaign_id = ?
+    ORDER BY CASE d.status WHEN 'failed' THEN 0 WHEN 'blocked_unconfigured' THEN 1 WHEN 'skipped_no_contact' THEN 2 ELSE 3 END, d.created_at DESC
+    LIMIT 500`, id);
+  return {
+    campaign: commCampaignSummaryOut(c, me),
+    deliveries: deliveries.map(d => ({
+      id: d.id,
+      recipient_kind: d.recipient_kind,
+      recipient_name: d.recipient_kind === 'staff' ? (d.staff_name || 'Equipe')
+        : d.recipient_kind === 'guardian' ? `${d.portal_name || 'Responsável'}${d.student_name ? ` (${d.student_name})` : ''}`
+        : (d.student_name || d.portal_name || 'Aluno'),
+      student_id: d.student_id,
+      channel: d.channel,
+      provider: d.provider,
+      status: d.status,
+      attempts: d.attempts,
+      provider_ref: d.provider_ref,
+      error_code: d.error_code,
+      error_detail: d.error_detail,
+      sent_at: d.sent_at,
+      read_at: d.read_at,
+      can_retry: me.role === 'admin' && d.channel !== 'internal' && ['failed', 'blocked_unconfigured', 'skipped_no_contact'].includes(d.status) && d.attempts < COMM_RETRY_MAX
+    }))
+  };
+}
+
+async function commStaffInboxView(db, me) {
+  const rows = await all(db, `SELECT d.id, d.campaign_id, d.rendered_title title, d.rendered_body body, d.status, d.sent_at, d.read_at,
+      c.category, s.name author_name
+    FROM comm_deliveries d
+    JOIN comm_campaigns c ON c.id = d.campaign_id
+    LEFT JOIN staff s ON s.id = c.created_by
+    WHERE d.recipient_kind = 'staff' AND d.staff_id = ? AND d.channel = 'internal' AND d.status IN ('sent', 'delivered', 'read')
+    ORDER BY d.sent_at DESC LIMIT 100`, me.id);
+  const unread = rows.filter(r => !r.read_at).length;
+  return { unread, items: rows };
+}
+
+async function commMarkStaffRead(db, me, delivId) {
+  const d = await first(db, `SELECT id, campaign_id, read_at FROM comm_deliveries WHERE id = ? AND recipient_kind = 'staff' AND staff_id = ? AND channel = 'internal'`, delivId, me.id);
+  if (!d) throw new HttpError(404, 'Mensagem não encontrada na sua caixa de entrada.');
+  if (!d.read_at) {
+    const nowIso = new Date().toISOString();
+    const res = await db.batch([
+      db.prepare(`UPDATE comm_deliveries SET status = 'read', read_at = ? WHERE id = ? AND read_at IS NULL`).bind(nowIso, d.id),
+      audit(db, 'comm_message_read', { actor: me.id, detail: { entrega: d.id, perfil: 'staff' } }, { where: 'EXISTS (SELECT 1 FROM comm_deliveries WHERE id = ? AND read_at = ?)', params: [d.id, nowIso] })
+    ]);
+    if (res?.[0]?.meta?.changes === 1) {
+      await run(db, 'UPDATE comm_campaigns SET read_count = (SELECT count(*) FROM comm_deliveries WHERE campaign_id = ? AND read_at IS NOT NULL) WHERE id = ?', d.campaign_id, d.campaign_id);
+    }
+  }
+  return commStaffInboxView(db, me);
+}
+
+async function commStudentHistoryView(db, studentId) {
+  const rows = await all(db, `SELECT d.id, d.campaign_id, d.recipient_kind, d.channel, d.provider, d.rendered_title title, d.rendered_body body,
+      d.status, d.attempts, d.error_detail, d.sent_at, d.read_at, d.created_at, c.category, c.kind, s.name author_name
+    FROM comm_deliveries d
+    JOIN comm_campaigns c ON c.id = d.campaign_id
+    LEFT JOIN staff s ON s.id = c.created_by
+    WHERE d.student_id = ?
+    ORDER BY d.created_at DESC LIMIT 100`, studentId);
+  return { items: rows };
+}
+
+// ---------- Caixa de mensagens internas no Portal (projeção fechada) ----------
+async function portalMessagesView(db, me) {
+  const sids = me.students.map(s => s.id);
+  const stuMap = new Map(me.students.map(s => [s.id, s.name]));
+  const rows = await all(db, `SELECT d.id, d.campaign_id, d.recipient_kind, d.student_id, d.rendered_title title, d.rendered_body body,
+      d.sent_at, d.read_at, c.category
+    FROM comm_deliveries d
+    JOIN comm_campaigns c ON c.id = d.campaign_id
+    WHERE d.channel = 'internal' AND d.status IN ('sent', 'delivered', 'read')
+      AND (d.portal_account_id = ? OR (d.portal_account_id IS NULL AND d.recipient_kind = 'student' AND d.student_id IN (SELECT value FROM json_each(?))))
+    ORDER BY d.sent_at DESC LIMIT 80`, me.id, JSON.stringify(sids));
+
+  const items = rows.map(r => ({
+    id: r.id,
+    category: r.category,
+    recipient_kind: r.recipient_kind,
+    student_id: r.student_id || null,
+    student_name: r.student_id ? (stuMap.get(r.student_id) || null) : null,
+    title: r.title,
+    body: r.body,
+    sent_at: r.sent_at,
+    read: !!r.read_at,
+    read_at: r.read_at || null
+  }));
+  return { unread: items.filter(i => !i.read).length, items };
+}
+
+async function portalMarkMessageRead(db, me, delivId) {
+  const sids = me.students.map(s => s.id);
+  const d = await first(db, `SELECT id, campaign_id, read_at FROM comm_deliveries
+    WHERE id = ? AND channel = 'internal' AND status IN ('sent', 'delivered', 'read')
+      AND (portal_account_id = ? OR (portal_account_id IS NULL AND recipient_kind = 'student' AND student_id IN (SELECT value FROM json_each(?))))`,
+    delivId, me.id, JSON.stringify(sids));
+  if (!d) throw new HttpError(404, 'Mensagem não encontrada.');
+  if (!d.read_at) {
+    const nowIso = new Date().toISOString();
+    const res = await db.batch([
+      db.prepare(`UPDATE comm_deliveries SET status = 'read', read_at = ? WHERE id = ? AND read_at IS NULL`).bind(nowIso, d.id),
+      audit(db, 'comm_message_read', { detail: { entrega: d.id, perfil: 'portal' } }, { where: 'EXISTS (SELECT 1 FROM comm_deliveries WHERE id = ? AND read_at = ?)', params: [d.id, nowIso] })
+    ]);
+    if (res?.[0]?.meta?.changes === 1) {
+      await run(db, 'UPDATE comm_campaigns SET read_count = (SELECT count(*) FROM comm_deliveries WHERE campaign_id = ? AND read_at IS NOT NULL) WHERE id = ?', d.campaign_id, d.campaign_id);
+    }
+  }
+  return portalMessagesView(db, me);
+}
+
 const eventNorm = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
 const EVENT_NOW = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 
@@ -3470,6 +4929,9 @@ async function route(req, env, url, ctx) {
       db.prepare(`INSERT INTO students (id, ${cols.join(',')}) VALUES (?, ${cols.map(() => '?').join(',')})`).bind(id, ...cols.map(c => o[c])),
       audit(db, 'student_created', { actor: me.id, target: ['student', id], detail: { situacao: o.status, faixa: o.belt, graus: o.degrees } })
     ]);
+    if (o.status === 'ativo' && (await hasComm(db))) {
+      await commTriggerWelcomeIfEnabled(db, env, me.id, id).catch(() => {});
+    }
     return json(await studentDetail(db, id), 201);
   }
   if ((m = path.match(/^\/api\/students\/([0-9a-f-]{36})$/))) {
@@ -3604,7 +5066,7 @@ async function route(req, env, url, ctx) {
         'indicacoes', (SELECT count(*) FROM crm_leads WHERE referred_student_id = ?),
         'professores', (SELECT count(*) FROM student_instructors WHERE student_id = ?)
       )`;
-      const hasEnr = await hasEnrollments(db), hasEv = await hasEvents(db);
+      const hasEnr = await hasEnrollments(db), hasEv = await hasEvents(db), hasCm = await hasComm(db);
       const evCond = hasEv ? ' AND NOT EXISTS (SELECT 1 FROM event_results WHERE student_id = ?) AND NOT EXISTS (SELECT 1 FROM event_registrations WHERE student_id = ? AND checked_in = 1)' : '';
       const evCP = hasEv ? [id, id] : [];
       const fullCond = `${cond}${evCond}`, fullCP = [...CP, ...evCP];
@@ -3615,6 +5077,10 @@ async function route(req, env, url, ctx) {
           where: `${fullCond}${previewCond}`, params: [...fullCP, ...PP]
         }),
         // 2–6. Limpeza explícita dos registros auxiliares do aluno (sem depender de ON DELETE CASCADE/SET NULL).
+        ...(hasCm ? [
+          db.prepare(`DELETE FROM comm_deliveries WHERE student_id = ? AND ${fullCond} AND ${audited}`).bind(id, ...fullCP, id),
+          db.prepare(`UPDATE comm_deliveries SET portal_account_id = NULL WHERE portal_account_id IN (${ORPHAN}) AND ${fullCond} AND ${audited}`).bind(...OP, ...fullCP, id)
+        ] : []),
         ...(hasEv ? [db.prepare(`DELETE FROM event_registrations WHERE student_id = ? AND checked_in = 0 AND ${fullCond} AND ${audited}`).bind(id, ...fullCP, id)] : []),
         ...(hasEnr ? [db.prepare(`DELETE FROM class_enrollments WHERE student_id = ? AND ${fullCond} AND ${audited}`).bind(id, ...fullCP, id)] : []),
         db.prepare(`DELETE FROM checkin_requests WHERE student_id = ? AND ${fullCond} AND ${audited}`).bind(id, ...fullCP, id),
@@ -3915,6 +5381,10 @@ async function route(req, env, url, ctx) {
           : db.prepare('UPDATE classes SET name=?, weekday=?, start_time=?, end_time=?, level=?, modality=?, instructor_id=?, active=? WHERE id=?').bind(o.name, o.weekday, o.start_time, o.end_time, o.level, o.modality, o.instructor_id, o.active, m[1]),
         ...(campos.length ? [audit(db, 'class_updated', { actor: me.id, target: T, detail: { campos } }, alive)] : [])
       ]);
+      const schedChanged = o.active === 1 && ex.active === 1 && (o.weekday !== ex.weekday || o.start_time !== ex.start_time || o.end_time !== ex.end_time);
+      if (schedChanged && (await hasComm(db))) {
+        await commTriggerScheduleChangeIfEnabled(db, env, me.id, m[1], ex, o).catch(() => {});
+      }
       const [row, cm] = await Promise.all([first(db, 'SELECT * FROM classes WHERE id = ?', m[1]), classCountsMap(db)]);
       return json(attachClassMetrics(row, cm.counts));
     }
@@ -6233,6 +7703,89 @@ async function route(req, env, url, ctx) {
       ]);
       return json(await eventDetailView(db, eid));
     }
+  }
+
+  // ---------- Central de Comunicação e Automações (migração 014) ----------
+  if ((m = path.match(/^\/api\/students\/([0-9a-f-]{36})\/communications$/)) && method === 'GET') {
+    if (!(await hasComm(db))) throw new HttpError(501, 'A central de comunicação ainda não está disponível nesta instalação.');
+    const sid = m[1];
+    if (!(await first(db, 'SELECT 1 x FROM students WHERE id = ?', sid))) throw new HttpError(404, 'Aluno não encontrado.');
+    return json(await commStudentHistoryView(db, sid));
+  }
+
+  if (path.startsWith('/api/comm/')) {
+    if (!(await hasComm(db))) throw new HttpError(501, 'A central de comunicação e automações ainda não está disponível nesta instalação.');
+    if (path !== '/api/comm/process-due' && path !== '/api/comm/automations/run') {
+      await commProcessDueCampaigns(db, env).catch(() => {});
+    }
+
+    if (path === '/api/comm/overview' && method === 'GET') {
+      return json(await commOverviewView(db, env, me));
+    }
+    if (path === '/api/comm/segment-preview' && method === 'POST') {
+      return json(await commSegmentPreview(db, env, await body()));
+    }
+    if (path === '/api/comm/campaigns' && method === 'GET') {
+      return json(await commListCampaigns(db, url.searchParams, me));
+    }
+    if (path === '/api/comm/campaigns' && method === 'POST') {
+      const out = await commCreateCampaign(db, env, me, await body());
+      if (out instanceof Response) return out;
+      return json(out, out.idempotent ? 200 : 201);
+    }
+    if ((m = path.match(/^\/api\/comm\/campaigns\/([0-9a-f-]{36})$/)) && method === 'GET') {
+      return json(await commCampaignDetailView(db, m[1], me));
+    }
+    if ((m = path.match(/^\/api\/comm\/campaigns\/([0-9a-f-]{36})\/cancel$/)) && method === 'POST') {
+      const cid = m[1];
+      const camp = await first(db, 'SELECT * FROM comm_campaigns WHERE id = ?', cid);
+      if (!camp) throw new HttpError(404, 'Comunicado não encontrado.');
+      await ownRecent(camp.created_by, camp.created_at, 'agendamentos de comunicados', 'comm_campaign_cancel', null);
+      if (camp.status !== 'scheduled') throw new HttpError(409, camp.status === 'cancelled' ? 'Este agendamento já foi cancelado.' : 'Apenas comunicados agendados pendentes podem ser cancelados.');
+      let b = {}; try { b = await body(); } catch { b = {}; }
+      const reason = str(b.reason, { min: 2, max: 300, field: 'Motivo do cancelamento' }) || 'Cancelado pela equipe';
+      const nowIso = new Date().toISOString();
+      const res = await db.batch([
+        audit(db, 'comm_campaign_cancelled', { actor: me.id, detail: { campanha: cid } }, { where: "EXISTS (SELECT 1 FROM comm_campaigns WHERE id = ? AND status = 'scheduled')", params: [cid] }),
+        db.prepare("UPDATE comm_campaigns SET status = 'cancelled', cancelled_by = ?, cancelled_at = ?, cancel_reason = ?, updated_at = ? WHERE id = ? AND status = 'scheduled'").bind(me.id, nowIso, reason, nowIso, cid),
+        db.prepare("UPDATE comm_deliveries SET status = 'cancelled' WHERE campaign_id = ? AND status = 'queued'").bind(cid)
+      ]);
+      if (res?.[1]?.meta?.changes !== 1) throw new HttpError(409, 'Este agendamento mudou enquanto você cancelava. Atualize a tela.');
+      return json(await commCampaignDetailView(db, cid, me));
+    }
+    if ((m = path.match(/^\/api\/comm\/deliveries\/([0-9a-f-]{36})\/retry$/)) && method === 'POST') {
+      await admin('comm_delivery_retry');
+      return json(await commRetryDelivery(db, env, me, m[1]));
+    }
+    if (path === '/api/comm/inbox' && method === 'GET') {
+      return json(await commStaffInboxView(db, me));
+    }
+    if ((m = path.match(/^\/api\/comm\/inbox\/([0-9a-f-]{36})\/read$/)) && method === 'POST') {
+      return json(await commMarkStaffRead(db, me, m[1]));
+    }
+    if (path === '/api/comm/automations' && method === 'GET') {
+      return json(await commAutomationsView(db, env));
+    }
+    if ((m = path.match(/^\/api\/comm\/automations\/([0-9a-f-]{36})$/)) && method === 'PUT') {
+      await admin('comm_automation_update');
+      return json(await commUpdateAutomation(db, me, m[1], await body()));
+    }
+    if (path === '/api/comm/automations/run' && method === 'POST') {
+      await admin('comm_automation_run');
+      let b = {}; try { b = await body(); } catch { b = {}; }
+      return json(await commRunAutomations(db, env, me.id, b));
+    }
+    if (path === '/api/comm/process-due' && method === 'POST') {
+      return json(await commProcessDueCampaigns(db, env, me.id));
+    }
+    if (path === '/api/comm/providers' && method === 'GET') {
+      return json(await commProvidersView(db, env));
+    }
+    if ((m = path.match(/^\/api\/comm\/providers\/(email|whatsapp)$/)) && method === 'PUT') {
+      await admin('comm_provider_update');
+      return json(await commUpdateProvider(db, env, me, m[1], await body()));
+    }
+    throw new HttpError(404, 'Rota não encontrada.');
   }
 
   if (path === '/api/export/alunos.csv' && method === 'GET') {

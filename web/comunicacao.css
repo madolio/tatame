@@ -1,0 +1,222 @@
+/* TATAME — Central de Comunicação e Automações (migração 014) */
+.cm-kpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+  gap: 10px;
+  margin-bottom: 16px;
+}
+.cm-kpi {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.cm-kpi b {
+  font-family: var(--font-display, inherit);
+  font-size: 22px;
+  line-height: 1.15;
+}
+.cm-kpi span {
+  font-size: 12px;
+  color: var(--muted);
+}
+.cm-kpi.good b { color: var(--good); }
+.cm-kpi.warn b { color: var(--warn); }
+.cm-kpi.accent b { color: var(--accent-fg); }
+
+.cm-grid-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+  align-items: start;
+}
+@media (max-width: 860px) {
+  .cm-grid-2 { grid-template-columns: 1fr; }
+}
+
+.cm-tabs-wrap {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  margin-bottom: 14px;
+}
+.cm-tabs-wrap .tabs {
+  min-width: max-content;
+}
+
+.cm-card-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.cm-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 13px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.cm-card.unread {
+  border-color: var(--accent);
+  background: rgba(74, 132, 245, 0.05);
+}
+.cm-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.cm-card-title {
+  font-weight: 600;
+  font-size: 14.5px;
+  word-break: break-word;
+}
+.cm-meta {
+  font-size: 12px;
+  color: var(--muted);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.cm-body-preview {
+  font-size: 13px;
+  color: var(--fg);
+  opacity: 0.9;
+  white-space: pre-wrap;
+  word-break: break-word;
+  margin: 0;
+}
+
+.cm-filters {
+  display: grid;
+  grid-template-columns: 1.4fr repeat(3, minmax(120px, 1fr));
+  gap: 8px;
+  margin-bottom: 14px;
+}
+@media (max-width: 780px) {
+  .cm-filters { grid-template-columns: 1fr 1fr; }
+  .cm-filters > :first-child { grid-column: 1 / -1; }
+}
+@media (max-width: 420px) {
+  .cm-filters { grid-template-columns: 1fr; }
+}
+
+.cm-compose-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(270px, 0.9fr);
+  gap: 14px;
+  align-items: start;
+}
+@media (max-width: 900px) {
+  .cm-compose-layout { grid-template-columns: 1fr; }
+}
+
+.cm-preview-box {
+  position: sticky;
+  top: 14px;
+}
+.cm-reach-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin: 10px 0;
+}
+.cm-reach-item {
+  background: var(--surface-2);
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+.cm-reach-item b {
+  display: block;
+  font-size: 17px;
+}
+.cm-reach-item span {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.cm-check-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.cm-check-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  font-size: 12.5px;
+  cursor: pointer;
+  user-select: none;
+}
+.cm-check-pill input {
+  margin: 0;
+}
+
+.cm-picker-list {
+  max-height: 190px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px;
+  background: var(--surface-2);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.cm-picker-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  font-size: 13px;
+  cursor: pointer;
+}
+.cm-picker-row:hover {
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.cm-prov-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  border: 1px solid var(--border);
+}
+.cm-prov-badge.ready { border-color: rgba(61, 190, 139, 0.45); color: var(--good); }
+.cm-prov-badge.off { color: var(--muted); }
+.cm-prov-badge.warn { border-color: rgba(227, 179, 65, 0.45); color: var(--warn); }
+
+.cm-rule-row {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 13px 14px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.cm-vars-hint {
+  font-size: 11.5px;
+  color: var(--muted);
+  background: var(--surface-2);
+  padding: 7px 10px;
+  border-radius: 8px;
+}
+.cm-dash-box {
+  margin-top: 14px;
+}
