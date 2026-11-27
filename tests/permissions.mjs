@@ -327,6 +327,9 @@ const T = [
   ['DELETE', `/api/events/${evPub.id}/results/${evResAdmin.id}`, null, [401, 403, 'ok']],
   ['POST', `/api/events/${evPub.id}/registrations/${evReg1.id}/cancel`, {}, [401, 'ok', 'skip']],
   ['POST', `/api/events/${evPub.id}/registrations/${evRegW.id}/promote`, {}, [401, 'skip', 'ok']],
+  // Dashboard Gerencial e Inteligência: leitura executiva e exportação CSV exclusivas do administrador/proprietário.
+  ['GET', '/api/intelligence/dashboard', null, [401, 403, 'ok']],
+  ['GET', '/api/intelligence/export.csv', null, [401, 403, 'ok']],
   ['GET', '/api/grad/nada', null, [401, 404, 404]],
   ['GET', '/api/nao-existe', null, [401, 404, 404]]
 ];
