@@ -1,5 +1,7 @@
 # Preparação da homologação em D1
 
+> Roteiro de execução, comando a comando, com efeito esperado e autorizações: **`docs/homologacao-d1-roteiro.md`**.
+
 Este documento **não executa nada remoto**. Ele reúne o que já está pronto neste computador e o que depende de autorização.
 Nenhum banco foi criado, nenhuma migração remota foi aplicada e nenhum recurso Cloudflare foi alterado.
 
