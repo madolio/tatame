@@ -137,7 +137,9 @@ homologação. Hoje só existe `tatame-staging` (ligado ao banco `tatame-staging
 Cloudflare. **Decisão pendente**: qual projeto/banco usar e quando. Até lá, as rotas ficam cobertas pelo teste local, e o
 restante dos módulos já passou em Pages + D1 reais em 24/11 (a mesma API `batch`/`meta.changes`).
 
-## 4. Plano: mensalidades e recibos no Portal do Aluno (não implementado)
+> **Atualização:** o plano abaixo foi implementado (somente leitura, desligado por padrão, com interruptor por academia). Ver `docs/portal-mensalidades.md`. A preparação do §3 está em `docs/staging-d1-preparacao.md`.
+
+## 4. Plano: mensalidades e recibos no Portal do Aluno (implementado)
 
 ### 4.1 Princípios (os do Portal atual)
 
