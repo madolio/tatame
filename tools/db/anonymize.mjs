@@ -110,6 +110,23 @@ export const RULES = {
     registered_by: 'keep', registered_at: 'keep', cancelled_by: 'keep', cancelled_at: 'keep', updated_at: 'keep' } },
   event_results: { columns: { id: 'keep', event_id: 'keep', category_id: 'keep', registration_id: 'keep', student_id: 'keep', placement: 'keep',
     outcome: 'keep', notes: ifSet('notes', REDACTED), recorded_by: 'keep', recorded_at: 'keep' } },
+  // 014 (comunicação e automações): destinos externos, endpoints e textos livres de mensagens/motivos/erros são anonimizados; provedores externos são desligados na cópia.
+  comm_providers: { columns: { channel: 'keep', provider: "CASE WHEN channel = 'internal' THEN 'tatame' ELSE 'none' END", enabled: 'CASE WHEN channel = \'internal\' THEN 1 ELSE 0 END',
+    endpoint_url: 'NULL', sender_id: 'NULL', sender_name: ifSet('sender_name', REDACTED), updated_by: 'keep', updated_at: 'keep' } },
+  comm_automations: { columns: { id: 'keep', trigger_type: 'keep', name: 'scan', enabled: 'keep', channels: 'keep', audience_type: 'keep',
+    threshold_days: 'keep', threshold_count: 'keep', cooldown_days: 'keep', daily_limit: 'keep', log_crm: 'keep', create_crm_task: 'keep',
+    template_title: REDACTED, template_body: REDACTED, last_run_at: 'keep', updated_by: 'keep', created_at: 'keep', updated_at: 'keep' } },
+  comm_campaigns: { columns: { id: 'keep', kind: 'keep', category: 'keep', title: REDACTED, body: REDACTED, channels: 'keep', audience_type: 'keep',
+    segment_json: "'{}'", status: 'keep', scheduled_for: 'keep', scheduled_local: 'keep', automation_id: 'keep', request_id: 'keep',
+    total_recipients: 'keep', sent_count: 'keep', failed_count: 'keep', read_count: 'keep', log_crm: 'keep', created_by: 'keep', created_at: 'keep',
+    executed_at: 'keep', cancelled_by: 'keep', cancelled_at: 'keep', cancel_reason: ifSet('cancel_reason', REDACTED), updated_at: 'keep' } },
+  comm_deliveries: { columns: { id: 'keep', campaign_id: 'keep', recipient_kind: 'keep', student_id: 'keep', portal_account_id: 'keep', staff_id: 'keep',
+    channel: 'keep', provider: 'keep', destination: 'NULL', rendered_title: REDACTED, rendered_body: REDACTED, status: 'keep', attempts: 'keep',
+    provider_ref: 'keep', error_code: 'keep', error_detail: ifSet('error_detail', REDACTED), dedupe_key: 'keep', crm_interaction_id: 'keep',
+    last_attempt_at: 'keep', sent_at: 'keep', read_at: 'keep', created_at: 'keep' } },
+  comm_automation_runs: { columns: { id: 'keep', automation_id: 'keep', campaign_id: 'keep', trigger_type: 'keep', mode: 'keep', status: 'keep',
+    matched_count: 'keep', dispatched_count: 'keep', skipped_dedupe_count: 'keep', failed_count: 'keep', note: ifSet('note', REDACTED),
+    triggered_by: 'keep', ran_at: 'keep' } },
   student_instructors: { columns: { id: 'keep', student_id: 'keep', staff_id: 'keep', since: 'keep', ended_at: 'keep', created_by: 'keep', created_at: 'keep' } },
   attendance: { columns: { lesson_id: 'keep', student_id: 'keep' } },
   techniques: { columns: { id: 'keep', name: 'scan', category: 'keep', min_belt: 'keep', difficulty: 'keep', description: 'scan', active: 'keep' } },
@@ -149,6 +166,10 @@ function sensitiveValues(db, tables) {
   grab('grad_systems', ['description']); grab('grad_criteria', ['description']); grab('grad_enrollments', ['notes']); grab('grad_records', ['justification', 'note']);
   grab('grad_evaluations', ['notes', 'next_steps', 'cancel_reason']); grab('grad_evaluation_scores', ['comment']);
   grab('events', ['description', 'cancel_reason']); grab('event_registrations', ['notes']); grab('event_results', ['notes']);
+  grab('comm_providers', ['endpoint_url', 'sender_id', 'sender_name']);
+  grab('comm_campaigns', ['title', 'body', 'cancel_reason']);
+  grab('comm_deliveries', ['destination', 'rendered_title', 'rendered_body', 'error_detail']);
+  grab('comm_automation_runs', ['note']);
   grab('lessons', ['title', 'notes']); grab('agenda_exceptions', ['reason']); grab('promotions', ['notes']); grab('skills', ['note']); grab('audit_log', ['detail']);
   grab('auth_sessions', ['token_hash']); grab('password_resets', ['code_hash']); grab('login_attempts', ['key']);
   if (tables.includes('settings')) for (const r of db.prepare("SELECT value FROM settings WHERE key IN ('academy_name', 'setup_token')").all()) add(r.value, false);

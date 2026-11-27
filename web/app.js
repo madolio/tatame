@@ -215,7 +215,7 @@ function renderShell() {
 }
 let lastRoute = '';
 function renderSide(r) {
-  $$('.nav a').forEach(a => { const on = a.dataset.tab === r || (r === 'inteligencia' && a.dataset.tab === 'painel') || (ALUNOS_ROUTES.includes(r) && a.dataset.tab === 'alunos') || (['turmas', 'turma', 'eventos', 'evento'].includes(r) && a.dataset.tab === 'aulas') || (['estoque', 'produto', 'graduacao', 'grad-sistema'].includes(r) && a.dataset.tab === 'ajustes'); a.classList.toggle('on', on); if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+  $$('.nav a').forEach(a => { const on = a.dataset.tab === r || (r === 'inteligencia' && a.dataset.tab === 'painel') || (ALUNOS_ROUTES.includes(r) && a.dataset.tab === 'alunos') || (['turmas', 'turma', 'eventos', 'evento'].includes(r) && a.dataset.tab === 'aulas') || (['estoque', 'produto', 'graduacao', 'grad-sistema', 'comunicacao', 'comunicado'].includes(r) && a.dataset.tab === 'ajustes'); a.classList.toggle('on', on); if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
   const due = S.dashboard.todays.filter(c => !c.lesson).length;
   $('[data-count=alunos]').textContent = S.students.filter(s => s.status === 'ativo').length;
   const dc = $('[data-count=aulas]'); dc.textContent = due || ''; dc.classList.toggle('due', due > 0); dc.title = due ? `${due} chamada${due > 1 ? 's' : ''} pendente${due > 1 ? 's' : ''} hoje` : '';
@@ -349,6 +349,7 @@ VIEWS.painel = () => {
     </div>
     <div class="dash-col">
       ${avDashSection()}
+      ${typeof cmDashSection === 'function' ? cmDashSection() : ''}
       <section style="--o:2"><div class="section-title"><h2>Aptos para graduar</h2><span class="muted xs num">${ready.length}</span></div>
         <div class="list">${ready.map(s => stuRow(s, `pronto para <b style="color:var(--good)">${nextLabel(s.metrics.next)}</b>`)).join('') || '<div class="empty">Ninguém cumpre todos os critérios ainda.</div>'}</div>
         ${near.length ? `<div class="section-title sub"><h2>Quase lá</h2><span class="muted xs">75%+ dos critérios</span></div><div class="list">${near.map(s => stuRow(s, `${s.metrics.progress}% para ${nextLabel(s.metrics.next)}`)).join('')}</div>` : ''}
@@ -470,6 +471,8 @@ VIEWS.aluno = id => {
       <div class="list">${lessons.map(l => `<button class="item" data-act="lesson-open" data-id="${l.id}"><div class="grow"><b class="small">${sd(l.date)} · ${l.start_time}</b><div class="muted xs">${esc(l.class_name || 'Aula avulsa')}${l.title ? ` · ${esc(l.title)}` : ''}</div></div>${I('right', 15)}</button>`).join('') || '<div class="empty">Nenhuma presença registrada.</div>'}</div>`;
   } else if (tab === 'acompanhamento') {
     body = crmStudentTasks(s, detail.crm_lead);   // CRM (web/crm.js): tarefas e histórico comercial, separados das presenças
+  } else if (tab === 'mensagens') {
+    body = cmStudentSection(s);   // Comunicação e automações (web/comunicacao.js)
   } else if (tab === 'evolucao') {
     body = grdStudentSection(s);   // GRD-01 (web/graduacao.js): graduação por modalidade, separada da faixa de jiu-jitsu do cadastro
   } else if (tab === 'turmas') {
@@ -485,7 +488,10 @@ VIEWS.aluno = id => {
   }
   return {
     html: `<div class="top crumbs"><a class="back" href="#alunos">${I('left', 16)} Alunos</a>
-      ${s.phone ? `<a class="btn ghost sm" href="https://wa.me/${esc(s.phone.replace(/\D/g, '').replace(/^(?!55)/, '55'))}" target="_blank" rel="noopener">${I('phone', 15)} WhatsApp</a>` : ''}</div>
+      <div class="row" style="gap:6px">
+        <button class="btn ghost sm" data-act="cm-msg-stu" data-id="${s.id}">${I('send', 14)} Mensagem</button>
+        ${s.phone ? `<a class="btn ghost sm" href="https://wa.me/${esc(s.phone.replace(/\D/g, '').replace(/^(?!55)/, '55'))}" target="_blank" rel="noopener">${I('phone', 15)} WhatsApp</a>` : ''}
+      </div></div>
     <div class="hero"><div class="hero-id"><div class="avatar">${esc(initials(s.name))}</div>
       <div class="grow"><h1>${esc(s.name)}</h1><div class="sub">${s.nickname ? `“${esc(s.nickname)}” · ` : ''}${m.age != null ? `${m.age} anos · ` : ''}${STATUS[s.status]}</div></div></div>
       <div class="hero-belt">${rank(s, true)}<div><b>${beltName(cap(s.belt), s.degrees)}</b><div class="muted xs">há ${months(m.months_in_belt)} · desde ${ld(s.belt_since)}</div></div></div></div>
@@ -495,7 +501,7 @@ VIEWS.aluno = id => {
       <div class="stat"><div class="stat-label">Frequência</div><div class="stat-value">${n1(m.weekly_avg)}<small>aulas/sem</small></div><div class="delta ${m.at_risk ? 'down' : ''}">${m.classes_last_30d} em 30 dias · última ${ago(m.last_attendance)}</div></div>
       <div class="stat"><div class="stat-label">No sistema</div><div class="stat-value">${m.classes_total}<small>aulas</small></div><div class="delta">${n1(m.mat_hours)} h de tatame${s.imported_classes_belt ? ` · +${s.imported_classes_belt} antes` : ''}</div></div>
     </div>
-    <div class="tabs" role="tablist">${[['graduacao', 'Graduação'], ['evolucao', 'Evolução'], ['turmas', 'Turmas'], ['eventos', 'Eventos'], ['tecnicas', 'Técnicas'], ['presencas', 'Presenças'], ['acompanhamento', 'Acompanhamento'], ['materiais', 'Materiais'], ['dados', 'Dados'], ['portal', 'Portal']].map(([k, l]) => `<button data-act="detail-tab" data-id="${k}" class="${tab === k ? 'on' : ''}" role="tab" aria-selected="${tab === k}">${l}</button>`).join('')}</div>
+    <div class="tabs" role="tablist">${[['graduacao', 'Graduação'], ['evolucao', 'Evolução'], ['turmas', 'Turmas'], ['eventos', 'Eventos'], ['tecnicas', 'Técnicas'], ['presencas', 'Presenças'], ['acompanhamento', 'Acompanhamento'], ['mensagens', 'Mensagens'], ['materiais', 'Materiais'], ['dados', 'Dados'], ['portal', 'Portal']].map(([k, l]) => `<button data-act="detail-tab" data-id="${k}" class="${tab === k ? 'on' : ''}" role="tab" aria-selected="${tab === k}">${l}</button>`).join('')}</div>
     <div class="tab-body">${body}</div>`,
     after() {
       if (tab === 'presencas') Charts.bars($('#ch-stu'), weekly.map(w => ({ label: sd(w.week), value: w.count, tip: `<b>${w.count} aula${w.count === 1 ? '' : 's'}</b> · semana de ${sd(w.week)}` })), { empty: 'Ainda sem presenças' });
@@ -844,6 +850,7 @@ VIEWS.ajustes = () => {
     <a class="card row stk-entry ig-entry" href="#inteligencia">${I('list', 20)}<span class="grow"><b>Dashboard gerencial e inteligência</b><span class="muted xs" style="display:block">Indicadores executivos, retenção, frequência, turmas, funil comercial, eventos e relatórios CSV</span></span>${I('right', 16)}</a>` : ''}
     <a class="card row stk-entry tm-entry" href="#turmas">${I('users', 20)}<span class="grow"><b>Turmas e matrículas</b><span class="muted xs" style="display:block">Capacidade máxima, vagas disponíveis, alunos matriculados e lista de espera</span></span>${I('right', 16)}</a>
     <a class="card row stk-entry ev-entry" href="#eventos">${I('medal', 20)}<span class="grow"><b>Eventos e campeonatos</b><span class="muted xs" style="display:block">Campeonatos, seminários, categorias, inscrições, presença e pódios</span></span>${I('right', 16)}</a>
+    <a class="card row stk-entry cm-entry" href="#comunicacao">${I('send', 20)}<span class="grow"><b>Comunicação e automações</b><span class="muted xs" style="display:block">Comunicados segmentados, agendamentos, caixa interna, regras automáticas e canais</span></span>${I('right', 16)}</a>
     <a class="card row stk-entry" href="#estoque">${I('book', 20)}<span class="grow"><b>Produtos e estoque</b><span class="muted xs" style="display:block">Quimonos, faixas e materiais: saldos, entradas, saídas e entregas aos alunos</span></span>${I('right', 16)}</a>
     <a class="card row stk-entry grd-entry" href="#graduacao">${I('medal', 20)}<span class="grow"><b>Graduação por modalidade</b><span class="muted xs" style="display:block">Sistemas de faixas de cada modalidade, promoções, avaliações técnicas e indicadores</span></span>${I('right', 16)}</a>
     <div class="section-title"><h2>Critérios de graduação</h2>${adm ? '' : '<span class="muted xs">só o administrador edita</span>'}</div>
@@ -1292,6 +1299,7 @@ window.addEventListener('hashchange', () => {
   tmOnNav();    // Turmas e matrículas (web/turmas.js)
   evOnNav();    // Eventos e campeonatos (web/eventos.js)
   if (typeof igOnNav === 'function') igOnNav();
+  if (typeof cmOnNav === 'function') cmOnNav();   // Comunicação e automações (web/comunicacao.js)
   const [r, id] = route();
   if (r === 'aluno' && (!detail || detail.student.id !== id)) { S.ui.detailTab = 'graduacao'; detail = null; }
   if (r === 'aulas') lessonsCache = null;

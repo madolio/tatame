@@ -13,6 +13,7 @@
   const IC = {
     turmas: svg('<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>'),
     eventos: svg('<circle cx="12" cy="8.5" r="5.5"/><path d="M8.5 13.5 7 21l5-2.5L17 21l-1.5-7.5"/>'),
+    mensagens: svg('<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>'),
     presenca: svg('<path d="M20 6 9 17l-5-5"/>'),
     diario: svg('<path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z"/><path d="M5 17a3 3 0 0 1 3-3h11M9 8h6M9 11h4"/>')
   };
@@ -33,7 +34,8 @@
   // Estado local das telas de autosserviço
   const ST = {
     cls: { sid: null, data: null, flash: null, busy: '', armed: '', filter: 'all', ctx: null },
-    ev: { sid: null, data: null, flash: null, busy: '', armed: '', tab: 'abertos', ctx: null }
+    ev: { sid: null, data: null, flash: null, busy: '', armed: '', tab: 'abertos', ctx: null },
+    msg: { data: null, busy: '', ctx: null }
   };
 
   function flashHtml(f) {
@@ -301,18 +303,28 @@
   // =====================================================================
   window.TatamePortalHomeBlocks = async function homeBlocks(c) {
     const sid = encodeURIComponent(c.student.id);
-    const [clsRes, evRes] = await Promise.all([
+    const [clsRes, evRes, msgRes] = await Promise.all([
       c.api('GET', `/api/portal/students/${sid}/classes`).catch(e => { if (e.status === 401) throw e; return null; }),
-      c.api('GET', `/api/portal/students/${sid}/events`).catch(e => { if (e.status === 401) throw e; return null; })
+      c.api('GET', `/api/portal/students/${sid}/events`).catch(e => { if (e.status === 401) throw e; return null; }),
+      c.api('GET', '/api/portal/messages').catch(e => { if (e.status === 401) throw e; return null; })
     ]);
     const myCls = clsRes ? clsRes.my_enrollments : [];
     const openEvs = evRes ? evRes.events : [];
+    const unreadMsgs = msgRes ? msgRes.unread : 0;
     const quick = `<nav class="ps-quick" aria-label="Atalhos rápidos">
       <a class="ps-qcard" href="#/turmas">${IC.turmas}<span class="ps-qcard-txt"><b>Turmas</b><small>${clsRes ? `${myCls.length} ativa${myCls.length === 1 ? '' : 's'}` : 'Ver grade'}</small></span></a>
       <a class="ps-qcard" href="#/eventos">${IC.eventos}<span class="ps-qcard-txt"><b>Eventos</b><small>${evRes ? `${openEvs.length} aberto${openEvs.length === 1 ? '' : 's'}` : 'Ver eventos'}</small></span></a>
+      <a class="ps-qcard" href="#/mensagens">${IC.mensagens}<span class="ps-qcard-txt"><b>Mensagens</b><small>${unreadMsgs ? `${unreadMsgs} nova${unreadMsgs === 1 ? '' : 's'}` : 'Caixa interna'}</small></span></a>
       <a class="ps-qcard" href="#/presenca">${IC.presenca}<span class="ps-qcard-txt"><b>Presença</b><small>Calendário</small></span></a>
-      <a class="ps-qcard" href="#/diario">${IC.diario}<span class="ps-qcard-txt"><b>Diário</b><small>Aulas vistas</small></span></a>
     </nav>`;
+
+    const msgCard = msgRes && unreadMsgs > 0 ? `<section class="card" aria-label="Mensagens da academia" style="border-color:rgba(74,132,245,.45)">
+      <div class="sec-head"><h2>Mensagens novas (${unreadMsgs})</h2><a class="link-btn" href="#/mensagens">Abrir caixa</a></div>
+      <ul class="lessons">${msgRes.items.filter(m => !m.read).slice(0, 2).map(m => `<li class="lesson">
+        <div class="grow"><b>${esc(m.title)}</b><div class="l-meta">${esc(m.body.length > 90 ? m.body.slice(0, 90) + '…' : m.body)}</div></div>
+        <a class="pill warn" href="#/mensagens" style="text-decoration:none">Nova</a>
+      </li>`).join('')}</ul>
+    </section>` : '';
 
     const clsCard = clsRes ? `<section class="card" aria-label="Minhas turmas">
       <div class="sec-head"><h2>Minhas turmas</h2><a class="link-btn" href="#/turmas">${myCls.length ? 'Gerenciar' : 'Escolher turma'}</a></div>
@@ -336,8 +348,45 @@
       }).join('')}</ul>
     </section>` : '';
 
-    return { top: quick, bottom: clsCard + evCard };
+    return { top: quick + msgCard, bottom: clsCard + evCard };
   };
+
+  // Caixa de mensagens internas no Portal (#/mensagens)
+  function renderMessagesBody() {
+    const d = ST.msg.data;
+    if (!d || !d.items.length) {
+      return `<a class="link-btn ps-back" href="#/inicio">‹ Voltar ao Início</a>
+        <div class="card empty">Nenhuma mensagem direcionada na sua caixa de entrada ainda.</div>`;
+    }
+    return `<a class="link-btn ps-back" href="#/inicio">‹ Voltar ao Início</a>
+      <div class="ps-sec" style="margin-top:4px"><h2>Caixa de entrada</h2><span class="hint">${d.unread ? `${d.unread} não lida${d.unread === 1 ? '' : 's'}` : 'Todas lidas'}</span></div>
+      <div class="ps-list">${d.items.map(m => `<article class="ps-card ${m.read ? '' : 'is-mine'}">
+        <div class="ps-card-top">
+          <div class="grow">
+            <div class="ps-card-title">${esc(m.title)}</div>
+            <div class="ps-meta">${m.sent_at ? dshort(m.sent_at.slice(0, 10)) : ''}${m.student_name ? ` · Sobre ${esc(m.student_name)}` : ''}</div>
+          </div>
+          <span class="pill ${m.read ? '' : 'good'}">${m.read ? 'Lida' : 'Nova'}</span>
+        </div>
+        <p style="margin:8px 0 0;font-size:13.5px;white-space:pre-wrap;word-break:break-word">${esc(m.body)}</p>
+        ${m.read ? '' : `<div class="ps-card-acts"><button type="button" class="btn sm" data-ps="msg-read" data-id="${esc(m.id)}" ${ST.msg.busy ? 'disabled' : ''}>${ST.msg.busy === m.id ? 'Confirmando…' : 'Confirmar leitura'}</button></div>`}
+      </article>`).join('')}</div>`;
+  }
+  function paintMessages() {
+    const c = ST.msg.ctx, b = $('#view-body');
+    if (c && b && P.isCurrent(c, 'mensagens')) b.innerHTML = renderMessagesBody();
+  }
+  P.addPage('mensagens', {
+    label: 'Mensagens',
+    title: () => 'Mensagens',
+    sub: () => 'Comunicados e lembretes enviados pela academia para você',
+    async render(c) {
+      ST.msg.ctx = c;
+      ST.msg.data = await c.api('GET', '/api/portal/messages');
+      if (!P.isCurrent(c, 'mensagens')) return null;
+      return renderMessagesBody();
+    }
+  }, 'inicio');
 
   window.TatamePortalEvolutionBlocks = async function evolutionBlocks(c) {
     const sid = encodeURIComponent(c.student.id);
@@ -392,6 +441,14 @@
 
     if (act === 'cls-filter') { ST.cls.filter = el.dataset.v || 'all'; paintClasses(); return; }
     if (act === 'ev-tab') { ST.ev.tab = el.dataset.v || 'abertos'; paintEvents(); return; }
+    if (act === 'msg-read') {
+      const c = ST.msg.ctx; if (!c || ST.msg.busy) return;
+      ST.msg.busy = el.dataset.id; paintMessages();
+      try { ST.msg.data = await c.api('POST', `/api/portal/messages/${encodeURIComponent(el.dataset.id)}/read`, {}); }
+      catch (err) { if (err.status === 401) return; }
+      finally { ST.msg.busy = ''; paintMessages(); }
+      return;
+    }
 
     if (act === 'cls-enroll' || act === 'cls-cancel') {
       const c = ST.cls.ctx; if (!c || ST.cls.busy) return;
