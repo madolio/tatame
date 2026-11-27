@@ -5014,9 +5014,10 @@ async function commResolveRecipients(db, audienceType, seg) {
     if (audienceType === 'guardians' || audienceType === 'students_and_guardians') {
       for (const g of guards) {
         const tk = `guard:${g.account_id}:${s.id}`;
-        const dedupeGuardAccount = audienceType === 'guardians' ? `guardacc:${g.account_id}` : `guardacc:${g.account_id}`;
-        if (seenTargets.has(dedupeGuardAccount)) continue;
-        seenTargets.add(dedupeGuardAccount);
+        // Uma entrega por (responsável, filho): o target_key já carrega o aluno, e o texto usa o nome do filho. Deduplicar por conta
+        // descartava o 2º filho (ex.: o alerta de mensalidade vencida dele nunca saía).
+        if (seenTargets.has(tk)) continue;
+        seenTargets.add(tk);
         out.push({
           target_key: tk,
           recipient_kind: 'guardian',
@@ -5963,14 +5964,17 @@ async function commStudentHistoryView(db, studentId) {
 // ---------- Caixa de mensagens internas no Portal (projeção fechada) ----------
 async function portalMessagesView(db, me) {
   const sids = me.students.map(s => s.id);
+  const sidsJson = JSON.stringify(sids);
   const stuMap = new Map(me.students.map(s => [s.id, s.name]));
+  // Só entregas de alunos vinculados AGORA: revogar o vínculo com um filho tira as mensagens dele da caixa do responsável.
   const rows = await all(db, `SELECT d.id, d.campaign_id, d.recipient_kind, d.student_id, d.rendered_title title, d.rendered_body body,
       d.sent_at, d.read_at, c.category
     FROM comm_deliveries d
     JOIN comm_campaigns c ON c.id = d.campaign_id
     WHERE d.channel = 'internal' AND d.status IN ('sent', 'delivered', 'read')
+      AND (d.student_id IS NULL OR d.student_id IN (SELECT value FROM json_each(?)))
       AND (d.portal_account_id = ? OR (d.portal_account_id IS NULL AND d.recipient_kind = 'student' AND d.student_id IN (SELECT value FROM json_each(?))))
-    ORDER BY d.sent_at DESC LIMIT 80`, me.id, JSON.stringify(sids));
+    ORDER BY d.sent_at DESC LIMIT 80`, sidsJson, me.id, sidsJson);
 
   const items = rows.map(r => ({
     id: r.id,
@@ -5988,11 +5992,12 @@ async function portalMessagesView(db, me) {
 }
 
 async function portalMarkMessageRead(db, me, delivId) {
-  const sids = me.students.map(s => s.id);
+  const sidsJson = JSON.stringify(me.students.map(s => s.id));
   const d = await first(db, `SELECT id, campaign_id, read_at FROM comm_deliveries
     WHERE id = ? AND channel = 'internal' AND status IN ('sent', 'delivered', 'read')
+      AND (student_id IS NULL OR student_id IN (SELECT value FROM json_each(?)))
       AND (portal_account_id = ? OR (portal_account_id IS NULL AND recipient_kind = 'student' AND student_id IN (SELECT value FROM json_each(?))))`,
-    delivId, me.id, JSON.stringify(sids));
+    delivId, sidsJson, me.id, sidsJson);
   if (!d) throw new HttpError(404, 'Mensagem não encontrada.');
   if (!d.read_at) {
     const nowIso = new Date().toISOString();
