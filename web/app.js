@@ -215,7 +215,7 @@ function renderShell() {
 }
 let lastRoute = '';
 function renderSide(r) {
-  $$('.nav a').forEach(a => { const on = a.dataset.tab === r || (r === 'inteligencia' && a.dataset.tab === 'painel') || (ALUNOS_ROUTES.includes(r) && a.dataset.tab === 'alunos') || (['turmas', 'turma', 'eventos', 'evento'].includes(r) && a.dataset.tab === 'aulas') || (['estoque', 'produto', 'graduacao', 'grad-sistema', 'comunicacao', 'comunicado'].includes(r) && a.dataset.tab === 'ajustes'); a.classList.toggle('on', on); if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+  $$('.nav a').forEach(a => { const on = a.dataset.tab === r || (r === 'inteligencia' && a.dataset.tab === 'painel') || (ALUNOS_ROUTES.includes(r) && a.dataset.tab === 'alunos') || (['turmas', 'turma', 'eventos', 'evento'].includes(r) && a.dataset.tab === 'aulas') || (['estoque', 'produto', 'graduacao', 'grad-sistema', 'comunicacao', 'comunicado', 'financeiro'].includes(r) && a.dataset.tab === 'ajustes'); a.classList.toggle('on', on); if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
   const due = S.dashboard.todays.filter(c => !c.lesson).length;
   $('[data-count=alunos]').textContent = S.students.filter(s => s.status === 'ativo').length;
   const dc = $('[data-count=aulas]'); dc.textContent = due || ''; dc.classList.toggle('due', due > 0); dc.title = due ? `${due} chamada${due > 1 ? 's' : ''} pendente${due > 1 ? 's' : ''} hoje` : '';
@@ -479,6 +479,8 @@ VIEWS.aluno = id => {
     body = tmStudentSection(s, detail.enrollments || []);   // Turmas e matrículas (web/turmas.js)
   } else if (tab === 'eventos') {
     body = evStudentSection(s);   // Eventos e campeonatos (web/eventos.js)
+  } else if (tab === 'financeiro' && isAdmin()) {
+    body = finStudentSection(s);   // FIN-01 (web/financeiro.js): plano, cobranças, pagamentos e histórico (só administrador)
   } else if (tab === 'materiais') {
     body = stkStudentSection(s);   // EST-01 (web/estoque.js): materiais recebidos, separados de presença, tarefas e CRM
   } else if (tab === 'portal') {
@@ -501,7 +503,7 @@ VIEWS.aluno = id => {
       <div class="stat"><div class="stat-label">Frequência</div><div class="stat-value">${n1(m.weekly_avg)}<small>aulas/sem</small></div><div class="delta ${m.at_risk ? 'down' : ''}">${m.classes_last_30d} em 30 dias · última ${ago(m.last_attendance)}</div></div>
       <div class="stat"><div class="stat-label">No sistema</div><div class="stat-value">${m.classes_total}<small>aulas</small></div><div class="delta">${n1(m.mat_hours)} h de tatame${s.imported_classes_belt ? ` · +${s.imported_classes_belt} antes` : ''}</div></div>
     </div>
-    <div class="tabs" role="tablist">${[['graduacao', 'Graduação'], ['evolucao', 'Evolução'], ['turmas', 'Turmas'], ['eventos', 'Eventos'], ['tecnicas', 'Técnicas'], ['presencas', 'Presenças'], ['acompanhamento', 'Acompanhamento'], ['mensagens', 'Mensagens'], ['materiais', 'Materiais'], ['dados', 'Dados'], ['portal', 'Portal']].map(([k, l]) => `<button data-act="detail-tab" data-id="${k}" class="${tab === k ? 'on' : ''}" role="tab" aria-selected="${tab === k}">${l}</button>`).join('')}</div>
+    <div class="tabs" role="tablist">${[['graduacao', 'Graduação'], ['evolucao', 'Evolução'], ['turmas', 'Turmas'], ['eventos', 'Eventos'], ['tecnicas', 'Técnicas'], ['presencas', 'Presenças'], ['acompanhamento', 'Acompanhamento'], ['mensagens', 'Mensagens'], ['materiais', 'Materiais'], ...(isAdmin() ? [['financeiro', 'Financeiro']] : []), ['dados', 'Dados'], ['portal', 'Portal']].map(([k, l]) => `<button data-act="detail-tab" data-id="${k}" class="${tab === k ? 'on' : ''}" role="tab" aria-selected="${tab === k}">${l}</button>`).join('')}</div>
     <div class="tab-body">${body}</div>`,
     after() {
       if (tab === 'presencas') Charts.bars($('#ch-stu'), weekly.map(w => ({ label: sd(w.week), value: w.count, tip: `<b>${w.count} aula${w.count === 1 ? '' : 's'}</b> · semana de ${sd(w.week)}` })), { empty: 'Ainda sem presenças' });
@@ -848,6 +850,7 @@ VIEWS.ajustes = () => {
     html: `<div class="top"><div><h1>Ajustes</h1><div class="sub">${esc(S.me.name)} · ${S.me.role === 'admin' ? 'Administrador' : 'Professor'}</div></div><button class="icon-btn" data-act="logout" aria-label="Sair">${I('logout', 18)}</button></div>
     ${adm ? `<form id="acad" class="card row" novalidate><label class="field grow"><span>Nome da academia</span><input class="input" name="academy_name" maxlength="80" value="${esc(S.settings.academy_name || '')}"></label><button class="btn" style="align-self:flex-end">Salvar</button></form>
     <a class="card row stk-entry ig-entry" href="#inteligencia">${I('list', 20)}<span class="grow"><b>Dashboard gerencial e inteligência</b><span class="muted xs" style="display:block">Indicadores executivos, retenção, frequência, turmas, funil comercial, eventos e relatórios CSV</span></span>${I('right', 16)}</a>` : ''}
+    ${adm ? `<a class="card row fin-entry" href="#financeiro">${I('money', 20)}<span class="grow"><b>Financeiro</b><span class="muted xs" style="display:block">Planos, mensalidades, pagamentos, inadimplência, despesas e fluxo de caixa</span></span>${I('right', 18)}</a>` : ''}
     <a class="card row stk-entry tm-entry" href="#turmas">${I('users', 20)}<span class="grow"><b>Turmas e matrículas</b><span class="muted xs" style="display:block">Capacidade máxima, vagas disponíveis, alunos matriculados e lista de espera</span></span>${I('right', 16)}</a>
     <a class="card row stk-entry ev-entry" href="#eventos">${I('medal', 20)}<span class="grow"><b>Eventos e campeonatos</b><span class="muted xs" style="display:block">Campeonatos, seminários, categorias, inscrições, presença e pódios</span></span>${I('right', 16)}</a>
     <a class="card row stk-entry cm-entry" href="#comunicacao">${I('send', 20)}<span class="grow"><b>Comunicação e automações</b><span class="muted xs" style="display:block">Comunicados segmentados, agendamentos, caixa interna, regras automáticas e canais</span></span>${I('right', 16)}</a>
@@ -1300,8 +1303,11 @@ window.addEventListener('hashchange', () => {
   evOnNav();    // Eventos e campeonatos (web/eventos.js)
   if (typeof igOnNav === 'function') igOnNav();
   if (typeof cmOnNav === 'function') cmOnNav();   // Comunicação e automações (web/comunicacao.js)
+  finOnNav();   // FIN-01: financeiro do aluno volta do servidor (web/financeiro.js)
   const [r, id] = route();
-  if (r === 'aluno' && (!detail || detail.student.id !== id)) { S.ui.detailTab = 'graduacao'; detail = null; }
+  // nextTab: quem abriu a ficha pediu uma aba (ex.: a inadimplência abre direto em Financeiro); senão, Graduação.
+  if (r === 'aluno' && (!detail || detail.student.id !== id)) { S.ui.detailTab = S.ui.nextTab || 'graduacao'; detail = null; }
+  S.ui.nextTab = null;
   if (r === 'aulas') lessonsCache = null;
   if (r === 'diario') { jList = null; jEdit = null; }
   render(); window.scrollTo(0, 0);

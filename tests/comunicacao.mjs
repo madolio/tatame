@@ -1,5 +1,5 @@
-// Testes automatizados do módulo de Comunicação e Automações (migração 014):
-//   1. Degradação graciosa (501) sem a migração 014;
+// Testes automatizados do módulo de Comunicação e Automações (migração 015):
+//   1. Degradação graciosa (501) sem a migração 015;
 //   2. Segmentação completa (turma, modalidade, professor, matrícula, status, evento, responsáveis, equipe, inadimplência);
 //   3. Controle de envio em massa (>25 exige confirmação) e idempotência por request_id;
 //   4. Arquitetura honesta de provedores externos (bloqueio sem provedor, falha sem confirmação de ID, sucesso com ID real e retry);
@@ -39,11 +39,11 @@ function makeAcademy(extraEnv = {}) {
   return { DB, env, call };
 }
 
-// 1. Sem migração 014 → 501 sem afetar o restante do app
-await step('sem migração 014: rotas /api/comm/* e /api/portal/messages respondem 501', async () => {
+// 1. Sem migração 015 → 501 sem afetar o restante do app
+await step('sem migração 015: rotas /api/comm/* e /api/portal/messages respondem 501', async () => {
   const DB = makeD1();
   for (const f of fs.readdirSync(P('../db/migrations')).sort()) {
-    if (f.startsWith('014_')) continue;
+    if (f.startsWith('015_')) continue;
     DB.load(P('../db/migrations/' + f));
   }
   const code = generateCode(); DB.raw.exec(buildSetupSql(code));
@@ -52,7 +52,7 @@ await step('sem migração 014: rotas /api/comm/* e /api/portal/messages respond
     const r = await W.fetch(new Request('https://tatame.test' + p, { method: m, headers: { 'content-type': 'application/json', 'x-tatame': '1', cookie: ck || '' }, body: b ? JSON.stringify(b) : undefined }), env);
     return { status: r.status, cookie: (r.headers.get('set-cookie') || '').split(';')[0] };
   };
-  const adm = (await call('', 'POST', '/api/setup', { academy_name: 'Sem 014', name: 'Admin', email: 'a@s.test', password: 'cordafina-71', setup_code: code })).cookie;
+  const adm = (await call('', 'POST', '/api/setup', { academy_name: 'Sem 015', name: 'Admin', email: 'a@s.test', password: 'cordafina-71', setup_code: code })).cookie;
   assert.equal((await call(adm, 'GET', '/api/state')).status, 200);
   assert.equal((await call(adm, 'GET', '/api/comm/overview')).status, 501);
 });
@@ -62,6 +62,8 @@ const A = makeAcademy();
 const B = makeAcademy();
 const codeA = generateCode(); A.DB.raw.exec(buildSetupSql(codeA));
 const codeB = generateCode(); B.DB.raw.exec(buildSetupSql(codeB));
+// A Academia B nasce SEM o módulo financeiro (reversão REAL da migração 014): prova o modo "Financeiro não integrado".
+B.DB.raw.exec(fs.readFileSync(P('../db/rollbacks/014_financeiro.down.sql'), 'utf8'));
 const adminA = (await A.call('', 'POST', '/api/setup', { academy_name: 'Academia Alpha', name: 'Admin Alpha', email: 'adm@alpha.test', password: 'cordafina-71', setup_code: codeA })).cookie;
 const adminB = (await B.call('', 'POST', '/api/setup', { academy_name: 'Academia Beta', name: 'Admin Beta', email: 'adm@beta.test', password: 'cordafina-71', setup_code: codeB })).cookie;
 
@@ -120,8 +122,12 @@ await step('segmentação precisa por turma, fila de espera, professor, modalida
   const pvEv = (await A.call(adminA, 'POST', '/api/comm/segment-preview', { audience_type: 'students', segment: { event_id: evA.id } })).body;
   assert.equal(pvEv.reach.total, 1);
 
-  const pvFin = await A.call(adminA, 'POST', '/api/comm/segment-preview', { audience_type: 'students', segment: { financial_overdue: true } });
+  const pvFin = await B.call(adminB, 'POST', '/api/comm/segment-preview', { audience_type: 'students', segment: { financial_overdue: true } });
   assert.equal(pvFin.status, 409, 'inadimplência sem módulo financeiro recusa com explicação clara');
+  const pvFinA = await A.call(adminA, 'POST', '/api/comm/segment-preview', { audience_type: 'students', segment: { financial_overdue: true } });
+  assert.equal(pvFinA.status, 200, 'com o módulo Financeiro integrado o filtro funciona');
+  assert.equal(pvFinA.body.financial_available, true);
+  assert.equal(pvFinA.body.reach.total, 0, 'sem cobranças vencidas ainda: nenhum aluno inadimplente');
 });
 
 await step('comunicado interno entrega no Portal, registra no CRM, respeita isolamento e confirma leitura', async () => {
@@ -297,10 +303,11 @@ await step('automações: 8 regras, hooks de boas-vindas/horário, faltas consec
     await A.call(adminA, 'PUT', `/api/comm/automations/${r.id}`, { enabled: true, channels: ['internal'] });
   }
 
-  // Executa todas as regras: mensalidade_vencida é skipped (sem fin_charges ainda), as demais disparam para os elegíveis
+  // Executa todas as regras: mensalidade_vencida roda sem candidatos (nenhuma cobrança vencida ainda), as demais disparam para os elegíveis
   const run1 = (await A.call(adminA, 'POST', '/api/comm/automations/run', {})).body;
   const byTrig1 = Object.fromEntries(run1.results.map(r => [r.trigger_type, r]));
-  assert.equal(byTrig1.mensalidade_vencida.status, 'skipped');
+  assert.notEqual(byTrig1.mensalidade_vencida.status, 'skipped', 'com o Financeiro integrado a regra não é pulada');
+  assert.equal(byTrig1.mensalidade_vencida.sent, 0, 'sem cobrança vencida ainda: nada a enviar');
   assert.ok(byTrig1.faltas_consecutivas.sent >= 1, 'alertou Marina por 3 faltas consecutivas');
   assert.ok(byTrig1.sem_frequencia.sent >= 1, 'alertou alunos sem frequência recente');
   assert.ok(byTrig1.evento_lembrete.sent >= 1, 'lembrou Marina sobre Copa Alpha');
@@ -335,14 +342,10 @@ await step('automações: 8 regras, hooks de boas-vindas/horário, faltas consec
   const mComms = (await A.call(adminA, 'GET', `/api/students/${stu1.id}/communications`)).body.items;
   assert.ok(mComms.some(c => c.category === 'horario' && c.body.includes('19:30–21:00')), 'mudança de horário avisou alunos matriculados');
 
-  // Quando a tabela fin_charges (do módulo Financeiro) existe no banco, inadimplência e automação mensalidade_vencida funcionam sem duplicar cálculo!
-  A.DB.raw.exec(`CREATE TABLE fin_charges (
-    id TEXT PRIMARY KEY, student_id TEXT NOT NULL REFERENCES students(id), due_date TEXT NOT NULL,
-    amount_cents INTEGER NOT NULL, discount_cents INTEGER NOT NULL DEFAULT 0, surcharge_cents INTEGER NOT NULL DEFAULT 0,
-    paid_cents INTEGER NOT NULL DEFAULT 0, cancelled_at TEXT
-  )`);
-  A.DB.raw.prepare('INSERT INTO fin_charges (id, student_id, due_date, amount_cents, paid_cents) VALUES (?, ?, ?, 25000, 0)')
-    .run('f0000000-0000-4000-8000-000000000099', stu1.id, addDays(today, -10));
+  // Com o módulo Financeiro REAL integrado (cobrança criada pela API dele): uma mensalidade de R$ 250,00 vencida há 10 dias vira
+  // inadimplência para a segmentação e dispara a automação mensalidade_vencida, sem duplicar cálculo.
+  const finCharge = await A.call(adminA, 'POST', '/api/fin/charges', { student_id: stu1.id, description: 'Mensalidade vencida', due_date: addDays(today, -10), amount_cents: 25000 });
+  assert.equal(finCharge.status, 201, 'cobrança vencida criada pelo Financeiro real');
 
   const pvOverdue = (await A.call(adminA, 'POST', '/api/comm/segment-preview', { audience_type: 'students', segment: { financial_overdue: true } })).body;
   assert.equal(pvOverdue.financial_available, true);
@@ -352,6 +355,13 @@ await step('automações: 8 regras, hooks de boas-vindas/horário, faltas consec
   const finRule = rules.find(r => r.trigger_type === 'mensalidade_vencida');
   const finRun = (await A.call(adminA, 'POST', '/api/comm/automations/run', { automation_id: finRule.id })).body;
   assert.ok(finRun.results[0].sent >= 1, 'regra mensalidade_vencida disparou ao detectar cobrança vencida em fin_charges');
+
+  // Sem o módulo Financeiro (Academia B): a mesma regra é pulada com explicação, sem erro.
+  const rulesB = (await B.call(adminB, 'GET', '/api/comm/automations')).body.automations;
+  const finRuleB = rulesB.find(r => r.trigger_type === 'mensalidade_vencida');
+  assert.equal((await B.call(adminB, 'PUT', '/api/comm/automations/' + finRuleB.id, { enabled: true, channels: ['internal'] })).status, 200);
+  const finRunB = (await B.call(adminB, 'POST', '/api/comm/automations/run', { automation_id: finRuleB.id })).body;
+  assert.equal(finRunB.results[0].status, 'skipped', 'sem o módulo Financeiro a regra é pulada'); 
 });
 
 console.log('\nCOMUNICAÇÃO E AUTOMAÇÕES OK');

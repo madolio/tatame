@@ -7,7 +7,7 @@
 //   - turmas: taxa de ocupação, vagas disponíveis, lotadas com espera e baixa ocupação (< 40%);
 //   - comercial/CRM: origens, conversão da safra, taxa de fechamento, tempo médio/mediano de conversão e leads sem acompanhamento 7+ dias;
 //   - eventos: inscrições, check-in, medalhas e participação por modalidade;
-//   - financeiro: modo indisponível (available=false, CSV 501) e modo integrado (consumindo o esquema real de feat/financeiro sem duplicar regras, CSV 200);
+//   - financeiro: modo indisponível (available=false, CSV 501) e modo integrado (consumindo o módulo Financeiro real, criado pela API, sem esquema simulado; CSV 200);
 //   - exportação CSV dos 7 relatórios com sanitização contra injeção de fórmulas e trilha audit_log (intelligence_exported);
 //   - isolamento multiacademia (DB_A vs DB_B).
 import assert from 'node:assert';
@@ -242,24 +242,23 @@ await step('verifica todos os indicadores calculados, transparência de retenç�
   assert.equal(nogi.principal.attendance.lessons_held.cur, 3);
 });
 
-await step('financeiro: modo sem integração (available=false, CSV 501) e modo integrado com esquema real de feat/financeiro', async () => {
-  const before = (await req(A.env, 'GET', `/api/intelligence/dashboard?from=${pFrom}&to=${pTo}`, null, adminCk)).data;
+await step('financeiro: sem o módulo (available=false, CSV 501) e com o módulo Financeiro real integrado', async () => {
+  // Sem o módulo: a Academia B perde as tabelas pela reversão REAL da migração (db/rollbacks), sem esquema simulado.
+  B.DB.raw.exec(fs.readFileSync(path.join(ROOT, 'db/rollbacks/014_financeiro.down.sql'), 'utf8'));
+  const before = (await req(B.env, 'GET', `/api/intelligence/dashboard?from=${pFrom}&to=${pTo}`, null, adminBCk)).data;
   assert.equal(before.financial.available, false);
-  assert.equal((await req(A.env, 'GET', `/api/intelligence/export.csv?type=financeiro&from=${pFrom}&to=${pTo}`, null, adminCk)).status, 501);
+  assert.equal((await req(B.env, 'GET', `/api/intelligence/export.csv?type=financeiro&from=${pFrom}&to=${pTo}`, null, adminBCk)).status, 501);
 
-  // Carrega tabelas equivalentes a 013_financeiro.sql (mesmas colunas e regras de feat/financeiro @ 276a4c6)
-  A.DB.raw.exec(`
-    CREATE TABLE fin_subscriptions (id TEXT PRIMARY KEY, student_id TEXT NOT NULL, status TEXT NOT NULL);
-    CREATE TABLE fin_charges (id TEXT PRIMARY KEY, student_id TEXT NOT NULL, amount_cents INTEGER NOT NULL, discount_cents INTEGER NOT NULL DEFAULT 0, surcharge_cents INTEGER NOT NULL DEFAULT 0, paid_cents INTEGER NOT NULL DEFAULT 0, due_date TEXT NOT NULL, cancelled_at TEXT);
-    CREATE TABLE fin_payments (id TEXT PRIMARY KEY, charge_id TEXT NOT NULL, student_id TEXT NOT NULL, amount_cents INTEGER NOT NULL, paid_at TEXT NOT NULL, reversed_at TEXT);
-    CREATE TABLE fin_expenses (id TEXT PRIMARY KEY, amount_cents INTEGER NOT NULL, due_date TEXT NOT NULL, paid_at TEXT, cancelled_at TEXT);
-  `);
-  // 1 assinatura ativa, 1 cobrança paga (R$ 250,00) hoje, 1 cobrança vencida há 5 dias (R$ 200,00 sem pagamento) e 1 despesa paga (R$ 90,00)
-  A.DB.raw.prepare("INSERT INTO fin_subscriptions VALUES ('sub-1', ?, 'ativa')").run(stuDropId);
-  A.DB.raw.prepare("INSERT INTO fin_charges VALUES ('ch-1', ?, 25000, 0, 0, 25000, ?, NULL)").run(stuDropId, today);
-  A.DB.raw.prepare("INSERT INTO fin_charges VALUES ('ch-2', ?, 20000, 0, 0, 0, ?, NULL)").run(stuStreakId, addDays(today, -5));
-  A.DB.raw.prepare("INSERT INTO fin_payments VALUES ('pay-1', 'ch-1', ?, 25000, ?, NULL)").run(stuDropId, today);
-  A.DB.raw.prepare("INSERT INTO fin_expenses VALUES ('exp-1', 9000, ?, ?, NULL)").run(today, today);
+  // Com o módulo: dados criados pela API real do Financeiro (mesmos números de antes): uma cobrança de R$ 250,00 paga hoje,
+  // uma cobrança de R$ 200,00 vencida há 5 dias sem pagamento, uma despesa paga de R$ 90,00 e um plano ativo.
+  const fin = async (m, p, b) => { const r = await req(A.env, m, '/api/fin' + p, b, adminCk); assert.ok(r.status < 300, m + ' /api/fin' + p + ' -> ' + r.status + ' ' + JSON.stringify(r.data)); return r.data; };
+  const plan = (await fin('POST', '/plans', { name: 'Mensal Dashboard', amount_cents: 25000, period: 'mensal' })).plan;
+  await fin('POST', '/subscriptions', { student_id: stuDropId, plan_id: plan.id, start_date: addDays(today, -20) });
+  const c1 = (await fin('POST', '/charges', { student_id: stuDropId, description: 'Mensalidade paga', due_date: today, amount_cents: 25000 })).charge;
+  await fin('POST', '/charges', { student_id: stuStreakId, description: 'Mensalidade vencida', due_date: addDays(today, -5), amount_cents: 20000 });
+  await fin('POST', '/payments', { charge_id: c1.id, amount_cents: 25000, method: 'pix', paid_at: today });
+  const cat = (await fin('GET', '/expense-categories')).items[0].id;
+  await fin('POST', '/expenses', { description: 'Aluguel', category_id: cat, amount_cents: 9000, due_date: today, paid: true, paid_method: 'pix', paid_at: today });
 
   const after = (await req(A.env, 'GET', `/api/intelligence/dashboard?from=${pFrom}&to=${pTo}`, null, adminCk)).data;
   assert.equal(after.financial.available, true);
@@ -269,7 +268,7 @@ await step('financeiro: modo sem integração (available=false, CSV 501) e modo 
   assert.equal(after.financial.current.result_cents, 16000);
   assert.equal(after.financial.delinquency.overdue_cents, 20000);
   assert.equal(after.financial.delinquency.overdue_students, 1);
-  assert.equal(after.financial.delinquency.delinquency_pct, 100); // vencidas antes de hoje: só ch-2 (20000/20000 = 100%)
+  assert.equal(after.financial.delinquency.delinquency_pct, 100); // vencidas antes de hoje: só a de R$ 200,00 (20000/20000 = 100%)
 });
 
 await step('exportação CSV dos 7 relatórios, proteção contra fórmula e auditoria intelligence_exported', async () => {

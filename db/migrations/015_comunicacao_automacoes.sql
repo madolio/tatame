@@ -1,4 +1,4 @@
--- Central de Comunicação e Automações (migração 014).
+-- Central de Comunicação e Automações (migração 015).
 -- Comunicados gerais, segmentados, individuais e programados; caixa interna de mensagens (equipe, alunos e responsáveis);
 -- arquitetura real de provedores (Tatame interno + conectores reais para e-mail e WhatsApp, sem simular envios externos);
 -- automações configuráveis com idempotência por chave única e integração ao acompanhamento do CRM.

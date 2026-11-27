@@ -337,10 +337,10 @@ const DENY_ACTIONS = ['student_delete', 'student_graduation_fix', 'promotion_und
   'grad_admin', 'grad_correct', 'grad_evaluation_annul', 'notice_update', 'notice_delete',
   'event_cancel', 'event_reopen', 'event_category_delete', 'event_result_delete',
   'intelligence_view', 'intelligence_export',
-  'comm_provider_update', 'comm_automation_update', 'comm_automation_run', 'comm_campaign_cancel', 'comm_delivery_retry'];
+  'comm_provider_update', 'comm_automation_update', 'comm_automation_run', 'comm_campaign_cancel', 'comm_delivery_retry', 'fin_admin'];
 const INTEL_REPORT_TYPES = ['operacional', 'retencao', 'frequencia', 'turmas', 'comercial', 'eventos', 'financeiro'];
 const TARGET_ID = { staff: AUD_ID, student: AUD_ID, lesson: AUD_ID, promotion: AUD_ID, class: AUD_ID, technique: v => typeof v === 'string' && /^\d{1,10}$/.test(v),
-  rules: v => v === null, settings: AUD_ONE('academy_name', 'risk_days'), export: AUD_ONE('alunos.csv', 'crm_relatorio.csv', 'inteligencia.csv') };
+  rules: v => v === null, settings: AUD_ONE('academy_name', 'risk_days'), export: AUD_ONE('alunos.csv', 'crm_relatorio.csv', 'inteligencia.csv', 'financeiro.csv') };
 const PROMO = { aluno: AUD_ID, tipo: AUD_ONE('grau', 'faixa'), de_faixa: AUD_ONE(...BELTS), de_graus: AUD_INT(0, 6), para_faixa: AUD_ONE(...BELTS), para_graus: AUD_INT(0, 6) };
 //  target: tipos de alvo aceitos (null = sem alvo); outcomes: resultados aceitos; anon: aceita ator nulo; detail: allowlist;
 //  text: texto fixo do formato anterior (sem detail); max: tamanho máximo do JSON (padrão 1024 bytes).
@@ -462,6 +462,14 @@ const AUDIT_EVENTS = {
   stock_variant_created: { target: [null], outcomes: ['ok'], detail: { produto: AUD_ID, variacao: AUD_ID, saldo_inicial: AUD_INT(0, 1000000) } },
   stock_variant_updated: { target: [null], outcomes: ['ok'], detail: { produto: AUD_ID, variacao: AUD_ID, campos: AUD_LIST(AUD_ONE('name', 'size', 'color', 'sku', 'min_qty', 'active'), 6) } },
   stock_adjusted: { target: [null], outcomes: ['ok'], detail: { movimento: AUD_ID, variacao: AUD_ID, motivo: AUD_ONE('ajuste_entrada', 'ajuste_saida', 'correcao'), quantidade: AUD_INT(1, 100000), corrige: AUD_ID } },
+  // ----- FIN-01: financeiro. Só ids, ação e contagens; nunca nomes, valores digitados, motivos ou observações (ficam em fin_history). -----
+  fin_plan_saved: { target: [null], outcomes: ['ok'], detail: { plano: AUD_ID, acao: AUD_ONE('criado', 'alterado') } },
+  fin_subscription_saved: { target: ['student'], outcomes: ['ok'], detail: { assinatura: AUD_ID, acao: AUD_ONE('criada', 'alterada', 'encerrada') } },
+  fin_charge_saved: { target: ['student'], outcomes: ['ok'], detail: { cobranca: AUD_ID, acao: AUD_ONE('criada', 'ajustada', 'cancelada') } },
+  fin_generated: { target: [null], outcomes: ['ok'], detail: { competencia: v => isComp(v), cobrancas: AUD_INT(0, 100000), despesas: AUD_INT(0, 100000) } },
+  fin_payment_saved: { target: ['student'], outcomes: ['ok'], detail: { pagamento: AUD_ID, cobranca: AUD_ID, acao: AUD_ONE('registrado', 'estornado') } },
+  fin_expense_saved: { target: [null], outcomes: ['ok'], detail: { registro: AUD_ID, tipo: AUD_ONE('despesa', 'categoria', 'recorrencia'), acao: AUD_ONE('criada', 'alterada', 'paga', 'estornada', 'cancelada') } },
+  fin_exported: { target: ['export'], outcomes: ['ok'], detail: { linhas: AUD_INT(0, 100000) } },
   // GRD-01 (docs/graduacao.md): ids, quantidades, campos alterados, número de etapas, resultado. Nunca nomes de faixa, de
   // sistema ou de aluno, observações, justificativas ou comentários. Registros e avaliações ficam nas próprias tabelas (imutáveis).
   grad_system_created: { target: [null], outcomes: ['ok'], detail: { sistema: AUD_ID, faixas: AUD_INT(1, 60), criterios: AUD_INT(0, 30) } },
@@ -500,7 +508,7 @@ const AUDIT_EVENTS = {
   event_result_deleted: { target: ['student'], outcomes: ['ok'], detail: { evento: AUD_ID, resultado: AUD_ID } },
   // ----- Dashboard Gerencial e Inteligência: exportação de relatórios CSV (só contagens e quais filtros foram aplicados; zero PII). -----
   intelligence_exported: { target: ['export'], outcomes: ['ok'], detail: { relatorio: AUD_ONE(...INTEL_REPORT_TYPES), linhas: AUD_INT(0, 100000), filtros: AUD_LIST(AUD_ONE('periodo', 'modalidade', 'turma', 'professor'), 4) } },
-  // ----- Central de Comunicação e Automações (migração 014). Só ids, domínios fechados e contagens: nunca textos, nomes, e-mails ou telefones. -----
+  // ----- Central de Comunicação e Automações (migração 015). Só ids, domínios fechados e contagens: nunca textos, nomes, e-mails ou telefones. -----
   comm_campaign_created: { target: [null], outcomes: ['ok'], anon: true, detail: { campanha: AUD_ID, tipo: AUD_ONE(...COMM_KINDS), categoria: AUD_ONE(...COMM_CATEGORIES), publico: AUD_ONE(...COMM_AUDIENCES), canais: AUD_LIST(AUD_ONE(...COMM_CHANNELS), 3), agendada: AUD_BOOL, destinatarios: AUD_INT(0, 5000) } },
   comm_campaign_dispatched: { target: [null], outcomes: ['ok'], anon: true, detail: { campanha: AUD_ID, enviados: AUD_INT(0, 5000), falhas: AUD_INT(0, 5000), bloqueados: AUD_INT(0, 5000) } },
   comm_campaign_cancelled: { target: [null], outcomes: ['ok'], detail: { campanha: AUD_ID } },
@@ -1096,7 +1104,7 @@ async function portalRoute(req, db, path, method, body, ctx) {
     return json(await portalEvolutionView(db, sid));
   }
 
-  // ----- Caixa de mensagens internas no Portal (migração 014; projeção fechada para conta/alunos vinculados) -----
+  // ----- Caixa de mensagens internas no Portal (migração 015; projeção fechada para conta/alunos vinculados) -----
   if (path === '/api/portal/messages' && method === 'GET') {
     if (!(await hasComm(db))) throw new HttpError(501, 'A central de mensagens ainda não está disponível nesta academia.');
     return json(await portalMessagesView(db, me));
@@ -2847,6 +2855,732 @@ function grdEvalSame(want, v) {
 const grdUnique = e => { const s = String(e && (e.message || e)); return /UNIQUE/i.test(s) ? s : null; };
 const grdTrig = e => { const s = String(e && (e.message || e)); return /graduacao_|registro_graduacao|avaliacao_imutavel/.test(s) ? s : null; };
 
+// ---------- FIN-01: módulo financeiro (docs/financeiro.md) ----------
+// Tudo em centavos inteiros. Só o administrador vê e opera (professor: 403 + action_denied 'fin_admin'). Sem as tabelas da
+// migração 014, as rotas respondem 501. As garantias de consistência (pago nunca acima do devido, pagamento imutável,
+// cobrança/pagamento não apagáveis, uma cobrança por assinatura e competência) ficam no banco (gatilhos e índices da 014);
+// o Worker valida antes para dar mensagens claras e grava histórico (fin_history) e auditoria no MESMO batch da escrita.
+const FIN_PERIODS = { mensal: 1, bimestral: 2, trimestral: 3, semestral: 6, anual: 12 };
+const FIN_PERIOD_LABEL = { mensal: 'Mensal', bimestral: 'Bimestral', trimestral: 'Trimestral', semestral: 'Semestral', anual: 'Anual' };
+const FIN_METHODS = ['dinheiro', 'pix', 'cartao_credito', 'cartao_debito', 'transferencia', 'boleto', 'outro'];
+const FIN_METHOD_LABEL = { dinheiro: 'Dinheiro', pix: 'Pix', cartao_credito: 'Cartão de crédito', cartao_debito: 'Cartão de débito', transferencia: 'Transferência', boleto: 'Boleto', outro: 'Outro' };
+const FIN_NOW = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
+const FIN_MAX = 100000000;   // R$ 1.000.000,00 por lançamento
+const finSeen = new WeakSet();
+async function hasFin(db) {
+  if (finSeen.has(db)) return true;
+  const r = await first(db, "SELECT 1 x FROM sqlite_master WHERE type = 'table' AND name = 'fin_history'");
+  if (r) finSeen.add(db);
+  return !!r;
+}
+const isComp = s => typeof s === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(s);
+const finComp = (v, field, required = false) => {
+  if (v === undefined || v === null || v === '') { if (required) bad(`${field} é obrigatória.`); return null; }
+  if (!isComp(v)) bad(`${field} inválida (use AAAA-MM).`);
+  return v;
+};
+const compIdx = c => +c.slice(0, 4) * 12 + (+c.slice(5, 7) - 1);
+const compOf = i => `${String(Math.floor(i / 12)).padStart(4, '0')}-${String(i % 12 + 1).padStart(2, '0')}`;
+const compAdd = (c, n) => compOf(compIdx(c) + n);
+const compEnd = c => { const [y, m] = c.split('-').map(Number); return `${c}-${String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, '0')}`; };
+const compLabel = c => `${c.slice(5, 7)}/${c.slice(0, 4)}`;
+const finDue = (c, day) => `${c}-${String(day).padStart(2, '0')}`;   // dia de vencimento vai até 28: existe em todo mês
+const finCents = (v, field, { min = 0, max = FIN_MAX, required = false } = {}) => int(v, min, max, field, required);
+const finRid = v => { if (v === undefined || v === null || v === '') return null; if (typeof v !== 'string' || !/^[\w-]{8,64}$/.test(v)) bad('Identificador da operação inválido.'); return v; };
+const finReason = (v, field = 'Motivo') => str(v, { min: 3, max: 200, field, required: true });
+const finUnique = e => { const s = String(e && (e.message || e)); return /UNIQUE/i.test(s) ? s : null; };
+const finCheck = e => { const s = String(e && (e.message || e)); return /CHECK constraint|pagamento_|cobranca_|despesa_/.test(s) ? s : null; };
+// A assinatura vence na competência c? Pelo ciclo da periodicidade a partir do mês de início, até o mês do fim (se houver).
+const finSubDue = (s, c) => { const d = compIdx(c) - compIdx(s.start_date.slice(0, 7)); return d >= 0 && d % FIN_PERIODS[s.period] === 0 && (!s.end_date || c <= s.end_date.slice(0, 7)); };
+const FIN_TOTAL = '(c.amount_cents - c.discount_cents + c.surcharge_cents)';
+// Situação derivada (nunca gravada): cancelada, paga, vencida (inclui parcialmente paga e vencida), parcial, aberta.
+const finStatusSql = `CASE WHEN c.cancelled_at IS NOT NULL THEN 'cancelada' WHEN c.paid_cents >= ${FIN_TOTAL} THEN 'paga'
+  WHEN c.due_date < ? THEN 'vencida' WHEN c.paid_cents > 0 THEN 'parcial' ELSE 'aberta' END`;
+const FIN_CHARGE_SEL = `SELECT c.*, ${finStatusSql} status, st.name student_name, st.status student_status, p.name plan_name, s.period sub_period
+  FROM fin_charges c JOIN students st ON st.id = c.student_id LEFT JOIN fin_subscriptions s ON s.id = c.subscription_id LEFT JOIN fin_plans p ON p.id = s.plan_id`;
+const finChargeOut = (r, today) => {
+  const total = r.amount_cents - r.discount_cents + r.surcharge_cents;
+  return { id: r.id, student: { id: r.student_id, name: r.student_name, status: r.student_status }, subscription_id: r.subscription_id, plan_name: r.plan_name || null,
+    competence: r.competence, kind: r.kind, description: r.description, due_date: r.due_date, amount_cents: r.amount_cents, discount_cents: r.discount_cents,
+    surcharge_cents: r.surcharge_cents, total_cents: total, paid_cents: r.paid_cents, open_cents: r.cancelled_at ? 0 : Math.max(0, total - r.paid_cents),
+    status: r.status, partial: r.paid_cents > 0 && r.paid_cents < total, days_late: r.status === 'vencida' ? daysBetween(r.due_date, today) : 0,
+    cancelled_at: r.cancelled_at, cancel_reason: r.cancel_reason, external_ref: r.external_ref, created_at: r.created_at };
+};
+const FIN_PAY_SEL = `SELECT y.*, c.description charge_description, c.due_date charge_due, c.competence, st.name student_name, sf.name staff_name, rb.name reversed_by_name
+  FROM fin_payments y JOIN fin_charges c ON c.id = y.charge_id JOIN students st ON st.id = y.student_id
+  LEFT JOIN staff sf ON sf.id = y.staff_id LEFT JOIN staff rb ON rb.id = y.reversed_by`;
+const finPayOut = r => ({ id: r.id, charge: { id: r.charge_id, description: r.charge_description, due_date: r.charge_due, competence: r.competence },
+  student: { id: r.student_id, name: r.student_name }, amount_cents: r.amount_cents, method: r.method, method_label: FIN_METHOD_LABEL[r.method], paid_at: r.paid_at,
+  note: r.note, receipt_no: r.receipt_no, source: r.source, staff: r.staff_id ? { id: r.staff_id, name: r.staff_name } : null, created_at: r.created_at,
+  reversed_at: r.reversed_at, reverse_reason: r.reverse_reason, reversed_by: r.reversed_by ? { id: r.reversed_by, name: r.reversed_by_name } : null,
+  late_days: Math.max(0, daysBetween(r.charge_due, r.paid_at)) });
+const FIN_EXP_SEL = `SELECT e.*, k.name category_name, pb.name paid_by_name FROM fin_expenses e JOIN fin_expense_categories k ON k.id = e.category_id LEFT JOIN staff pb ON pb.id = e.paid_by`;
+const finExpStatus = (e, today) => e.cancelled_at ? 'cancelada' : e.paid_at ? 'paga' : e.due_date < today ? 'vencida' : 'a_pagar';
+const finExpOut = (e, today) => ({ id: e.id, description: e.description, category: { id: e.category_id, name: e.category_name }, amount_cents: e.amount_cents,
+  due_date: e.due_date, recurrence_id: e.recurrence_id, competence: e.competence, paid_at: e.paid_at, paid_method: e.paid_method,
+  paid_by: e.paid_by ? { id: e.paid_by, name: e.paid_by_name } : null, note: e.note, status: finExpStatus(e, today), days_late: !e.paid_at && !e.cancelled_at && e.due_date < today ? daysBetween(e.due_date, today) : 0,
+  cancelled_at: e.cancelled_at, cancel_reason: e.cancel_reason, created_at: e.created_at });
+// Linha de histórico no MESMO batch da escrita; `where`/`params` condicionam ao sucesso da escrita principal.
+function finHist(db, entity, entityId, studentId, action, detail, staffId, where = null, params = []) {
+  const d = detail ? JSON.stringify(detail) : null;
+  if (!where) return db.prepare('INSERT INTO fin_history (entity, entity_id, student_id, action, detail, staff_id) VALUES (?, ?, ?, ?, ?, ?)').bind(entity, entityId, studentId, action, d, staffId);
+  return db.prepare(`INSERT INTO fin_history (entity, entity_id, student_id, action, detail, staff_id) SELECT ?, ?, ?, ?, ?, ? WHERE ${where}`).bind(entity, entityId, studentId, action, d, staffId, ...params);
+}
+const finHistOut = h => ({ id: h.id, entity: h.entity, entity_id: h.entity_id, student_id: h.student_id, action: h.action, detail: h.detail ? JSON.parse(h.detail) : null,
+  staff: h.staff_id ? { id: h.staff_id, name: h.staff_name } : null, at: h.at });
+const FIN_HIST_SEL = 'SELECT h.*, s.name staff_name FROM fin_history h LEFT JOIN staff s ON s.id = h.staff_id';
+
+// Mensalidades e despesas fixas de uma competência. Idempotente: o índice único (assinatura|recorrência, competência) e o
+// ON CONFLICT DO NOTHING garantem uma por mês mesmo com duas gerações ao mesmo tempo; o histórico só é gravado se a linha nasceu.
+async function finGenerate(db, me, comp, dry) {
+  const subs = await all(db, `SELECT s.*, p.name plan_name, st.name student_name, st.status student_status FROM fin_subscriptions s
+    JOIN fin_plans p ON p.id = s.plan_id JOIN students st ON st.id = s.student_id
+    WHERE s.start_date <= ? AND (s.end_date IS NULL OR s.end_date >= ?) AND (s.status = 'ativa' OR s.end_date IS NOT NULL)`, compEnd(comp), comp + '-01');
+  const cycle = subs.filter(s => finSubDue(s, comp));
+  const have = new Set((await all(db, 'SELECT subscription_id FROM fin_charges WHERE competence = ? AND subscription_id IS NOT NULL', comp)).map(r => r.subscription_id));
+  const out = { competence: comp, charges: { due: cycle.length, existing: 0, created: 0, exempt: 0, inactive_student: 0, total_cents: 0, items: [] },
+    expenses: { due: 0, existing: 0, created: 0, total_cents: 0, items: [] } };
+  const todo = [];
+  for (const s of cycle) {
+    if (have.has(s.id)) { out.charges.existing++; continue; }
+    if (s.amount_cents - s.discount_cents <= 0) { out.charges.exempt++; continue; }
+    if (s.student_status !== 'ativo') { out.charges.inactive_student++; continue; }
+    todo.push(s);
+  }
+  const recs = await all(db, `SELECT r.*, k.name category_name FROM fin_expense_recurrences r JOIN fin_expense_categories k ON k.id = r.category_id
+    WHERE r.active = 1 AND r.start_month <= ? AND (r.end_month IS NULL OR r.end_month >= ?)`, comp, comp);
+  const haveE = new Set((await all(db, 'SELECT recurrence_id FROM fin_expenses WHERE competence = ? AND recurrence_id IS NOT NULL', comp)).map(r => r.recurrence_id));
+  out.expenses.due = recs.length;
+  const etodo = recs.filter(r => { if (haveE.has(r.id)) { out.expenses.existing++; return false; } return true; });
+  if (dry) {
+    out.charges.items = todo.map(s => ({ subscription_id: s.id, student: { id: s.student_id, name: s.student_name }, plan_name: s.plan_name, due_date: finDue(comp, s.due_day), total_cents: s.amount_cents - s.discount_cents }));
+    out.charges.created = todo.length; out.charges.total_cents = todo.reduce((a, s) => a + s.amount_cents - s.discount_cents, 0);
+    out.expenses.items = etodo.map(r => ({ recurrence_id: r.id, description: r.description, category: r.category_name, due_date: finDue(comp, r.due_day), amount_cents: r.amount_cents }));
+    out.expenses.created = etodo.length; out.expenses.total_cents = etodo.reduce((a, r) => a + r.amount_cents, 0);
+    return out;
+  }
+  const stmts = [], made = [];
+  for (const s of todo) {
+    const id = uuid(), desc = `${FIN_PERIODS[s.period] === 1 ? 'Mensalidade' : 'Plano'} ${s.plan_name} · ${compLabel(comp)}`.slice(0, 120);
+    stmts.push(db.prepare(`INSERT INTO fin_charges (id, student_id, subscription_id, competence, kind, description, due_date, amount_cents, discount_cents, created_by)
+      VALUES (?, ?, ?, ?, 'mensalidade', ?, ?, ?, ?, ?) ON CONFLICT (subscription_id, competence) WHERE subscription_id IS NOT NULL DO NOTHING`)
+      .bind(id, s.student_id, s.id, comp, desc, finDue(comp, s.due_day), s.amount_cents, s.discount_cents, me.id));
+    stmts.push(finHist(db, 'cobranca', id, s.student_id, 'gerada', { competencia: comp, valor: s.amount_cents, desconto: s.discount_cents, vencimento: finDue(comp, s.due_day) }, me.id,
+      'EXISTS (SELECT 1 FROM fin_charges WHERE id = ?)', [id]));
+    made.push(['c', id, s.amount_cents - s.discount_cents]);
+  }
+  for (const r of etodo) {
+    const id = uuid();
+    stmts.push(db.prepare(`INSERT INTO fin_expenses (id, description, category_id, amount_cents, due_date, recurrence_id, competence, created_by)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (recurrence_id, competence) WHERE recurrence_id IS NOT NULL DO NOTHING`)
+      .bind(id, r.description, r.category_id, r.amount_cents, finDue(comp, r.due_day), r.id, comp, me.id));
+    stmts.push(finHist(db, 'despesa', id, null, 'gerada', { competencia: comp, valor: r.amount_cents, recorrencia: r.id }, me.id, 'EXISTS (SELECT 1 FROM fin_expenses WHERE id = ?)', [id]));
+    made.push(['e', id, r.amount_cents]);
+  }
+  for (let i = 0; i < stmts.length; i += 80) {
+    const res = await db.batch(stmts.slice(i, i + 80));
+    res.forEach((x, j) => {
+      if ((i + j) % 2) return;   // só os INSERT principais (o par seguinte é o histórico)
+      const [k, , cents] = made[(i + j) / 2];
+      if (x.meta?.changes === 1) { const o = k === 'c' ? out.charges : out.expenses; o.created++; o.total_cents += cents; }
+      else if (k === 'c') out.charges.existing++; else out.expenses.existing++;
+    });
+  }
+  if (out.charges.created || out.expenses.created) {
+    await audit(db, 'fin_generated', { actor: me.id, detail: { competencia: comp, cobrancas: out.charges.created, despesas: out.expenses.created } }).run();
+  }
+  return out;
+}
+
+async function finOverview(db, from, to, today) {
+  const one = async (sql, ...p) => (await first(db, sql, ...p)) || {};
+  const rec = await one('SELECT coalesce(sum(amount_cents), 0) v, count(*) n FROM fin_payments WHERE reversed_at IS NULL AND paid_at BETWEEN ? AND ?', from, to);
+  const exp = await one(`SELECT coalesce(sum(${FIN_TOTAL}), 0) total, coalesce(sum(c.paid_cents), 0) paid, coalesce(sum(${FIN_TOTAL} - c.paid_cents), 0) open, count(*) n
+    FROM fin_charges c WHERE c.cancelled_at IS NULL AND c.due_date BETWEEN ? AND ?`, from, to);
+  const late = await one(`SELECT coalesce(sum(${FIN_TOTAL} - c.paid_cents), 0) v, count(*) n, count(DISTINCT c.student_id) students FROM fin_charges c
+    WHERE c.cancelled_at IS NULL AND c.due_date < ? AND c.paid_cents < ${FIN_TOTAL}`, today);
+  const dueTill = await one(`SELECT coalesce(sum(${FIN_TOTAL}), 0) v FROM fin_charges c WHERE c.cancelled_at IS NULL AND c.due_date < ?`, today);
+  const ex = await one(`SELECT coalesce(sum(CASE WHEN paid_at BETWEEN ? AND ? THEN amount_cents END), 0) paid,
+    coalesce(sum(CASE WHEN cancelled_at IS NULL AND due_date BETWEEN ? AND ? THEN amount_cents END), 0) due,
+    coalesce(sum(CASE WHEN cancelled_at IS NULL AND paid_at IS NULL AND due_date < ? THEN amount_cents END), 0) late FROM fin_expenses`, from, to, from, to, today);
+  const endC = to.slice(0, 7), startC = compAdd(endC, -11), s0 = startC + '-01', s1 = compEnd(endC);
+  const map = rows => Object.fromEntries(rows.map(r => [r.m, r.v]));
+  const pm = map(await all(db, 'SELECT substr(paid_at, 1, 7) m, sum(amount_cents) v FROM fin_payments WHERE reversed_at IS NULL AND paid_at BETWEEN ? AND ? GROUP BY m', s0, s1));
+  const em = map(await all(db, 'SELECT substr(paid_at, 1, 7) m, sum(amount_cents) v FROM fin_expenses WHERE paid_at BETWEEN ? AND ? GROUP BY m', s0, s1));
+  const cm = map(await all(db, `SELECT substr(c.due_date, 1, 7) m, sum(${FIN_TOTAL}) v FROM fin_charges c WHERE c.cancelled_at IS NULL AND c.due_date BETWEEN ? AND ? GROUP BY m`, s0, s1));
+  const series = Array.from({ length: 12 }, (_, i) => { const m = compAdd(startC, i); return { month: m, received_cents: pm[m] || 0, expenses_cents: em[m] || 0, expected_cents: cm[m] || 0, result_cents: (pm[m] || 0) - (em[m] || 0) }; });
+  const subs = await one("SELECT count(*) n, count(DISTINCT student_id) students FROM fin_subscriptions WHERE status = 'ativa'");
+  return { period: { from, to }, today,
+    received_cents: rec.v, payments: rec.n, expected_cents: exp.total, expected_paid_cents: exp.paid, open_cents: exp.open, charges: exp.n,
+    overdue_cents: late.v, overdue_charges: late.n, overdue_students: late.students,
+    delinquency_pct: dueTill.v > 0 ? Math.round(late.v / dueTill.v * 1000) / 10 : 0,
+    expenses_paid_cents: ex.paid, expenses_due_cents: ex.due, expenses_late_cents: ex.late,
+    result_cents: rec.v - ex.paid, series, active_subscriptions: subs.n, students_with_plan: subs.students };
+}
+
+async function finCashflow(db, from, to, today) {
+  const curC = today.slice(0, 7), s0 = from + '-01', s1 = compEnd(to);
+  const map = rows => Object.fromEntries(rows.map(r => [r.m, r.v]));
+  const before = (await first(db, `SELECT (SELECT coalesce(sum(amount_cents), 0) FROM fin_payments WHERE reversed_at IS NULL AND paid_at < ?)
+    - (SELECT coalesce(sum(amount_cents), 0) FROM fin_expenses WHERE paid_at < ?) v`, s0, s0)).v;
+  const pin = map(await all(db, 'SELECT substr(paid_at, 1, 7) m, sum(amount_cents) v FROM fin_payments WHERE reversed_at IS NULL AND paid_at BETWEEN ? AND ? GROUP BY m', s0, s1));
+  const pout = map(await all(db, 'SELECT substr(paid_at, 1, 7) m, sum(amount_cents) v FROM fin_expenses WHERE paid_at BETWEEN ? AND ? GROUP BY m', s0, s1));
+  const fin = map(await all(db, `SELECT substr(c.due_date, 1, 7) m, sum(${FIN_TOTAL} - c.paid_cents) v FROM fin_charges c WHERE c.cancelled_at IS NULL AND c.paid_cents < ${FIN_TOTAL}
+    AND c.due_date BETWEEN ? AND ? GROUP BY m`, s0, s1));
+  const fout = map(await all(db, 'SELECT substr(due_date, 1, 7) m, sum(amount_cents) v FROM fin_expenses WHERE cancelled_at IS NULL AND paid_at IS NULL AND due_date BETWEEN ? AND ? GROUP BY m', s0, s1));
+  // Previsão por planos e despesas fixas ainda não lançados nos meses futuros (estimativa, marcada à parte).
+  const subs = await all(db, "SELECT s.* FROM fin_subscriptions s JOIN students st ON st.id = s.student_id WHERE (s.status = 'ativa' OR s.end_date IS NOT NULL) AND st.status = 'ativo' AND s.amount_cents - s.discount_cents > 0");
+  const recs = await all(db, 'SELECT * FROM fin_expense_recurrences WHERE active = 1');
+  const have = new Set((await all(db, "SELECT subscription_id || '|' || competence k FROM fin_charges WHERE subscription_id IS NOT NULL AND competence BETWEEN ? AND ?", from, to)).map(r => r.k));
+  const haveE = new Set((await all(db, "SELECT recurrence_id || '|' || competence k FROM fin_expenses WHERE recurrence_id IS NOT NULL AND competence BETWEEN ? AND ?", from, to)).map(r => r.k));
+  const n = compIdx(to) - compIdx(from) + 1, months = [];
+  let acc = before;
+  for (let i = 0; i < n; i++) {
+    const m = compAdd(from, i), future = m >= curC;
+    const inC = pin[m] || 0, outC = pout[m] || 0; acc += inC - outC;
+    const estIn = future ? subs.filter(s => finSubDue(s, m) && !have.has(s.id + '|' + m)).reduce((a, s) => a + s.amount_cents - s.discount_cents, 0) : 0;
+    const estOut = future ? recs.filter(r => r.start_month <= m && (!r.end_month || r.end_month >= m) && !haveE.has(r.id + '|' + m)).reduce((a, r) => a + r.amount_cents, 0) : 0;
+    months.push({ month: m, in_cents: inC, out_cents: outC, net_cents: inC - outC, balance_cents: acc, future,
+      expected_in_cents: future ? (fin[m] || 0) : 0, expected_out_cents: future ? (fout[m] || 0) : 0, estimated_in_cents: estIn, estimated_out_cents: estOut,
+      overdue_in_cents: !future ? (fin[m] || 0) : 0 });
+  }
+  // Saldo projetado: a partir do saldo real até o mês corrente, somando o previsto (lançado + estimado) dos meses seguintes.
+  let proj = before;
+  for (const x of months) { proj += x.net_cents; if (x.future) proj += x.expected_in_cents + x.estimated_in_cents - x.expected_out_cents - x.estimated_out_cents; x.projected_balance_cents = proj; }
+  return { from, to, today, opening_cents: before, months,
+    totals: { in_cents: months.reduce((a, x) => a + x.in_cents, 0), out_cents: months.reduce((a, x) => a + x.out_cents, 0) } };
+}
+
+async function finMonthReport(db, month, today) {
+  const s0 = month + '-01', s1 = compEnd(month);
+  const byMethod = await all(db, 'SELECT method, count(*) n, sum(amount_cents) v FROM fin_payments WHERE reversed_at IS NULL AND paid_at BETWEEN ? AND ? GROUP BY method ORDER BY v DESC', s0, s1);
+  const byCat = await all(db, `SELECT k.name, count(*) n, sum(e.amount_cents) v FROM fin_expenses e JOIN fin_expense_categories k ON k.id = e.category_id
+    WHERE e.paid_at BETWEEN ? AND ? GROUP BY k.id ORDER BY v DESC`, s0, s1);
+  const ch = (await first(db, `SELECT count(*) n, coalesce(sum(${FIN_TOTAL}), 0) total, coalesce(sum(c.paid_cents), 0) paid,
+    coalesce(sum(CASE WHEN c.paid_cents < ${FIN_TOTAL} THEN ${FIN_TOTAL} - c.paid_cents END), 0) open,
+    coalesce(sum(c.discount_cents), 0) discounts FROM fin_charges c WHERE c.cancelled_at IS NULL AND c.due_date BETWEEN ? AND ?`, s0, s1)) || {};
+  const cancelled = (await first(db, 'SELECT count(*) n FROM fin_charges WHERE cancelled_at IS NOT NULL AND due_date BETWEEN ? AND ?', s0, s1)).n;
+  const rec = byMethod.reduce((a, r) => a + r.v, 0), out = byCat.reduce((a, r) => a + r.v, 0);
+  return { month, today, received_cents: rec, expenses_cents: out, result_cents: rec - out,
+    by_method: byMethod.map(r => ({ method: r.method, label: FIN_METHOD_LABEL[r.method], count: r.n, cents: r.v })),
+    by_category: byCat.map(r => ({ name: r.name, count: r.n, cents: r.v })),
+    charges: { count: ch.n, total_cents: ch.total, paid_cents: ch.paid, open_cents: ch.open, discounts_cents: ch.discounts, cancelled } };
+}
+
+const finCsv = rows => '﻿' + rows.map(r => r.map(v => { let s = String(v ?? '').replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g, ''); if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; return `"${s.replace(/"/g, '""')}"`; }).join(';')).join('\r\n');
+const finBRL = c => (c / 100).toFixed(2).replace('.', ',');
+
+async function finRoute({ db, me, path, method, url, body, admin }) {
+  await admin('fin_admin');
+  if (!(await hasFin(db))) throw new HttpError(501, 'O módulo financeiro ainda não está disponível nesta instalação.');
+  const today = todayStr(), q = url.searchParams;
+  let m;
+  const charge = async id => { const r = await first(db, `${FIN_CHARGE_SEL} WHERE c.id = ?`, today, id); if (!r) throw new HttpError(404, 'Cobrança não encontrada.'); return r; };
+  const studentOf = async id => { idOf(id, 'Aluno', true); const s = await first(db, 'SELECT id, name, status FROM students WHERE id = ?', id); if (!s) throw new HttpError(404, 'Aluno não encontrado.'); return s; };
+  const range = (defFrom, defTo) => {
+    const from = q.get('from') || defFrom, to = q.get('to') || defTo;
+    if (!isDate(from) || !isDate(to)) bad('Período inválido.');
+    if (from > to) bad('O início do período deve ser antes do fim.');
+    if (daysBetween(from, to) > 3700) bad('Período longo demais (no máximo 10 anos).');
+    return [from, to];
+  };
+  const monthStart = today.slice(0, 7) + '-01', monthEnd = compEnd(today.slice(0, 7));
+
+  // ----- painel -----
+  if (path === '/api/fin/overview' && method === 'GET') {
+    const [from, to] = range(monthStart, monthEnd);
+    const o = await finOverview(db, from, to, today);
+    const cur = today.slice(0, 7), next = compAdd(cur, 1);
+    const [g1, g2] = [await finGenerate(db, me, cur, true), await finGenerate(db, me, next, true)];
+    o.pending_generation = [g1, g2].map(g => ({ competence: g.competence, charges: g.charges.created, charges_cents: g.charges.total_cents, expenses: g.expenses.created, expenses_cents: g.expenses.total_cents }));
+    o.upcoming = (await all(db, `${FIN_CHARGE_SEL} WHERE c.cancelled_at IS NULL AND c.paid_cents < ${FIN_TOTAL} AND c.due_date BETWEEN ? AND ? ORDER BY c.due_date, st.name COLLATE NOCASE LIMIT 8`,
+      today, today, addDays(today, 7))).map(r => finChargeOut(r, today));
+    return json(o);
+  }
+
+  // ----- geração de mensalidades e despesas fixas (idempotente) -----
+  if (path === '/api/fin/generate' && method === 'POST') {
+    const b = await body(), comp = finComp(b.competence, 'Competência', true), dry = b.dry_run === true;
+    if (compIdx(comp) > compIdx(today.slice(0, 7)) + 3) bad('Só dá para gerar até 3 meses à frente.');
+    if (compIdx(comp) < compIdx(today.slice(0, 7)) - 24) bad('Competência antiga demais.');
+    return json(await finGenerate(db, me, comp, dry), dry ? 200 : 201);
+  }
+
+  // ----- planos -----
+  if (path === '/api/fin/plans' && method === 'GET') {
+    const rows = await all(db, `SELECT p.*, (SELECT count(*) FROM fin_subscriptions s WHERE s.plan_id = p.id AND s.status = 'ativa') subs FROM fin_plans p ORDER BY p.active DESC, p.name COLLATE NOCASE`);
+    return json({ items: rows.map(p => ({ id: p.id, name: p.name, description: p.description, amount_cents: p.amount_cents, period: p.period, period_label: FIN_PERIOD_LABEL[p.period],
+      duration_months: p.duration_months, due_day: p.due_day, active: !!p.active, active_subscriptions: p.subs, updated_at: p.updated_at })) });
+  }
+  const planFields = (b, p = {}) => ({
+    name: str(b.name ?? p.name, { min: 2, max: 60, field: 'Nome do plano', required: true }),
+    description: b.description !== undefined ? str(b.description, { max: 300, field: 'Descrição' }) : (p.description ?? null),
+    amount_cents: finCents(b.amount_cents ?? p.amount_cents, 'Valor', { required: true }),
+    period: oneOf(b.period ?? p.period, Object.keys(FIN_PERIODS), 'Periodicidade', 'mensal'),
+    duration_months: b.duration_months !== undefined ? int(b.duration_months, 1, 120, 'Duração (meses)') : (p.duration_months ?? null),
+    due_day: int(b.due_day ?? p.due_day ?? 10, 1, 28, 'Dia de vencimento', true),
+    active: flag(b.active, 'Ativo', p.active ?? 1)
+  });
+  if (path === '/api/fin/plans' && method === 'POST') {
+    const o = planFields(await body()), id = uuid();
+    if (await first(db, 'SELECT 1 x FROM fin_plans WHERE name = ? COLLATE NOCASE', o.name)) throw new HttpError(409, 'Já existe um plano com esse nome.');
+    try {
+      await db.batch([db.prepare('INSERT INTO fin_plans (id, name, description, amount_cents, period, duration_months, due_day, active, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .bind(id, o.name, o.description, o.amount_cents, o.period, o.duration_months, o.due_day, o.active, me.id),
+        finHist(db, 'plano', id, null, 'criado', { nome: o.name, valor: o.amount_cents, periodicidade: o.period, duracao: o.duration_months, vencimento: o.due_day }, me.id),
+        audit(db, 'fin_plan_saved', { actor: me.id, detail: { plano: id, acao: 'criado' } })]);
+    } catch (e) { if (finUnique(e)) throw new HttpError(409, 'Já existe um plano com esse nome.'); throw e; }
+    return json({ plan: { id, ...o, active: !!o.active } }, 201);
+  }
+  if ((m = path.match(/^\/api\/fin\/plans\/([0-9a-f-]{36})$/)) && method === 'PUT') {
+    const id = m[1], p = await first(db, 'SELECT * FROM fin_plans WHERE id = ?', id);
+    if (!p) throw new HttpError(404, 'Plano não encontrado.');
+    const b = await body(), o = planFields(b, p), apply = b.apply_to_active === true;
+    const changes = {}; for (const k of ['name', 'description', 'amount_cents', 'period', 'duration_months', 'due_day', 'active']) if ((o[k] ?? null) !== (p[k] ?? null)) changes[k] = [p[k] ?? null, o[k] ?? null];
+    const subs = apply && changes.amount_cents ? await all(db, "SELECT id, student_id, amount_cents, discount_cents FROM fin_subscriptions WHERE plan_id = ? AND status = 'ativa'", id) : [];
+    if (!Object.keys(changes).length) return json({ plan: { id, ...o, active: !!o.active }, updated_subscriptions: 0 });
+    if (changes.name && await first(db, 'SELECT 1 x FROM fin_plans WHERE name = ? COLLATE NOCASE AND id <> ?', o.name, id)) throw new HttpError(409, 'Já existe um plano com esse nome.');
+    const op = uuid();
+    const stmts = [db.prepare(`UPDATE fin_plans SET name = ?, description = ?, amount_cents = ?, period = ?, duration_months = ?, due_day = ?, active = ?, updated_at = ${FIN_NOW} WHERE id = ? AND updated_at = ?`)
+      .bind(o.name, o.description, o.amount_cents, o.period, o.duration_months, o.due_day, o.active, id, p.updated_at),
+      finHist(db, 'plano', id, null, 'alterado', { campos: changes, aplicado_assinaturas: subs.length, op }, me.id, 'changes() = 1'),
+      audit(db, 'fin_plan_saved', { actor: me.id, detail: { plano: id, acao: 'alterado' } }, { where: 'changes() = 1' })];
+    // As assinaturas só mudam se a alteração do plano foi gravada NESTE batch (o histórico com este "op" existe).
+    const planDone = "EXISTS (SELECT 1 FROM fin_history WHERE entity = 'plano' AND entity_id = ? AND json_extract(detail, '$.op') = ?)";
+    for (const s of subs) {
+      // Novo valor nas assinaturas ativas (só se o administrador pediu); o desconto em reais é mantido, limitado ao novo valor.
+      const disc = Math.min(s.discount_cents, o.amount_cents);
+      stmts.push(db.prepare(`UPDATE fin_subscriptions SET amount_cents = ?, discount_cents = ?, updated_at = ${FIN_NOW} WHERE id = ? AND status = 'ativa' AND ${planDone}`).bind(o.amount_cents, disc, s.id, id, op));
+      stmts.push(finHist(db, 'assinatura', s.id, s.student_id, 'valor_do_plano_aplicado', { valor: [s.amount_cents, o.amount_cents], desconto: [s.discount_cents, disc] }, me.id, 'changes() = 1'));
+    }
+    let res;
+    try { res = await db.batch(stmts); } catch (e) { if (finUnique(e)) throw new HttpError(409, 'Já existe um plano com esse nome.'); throw e; }
+    if (res[0].meta?.changes !== 1) throw new HttpError(409, 'O plano foi alterado por outra pessoa. Recarregue e tente de novo.');
+    return json({ plan: { id, ...o, active: !!o.active }, updated_subscriptions: subs.length });
+  }
+  if ((m = path.match(/^\/api\/fin\/plans\/([0-9a-f-]{36})\/history$/)) && method === 'GET') {
+    if (!(await first(db, 'SELECT 1 x FROM fin_plans WHERE id = ?', m[1]))) throw new HttpError(404, 'Plano não encontrado.');
+    return json({ items: (await all(db, `${FIN_HIST_SEL} WHERE h.entity = 'plano' AND h.entity_id = ? ORDER BY h.id DESC LIMIT 200`, m[1])).map(finHistOut) });
+  }
+
+  // ----- assinaturas (plano do aluno) -----
+  const subOut = s => ({ id: s.id, student: { id: s.student_id, name: s.student_name }, plan: { id: s.plan_id, name: s.plan_name }, amount_cents: s.amount_cents,
+    discount_cents: s.discount_cents, total_cents: s.amount_cents - s.discount_cents, period: s.period, period_label: FIN_PERIOD_LABEL[s.period], due_day: s.due_day,
+    start_date: s.start_date, end_date: s.end_date, status: s.status, notes: s.notes, ended_at: s.ended_at, end_reason: s.end_reason, created_at: s.created_at });
+  const SUB_SEL = 'SELECT s.*, p.name plan_name, st.name student_name FROM fin_subscriptions s JOIN fin_plans p ON p.id = s.plan_id JOIN students st ON st.id = s.student_id';
+  if (path === '/api/fin/subscriptions' && method === 'GET') {
+    const st = oneOf(q.get('status'), ['ativa', 'encerrada', 'todas'], 'Situação', 'ativa'), sid = idOf(q.get('student'), 'Aluno'), pid = idOf(q.get('plan'), 'Plano');
+    const w = [], p = [];
+    if (st !== 'todas') { w.push('s.status = ?'); p.push(st); }
+    if (sid) { w.push('s.student_id = ?'); p.push(sid); }
+    if (pid) { w.push('s.plan_id = ?'); p.push(pid); }
+    return json({ items: (await all(db, `${SUB_SEL} ${w.length ? 'WHERE ' + w.join(' AND ') : ''} ORDER BY st.name COLLATE NOCASE, s.start_date DESC LIMIT 1000`, ...p)).map(subOut) });
+  }
+  if (path === '/api/fin/subscriptions' && method === 'POST') {
+    const b = await body(), stu = await studentOf(b.student_id);
+    if (stu.status === 'inativo') throw new HttpError(409, 'Aluno inativo não recebe plano. Reative o cadastro antes.');
+    const plan = await first(db, 'SELECT * FROM fin_plans WHERE id = ?', idOf(b.plan_id, 'Plano', true));
+    if (!plan) throw new HttpError(404, 'Plano não encontrado.');
+    if (!plan.active) throw new HttpError(409, 'Este plano está inativo.');
+    const amount = finCents(b.amount_cents ?? plan.amount_cents, 'Valor', { required: true });
+    const discount = finCents(b.discount_cents ?? 0, 'Desconto') ?? 0;
+    if (discount > amount) bad('O desconto não pode ser maior que o valor.');
+    const start = b.start_date || today;
+    if (!isDate(start)) bad('Data de início inválida.');
+    if (daysBetween(today, start) > 366 || daysBetween(start, today) > 3660) bad('Data de início fora do intervalo aceito.');
+    const end = b.end_date ? (isDate(b.end_date) ? b.end_date : bad('Data de término inválida.')) : plan.duration_months ? addDays(addMonthsClamp(start, plan.duration_months), -1) : null;
+    if (end && end < start) bad('O término deve ser depois do início.');
+    const dueDay = int(b.due_day ?? plan.due_day, 1, 28, 'Dia de vencimento', true), notes = str(b.notes, { max: 300, field: 'Observação' }), id = uuid();
+    if (await first(db, "SELECT 1 x FROM fin_subscriptions WHERE student_id = ? AND plan_id = ? AND status = 'ativa'", stu.id, plan.id)) throw new HttpError(409, 'O aluno já tem este plano ativo.');
+    try {
+      await db.batch([db.prepare(`INSERT INTO fin_subscriptions (id, student_id, plan_id, amount_cents, discount_cents, period, due_day, start_date, end_date, notes, created_by)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(id, stu.id, plan.id, amount, discount, plan.period, dueDay, start, end, notes, me.id),
+        finHist(db, 'assinatura', id, stu.id, 'criada', { plano: plan.name, valor: amount, desconto: discount, periodicidade: plan.period, vencimento: dueDay, inicio: start, termino: end }, me.id),
+        audit(db, 'fin_subscription_saved', { actor: me.id, target: ['student', stu.id], detail: { assinatura: id, acao: 'criada' } })]);
+    } catch (e) { if (finUnique(e)) throw new HttpError(409, 'O aluno já tem este plano ativo.'); throw e; }
+    return json({ subscription: subOut(await first(db, `${SUB_SEL} WHERE s.id = ?`, id)) }, 201);
+  }
+  if ((m = path.match(/^\/api\/fin\/subscriptions\/([0-9a-f-]{36})$/)) && method === 'PUT') {
+    const s = await first(db, `${SUB_SEL} WHERE s.id = ?`, m[1]);
+    if (!s) throw new HttpError(404, 'Plano do aluno não encontrado.');
+    if (s.status !== 'ativa') throw new HttpError(409, 'Este plano do aluno já foi encerrado.');
+    const b = await body();
+    const o = { amount_cents: finCents(b.amount_cents ?? s.amount_cents, 'Valor', { required: true }), discount_cents: finCents(b.discount_cents ?? s.discount_cents, 'Desconto') ?? 0,
+      due_day: int(b.due_day ?? s.due_day, 1, 28, 'Dia de vencimento', true), end_date: b.end_date === undefined ? s.end_date : (b.end_date || null),
+      notes: b.notes !== undefined ? str(b.notes, { max: 300, field: 'Observação' }) : s.notes };
+    if (o.discount_cents > o.amount_cents) bad('O desconto não pode ser maior que o valor.');
+    if (o.end_date && (!isDate(o.end_date) || o.end_date < s.start_date)) bad('Data de término inválida.');
+    const changes = {}; for (const k of Object.keys(o)) if ((o[k] ?? null) !== (s[k] ?? null)) changes[k] = [s[k] ?? null, o[k] ?? null];
+    if (!Object.keys(changes).length) return json({ subscription: subOut(s) });
+    if ((changes.amount_cents || changes.discount_cents) && !b.reason) bad('Informe o motivo da mudança de valor ou desconto.');
+    const reason = b.reason ? finReason(b.reason) : null;
+    const res = await db.batch([db.prepare(`UPDATE fin_subscriptions SET amount_cents = ?, discount_cents = ?, due_day = ?, end_date = ?, notes = ?, updated_at = ${FIN_NOW} WHERE id = ? AND status = 'ativa' AND updated_at = ?`)
+      .bind(o.amount_cents, o.discount_cents, o.due_day, o.end_date, o.notes, s.id, s.updated_at),
+      finHist(db, 'assinatura', s.id, s.student_id, 'alterada', { campos: changes, motivo: reason }, me.id, 'changes() = 1'),
+      audit(db, 'fin_subscription_saved', { actor: me.id, target: ['student', s.student_id], detail: { assinatura: s.id, acao: 'alterada' } }, { where: 'changes() = 1' })]);
+    if (res[0].meta?.changes !== 1) throw new HttpError(409, 'O plano do aluno foi alterado por outra pessoa. Recarregue e tente de novo.');
+    return json({ subscription: subOut(await first(db, `${SUB_SEL} WHERE s.id = ?`, s.id)) });
+  }
+  if ((m = path.match(/^\/api\/fin\/subscriptions\/([0-9a-f-]{36})\/end$/)) && method === 'POST') {
+    const s = await first(db, `${SUB_SEL} WHERE s.id = ?`, m[1]);
+    if (!s) throw new HttpError(404, 'Plano do aluno não encontrado.');
+    if (s.status !== 'ativa') throw new HttpError(409, 'Este plano do aluno já foi encerrado.');
+    const b = await body(), end = b.end_date || today, reason = finReason(b.reason);
+    if (!isDate(end) || end < s.start_date) bad('Data de término inválida.');
+    const res = await db.batch([db.prepare(`UPDATE fin_subscriptions SET status = 'encerrada', end_date = ?, ended_at = ${FIN_NOW}, ended_by = ?, end_reason = ?, updated_at = ${FIN_NOW} WHERE id = ? AND status = 'ativa'`)
+      .bind(end, me.id, reason, s.id),
+      finHist(db, 'assinatura', s.id, s.student_id, 'encerrada', { termino: end, motivo: reason }, me.id, 'changes() = 1'),
+      audit(db, 'fin_subscription_saved', { actor: me.id, target: ['student', s.student_id], detail: { assinatura: s.id, acao: 'encerrada' } }, { where: 'changes() = 1' })]);
+    if (res[0].meta?.changes !== 1) throw new HttpError(409, 'Este plano do aluno já foi encerrado.');
+    // Cobranças futuras em aberto, depois do término, ficam como estão: o administrador decide cancelar uma a uma (com motivo).
+    const after = (await first(db, 'SELECT count(*) n FROM fin_charges WHERE subscription_id = ? AND cancelled_at IS NULL AND paid_cents = 0 AND competence > ?', s.id, end.slice(0, 7))).n;
+    return json({ subscription: subOut(await first(db, `${SUB_SEL} WHERE s.id = ?`, s.id)), open_charges_after_end: after });
+  }
+
+  // ----- cobranças -----
+  if (path === '/api/fin/charges' && method === 'GET') {
+    const st = oneOf(q.get('status'), ['pendentes', 'abertas', 'vencidas', 'pagas', 'canceladas', 'todas'], 'Situação', 'pendentes');
+    const w = [], p = [today];
+    if (q.get('from') || q.get('to')) { const [from, to] = range('2000-01-01', '2100-12-31'); w.push('c.due_date BETWEEN ? AND ?'); p.push(from, to); }
+    const sid = idOf(q.get('student'), 'Aluno'); if (sid) { w.push('c.student_id = ?'); p.push(sid); }
+    const comp = finComp(q.get('competence'), 'Competência'); if (comp) { w.push('c.competence = ?'); p.push(comp); }
+    const term = str(q.get('q'), { max: 80, field: 'Busca' }); if (term) { w.push("(st.name LIKE ? ESCAPE '\\' OR c.description LIKE ? ESCAPE '\\')"); p.push(likeOf(term), likeOf(term)); }
+    const cond = { pendentes: `c.cancelled_at IS NULL AND c.paid_cents < ${FIN_TOTAL}`, abertas: `c.cancelled_at IS NULL AND c.paid_cents < ${FIN_TOTAL} AND c.due_date >= ?`,
+      vencidas: `c.cancelled_at IS NULL AND c.paid_cents < ${FIN_TOTAL} AND c.due_date < ?`, pagas: `c.cancelled_at IS NULL AND c.paid_cents >= ${FIN_TOTAL}`, canceladas: 'c.cancelled_at IS NOT NULL', todas: '' }[st];
+    if (cond) { w.push(cond); if (st === 'abertas' || st === 'vencidas') p.push(today); }
+    const limit = int(q.get('limit') ?? 100, 1, 500, 'Limite'), offset = int(q.get('offset') ?? 0, 0, 1e6, 'Início');
+    const where = w.length ? 'WHERE ' + w.join(' AND ') : '';
+    const order = st === 'pagas' || st === 'canceladas' || st === 'todas' ? 'c.due_date DESC' : 'c.due_date ASC';
+    const rows = await all(db, `${FIN_CHARGE_SEL} ${where} ORDER BY ${order}, st.name COLLATE NOCASE, c.id LIMIT ? OFFSET ?`, ...p, limit, offset);
+    const tot = await first(db, `SELECT count(*) n, coalesce(sum(${FIN_TOTAL}), 0) total, coalesce(sum(CASE WHEN c.cancelled_at IS NULL THEN ${FIN_TOTAL} - c.paid_cents ELSE 0 END), 0) open
+      FROM fin_charges c JOIN students st ON st.id = c.student_id ${where}`, ...p.slice(1));
+    return json({ items: rows.map(r => finChargeOut(r, today)), total: tot.n, total_cents: tot.total, open_cents: tot.open, limit, offset });
+  }
+  if (path === '/api/fin/charges' && method === 'POST') {
+    const b = await body(), rid = finRid(b.request_id);
+    if (rid) { const ex = await first(db, 'SELECT id FROM fin_charges WHERE request_id = ?', rid); if (ex) return json({ charge: finChargeOut(await charge(ex.id), today), repeated: true }); }
+    const stu = await studentOf(b.student_id);
+    const o = { description: str(b.description, { min: 2, max: 120, field: 'Descrição', required: true }), due_date: b.due_date,
+      amount_cents: finCents(b.amount_cents, 'Valor', { min: 1, required: true }), discount_cents: finCents(b.discount_cents ?? 0, 'Desconto') ?? 0 };
+    if (!isDate(o.due_date)) bad('Vencimento inválido.');
+    if (Math.abs(daysBetween(today, o.due_date)) > 3660) bad('Vencimento fora do intervalo aceito.');
+    if (o.discount_cents > o.amount_cents) bad('O desconto não pode ser maior que o valor.');
+    const id = uuid();
+    try {
+      await db.batch([db.prepare(`INSERT INTO fin_charges (id, student_id, kind, description, due_date, amount_cents, discount_cents, request_id, created_by) VALUES (?, ?, 'avulsa', ?, ?, ?, ?, ?, ?)`)
+        .bind(id, stu.id, o.description, o.due_date, o.amount_cents, o.discount_cents, rid, me.id),
+        finHist(db, 'cobranca', id, stu.id, 'criada', { descricao: o.description, valor: o.amount_cents, desconto: o.discount_cents, vencimento: o.due_date }, me.id),
+        audit(db, 'fin_charge_saved', { actor: me.id, target: ['student', stu.id], detail: { cobranca: id, acao: 'criada' } })]);
+    } catch (e) {
+      if (rid && finUnique(e)) { const ex = await first(db, 'SELECT id FROM fin_charges WHERE request_id = ?', rid); if (ex) return json({ charge: finChargeOut(await charge(ex.id), today), repeated: true }); }
+      throw e;
+    }
+    return json({ charge: finChargeOut(await charge(id), today) }, 201);
+  }
+  if ((m = path.match(/^\/api\/fin\/charges\/([0-9a-f-]{36})$/)) && method === 'GET') {
+    const c = await charge(m[1]);
+    const pays = (await all(db, `${FIN_PAY_SEL} WHERE y.charge_id = ? ORDER BY y.paid_at, y.receipt_no`, c.id)).map(finPayOut);
+    const hist = (await all(db, `${FIN_HIST_SEL} WHERE (h.entity = 'cobranca' AND h.entity_id = ?) OR (h.entity = 'pagamento' AND h.entity_id IN (SELECT id FROM fin_payments WHERE charge_id = ?)) ORDER BY h.id DESC LIMIT 200`, c.id, c.id)).map(finHistOut);
+    return json({ charge: finChargeOut(c, today), payments: pays, history: hist });
+  }
+  if ((m = path.match(/^\/api\/fin\/charges\/([0-9a-f-]{36})$/)) && method === 'PUT') {
+    // Ajuste: desconto, acréscimo (multa/juros combinados), vencimento e descrição. Valor original nunca muda; motivo obrigatório.
+    const c = await charge(m[1]);
+    if (c.cancelled_at) throw new HttpError(409, 'Cobrança cancelada não pode ser alterada.');
+    const b = await body(), reason = finReason(b.reason);
+    const o = { discount_cents: finCents(b.discount_cents ?? c.discount_cents, 'Desconto') ?? 0, surcharge_cents: finCents(b.surcharge_cents ?? c.surcharge_cents, 'Acréscimo') ?? 0,
+      due_date: b.due_date ?? c.due_date, description: str(b.description ?? c.description, { min: 2, max: 120, field: 'Descrição', required: true }) };
+    if (!isDate(o.due_date)) bad('Vencimento inválido.');
+    if (o.discount_cents > c.amount_cents + o.surcharge_cents) bad('O desconto não pode ser maior que o valor.');
+    const total = c.amount_cents - o.discount_cents + o.surcharge_cents;
+    if (total < c.paid_cents) throw new HttpError(409, 'Com esse ajuste o total ficaria menor que o já pago. Estorne um pagamento antes.');
+    const changes = {}; for (const k of Object.keys(o)) if (o[k] !== c[k]) changes[k] = [c[k], o[k]];
+    if (!Object.keys(changes).length) return json({ charge: finChargeOut(c, today) });
+    let res;
+    try {
+      res = await db.batch([db.prepare(`UPDATE fin_charges SET discount_cents = ?, surcharge_cents = ?, due_date = ?, description = ?, updated_at = ${FIN_NOW} WHERE id = ? AND updated_at = ? AND cancelled_at IS NULL`)
+        .bind(o.discount_cents, o.surcharge_cents, o.due_date, o.description, c.id, c.updated_at),
+        finHist(db, 'cobranca', c.id, c.student_id, 'ajustada', { campos: changes, motivo: reason }, me.id, 'changes() = 1'),
+        audit(db, 'fin_charge_saved', { actor: me.id, target: ['student', c.student_id], detail: { cobranca: c.id, acao: 'ajustada' } }, { where: 'changes() = 1' })]);
+    } catch (e) { if (finCheck(e)) throw new HttpError(409, 'O ajuste deixaria a cobrança inconsistente com os pagamentos. Recarregue e confira.'); throw e; }
+    if (res[0].meta?.changes !== 1) throw new HttpError(409, 'A cobrança mudou enquanto você ajustava (outro pagamento ou ajuste). Recarregue e tente de novo.');
+    return json({ charge: finChargeOut(await charge(c.id), today) });
+  }
+  if ((m = path.match(/^\/api\/fin\/charges\/([0-9a-f-]{36})\/cancel$/)) && method === 'POST') {
+    const c = await charge(m[1]);
+    if (c.cancelled_at) throw new HttpError(409, 'Esta cobrança já está cancelada.');
+    if (c.paid_cents > 0) throw new HttpError(409, 'A cobrança tem pagamento registrado. Estorne o pagamento antes de cancelar.');
+    const reason = finReason((await body()).reason);
+    let res;
+    try {
+      res = await db.batch([db.prepare(`UPDATE fin_charges SET cancelled_at = ${FIN_NOW}, cancelled_by = ?, cancel_reason = ?, updated_at = ${FIN_NOW} WHERE id = ? AND cancelled_at IS NULL AND paid_cents = 0`)
+        .bind(me.id, reason, c.id),
+        finHist(db, 'cobranca', c.id, c.student_id, 'cancelada', { motivo: reason, valor: c.amount_cents - c.discount_cents + c.surcharge_cents }, me.id, 'changes() = 1'),
+        audit(db, 'fin_charge_saved', { actor: me.id, target: ['student', c.student_id], detail: { cobranca: c.id, acao: 'cancelada' } }, { where: 'changes() = 1' })]);
+    } catch (e) { if (finCheck(e)) throw new HttpError(409, 'A cobrança mudou (pagamento registrado). Recarregue e confira.'); throw e; }
+    if (res[0].meta?.changes !== 1) throw new HttpError(409, 'A cobrança mudou (pagamento registrado ou já cancelada). Recarregue e confira.');
+    return json({ charge: finChargeOut(await charge(c.id), today) });
+  }
+
+  // ----- pagamentos (baixa manual) -----
+  if (path === '/api/fin/payments' && method === 'POST') {
+    const b = await body(), rid = finRid(b.request_id);
+    const repeated = async () => { const ex = await first(db, `${FIN_PAY_SEL} WHERE y.request_id = ?`, rid); return ex ? json({ payment: finPayOut(ex), charge: finChargeOut(await charge(ex.charge_id), today), repeated: true }) : null; };
+    if (rid) { const r = await repeated(); if (r) return r; }
+    const c = await charge(idOf(b.charge_id, 'Cobrança', true));
+    if (c.cancelled_at) throw new HttpError(409, 'Cobrança cancelada não recebe pagamento.');
+    const total = c.amount_cents - c.discount_cents + c.surcharge_cents, open = total - c.paid_cents;
+    if (open <= 0) throw new HttpError(409, 'Esta cobrança já está quitada.');
+    const amount = finCents(b.amount_cents ?? open, 'Valor pago', { min: 1, required: true });
+    if (amount > open) throw new HttpError(409, `O valor é maior que o saldo em aberto (${finBRL(open)}).`);
+    const meth = oneOf(b.method, FIN_METHODS, 'Forma de pagamento', null); if (!meth) bad('Informe a forma de pagamento.');
+    const paidAt = date(b.paid_at || today, 'Data do pagamento', true);
+    if (daysBetween(paidAt, today) > 3660) bad('Data do pagamento antiga demais.');
+    const note = str(b.note, { max: 200, field: 'Observação' }), id = uuid();
+    const run = () => db.batch([
+      db.prepare(`INSERT INTO fin_payments (id, charge_id, student_id, amount_cents, method, paid_at, note, receipt_no, request_id, staff_id)
+        SELECT ?, c.id, c.student_id, ?, ?, ?, ?, (SELECT coalesce(max(receipt_no), 0) + 1 FROM fin_payments), ?, ? FROM fin_charges c
+        WHERE c.id = ? AND c.cancelled_at IS NULL AND c.paid_cents + ? <= ${FIN_TOTAL}`).bind(id, amount, meth, paidAt, note, rid, me.id, c.id, amount),
+      finHist(db, 'pagamento', id, c.student_id, 'registrado', { cobranca: c.id, valor: amount, forma: meth, data: paidAt }, me.id, 'EXISTS (SELECT 1 FROM fin_payments WHERE id = ?)', [id]),
+      audit(db, 'fin_payment_saved', { actor: me.id, target: ['student', c.student_id], detail: { pagamento: id, cobranca: c.id, acao: 'registrado' } },
+        { where: 'EXISTS (SELECT 1 FROM fin_payments WHERE id = ?)', params: [id] })]);
+    let res;
+    for (let attempt = 0; ; attempt++) {
+      try { res = await run(); break; }
+      catch (e) {
+        const u = finUnique(e);
+        if (u && /request_id/.test(u) && rid) { const r = await repeated(); if (r) return r; }
+        if (u && /receipt_no/.test(u) && attempt < 3) continue;   // dois pagamentos ao mesmo tempo pegaram o mesmo número de recibo
+        if (finCheck(e)) throw new HttpError(409, 'O saldo da cobrança mudou (outro pagamento ou ajuste). Recarregue e confira.');
+        throw e;
+      }
+    }
+    if (res[0].meta?.changes !== 1) throw new HttpError(409, 'O saldo da cobrança mudou (outro pagamento, ajuste ou cancelamento). Recarregue e confira.');
+    return json({ payment: finPayOut(await first(db, `${FIN_PAY_SEL} WHERE y.id = ?`, id)), charge: finChargeOut(await charge(c.id), today) }, 201);
+  }
+  if (path === '/api/fin/payments' && method === 'GET') {
+    const [from, to] = range(addDays(today, -30), today);
+    const w = ['y.paid_at BETWEEN ? AND ?'], p = [from, to];
+    const meth = oneOf(q.get('method'), FIN_METHODS, 'Forma de pagamento', null); if (meth) { w.push('y.method = ?'); p.push(meth); }
+    const sid = idOf(q.get('student'), 'Aluno'); if (sid) { w.push('y.student_id = ?'); p.push(sid); }
+    const st = oneOf(q.get('status'), ['validos', 'estornados', 'todos'], 'Situação', 'validos');
+    if (st === 'validos') w.push('y.reversed_at IS NULL'); else if (st === 'estornados') w.push('y.reversed_at IS NOT NULL');
+    const rows = await all(db, `${FIN_PAY_SEL} WHERE ${w.join(' AND ')} ORDER BY y.paid_at DESC, y.receipt_no DESC LIMIT 500`, ...p);
+    return json({ items: rows.map(finPayOut), total_cents: rows.filter(r => !r.reversed_at).reduce((a, r) => a + r.amount_cents, 0), from, to });
+  }
+  if ((m = path.match(/^\/api\/fin\/payments\/([0-9a-f-]{36})$/)) && method === 'GET') {
+    const r = await first(db, `${FIN_PAY_SEL} WHERE y.id = ?`, m[1]);
+    if (!r) throw new HttpError(404, 'Pagamento não encontrado.');
+    const academy = (await first(db, "SELECT value FROM settings WHERE key = 'academy_name'"))?.value || 'Academia';
+    return json({ payment: finPayOut(r), charge: finChargeOut(await charge(r.charge_id), today), receipt: { academy, number: r.receipt_no, issued_at: r.created_at } });
+  }
+  if ((m = path.match(/^\/api\/fin\/payments\/([0-9a-f-]{36})\/reverse$/)) && method === 'POST') {
+    const r = await first(db, 'SELECT * FROM fin_payments WHERE id = ?', m[1]);
+    if (!r) throw new HttpError(404, 'Pagamento não encontrado.');
+    if (r.reversed_at) throw new HttpError(409, 'Este pagamento já foi estornado.');
+    const reason = finReason((await body()).reason);
+    const res = await db.batch([db.prepare(`UPDATE fin_payments SET reversed_at = ${FIN_NOW}, reversed_by = ?, reverse_reason = ? WHERE id = ? AND reversed_at IS NULL`).bind(me.id, reason, r.id),
+      finHist(db, 'pagamento', r.id, r.student_id, 'estornado', { cobranca: r.charge_id, valor: r.amount_cents, motivo: reason }, me.id, 'changes() = 1'),
+      audit(db, 'fin_payment_saved', { actor: me.id, target: ['student', r.student_id], detail: { pagamento: r.id, cobranca: r.charge_id, acao: 'estornado' } }, { where: 'changes() = 1' })]);
+    if (res[0].meta?.changes !== 1) throw new HttpError(409, 'Este pagamento já foi estornado.');
+    return json({ payment: finPayOut(await first(db, `${FIN_PAY_SEL} WHERE y.id = ?`, r.id)), charge: finChargeOut(await charge(r.charge_id), today) });
+  }
+
+  // ----- inadimplência -----
+  if (path === '/api/fin/delinquency' && method === 'GET') {
+    const term = str(q.get('q'), { max: 80, field: 'Busca' }), minDays = int(q.get('min_days') ?? 1, 1, 3650, 'Dias de atraso');
+    const rows = await all(db, `${FIN_CHARGE_SEL} WHERE c.cancelled_at IS NULL AND c.paid_cents < ${FIN_TOTAL} AND c.due_date <= ? ${term ? "AND st.name LIKE ? ESCAPE '\\'" : ''}
+      ORDER BY c.due_date`, today, addDays(today, -minDays), ...(term ? [likeOf(term)] : []));
+    const charges = rows.map(r => finChargeOut(r, today)), by = new Map();
+    for (const c of charges) {
+      const g = by.get(c.student.id) || { student: c.student, open_cents: 0, charges: 0, oldest_due: c.due_date, max_days: 0 };
+      g.open_cents += c.open_cents; g.charges++; g.max_days = Math.max(g.max_days, c.days_late); if (c.due_date < g.oldest_due) g.oldest_due = c.due_date;
+      by.set(c.student.id, g);
+    }
+    const students = [...by.values()].sort((a, b) => b.max_days - a.max_days || b.open_cents - a.open_cents);
+    const bucket = d => d <= 15 ? 'ate_15' : d <= 30 ? 'ate_30' : d <= 60 ? 'ate_60' : 'mais_60';
+    const buckets = { ate_15: { charges: 0, cents: 0 }, ate_30: { charges: 0, cents: 0 }, ate_60: { charges: 0, cents: 0 }, mais_60: { charges: 0, cents: 0 } };
+    for (const c of charges) { const k = bucket(c.days_late); buckets[k].charges++; buckets[k].cents += c.open_cents; }
+    const dueTill = (await first(db, `SELECT coalesce(sum(${FIN_TOTAL}), 0) v FROM fin_charges c WHERE c.cancelled_at IS NULL AND c.due_date < ?`, today)).v;
+    const total = charges.reduce((a, c) => a + c.open_cents, 0);
+    // Regularizações: pagamentos (não estornados) feitos depois do vencimento, nos últimos 90 dias.
+    const reg = (await all(db, `${FIN_PAY_SEL} WHERE y.reversed_at IS NULL AND y.paid_at > c.due_date AND y.paid_at >= ? ORDER BY y.paid_at DESC, y.receipt_no DESC LIMIT 100`, addDays(today, -90))).map(finPayOut);
+    return json({ today, total_cents: total, charges, students, buckets, students_count: students.length,
+      avg_days: charges.length ? Math.round(charges.reduce((a, c) => a + c.days_late, 0) / charges.length) : 0,
+      delinquency_pct: dueTill > 0 ? Math.round(total / dueTill * 1000) / 10 : 0, regularizations: reg,
+      regularized_cents: reg.reduce((a, p) => a + p.amount_cents, 0) });
+  }
+
+  // ----- despesas -----
+  if (path === '/api/fin/expense-categories' && method === 'GET') {
+    return json({ items: (await all(db, 'SELECT k.*, (SELECT count(*) FROM fin_expenses e WHERE e.category_id = k.id) n FROM fin_expense_categories k ORDER BY k.active DESC, k.name COLLATE NOCASE'))
+      .map(k => ({ id: k.id, name: k.name, active: !!k.active, expenses: k.n })) });
+  }
+  if (path === '/api/fin/expense-categories' && method === 'POST') {
+    const name = str((await body()).name, { min: 2, max: 40, field: 'Nome da categoria', required: true }), id = uuid();
+    if (await first(db, 'SELECT 1 x FROM fin_expense_categories WHERE name = ? COLLATE NOCASE', name)) throw new HttpError(409, 'Já existe uma categoria com esse nome.');
+    try {
+      await db.batch([db.prepare('INSERT INTO fin_expense_categories (id, name) VALUES (?, ?)').bind(id, name),
+        finHist(db, 'categoria', id, null, 'criada', { nome: name }, me.id), audit(db, 'fin_expense_saved', { actor: me.id, detail: { registro: id, tipo: 'categoria', acao: 'criada' } })]);
+    } catch (e) { if (finUnique(e)) throw new HttpError(409, 'Já existe uma categoria com esse nome.'); throw e; }
+    return json({ category: { id, name, active: true, expenses: 0 } }, 201);
+  }
+  if ((m = path.match(/^\/api\/fin\/expense-categories\/([0-9a-f-]{36})$/)) && method === 'PUT') {
+    const k = await first(db, 'SELECT * FROM fin_expense_categories WHERE id = ?', m[1]);
+    if (!k) throw new HttpError(404, 'Categoria não encontrada.');
+    const b = await body(), o = { name: str(b.name ?? k.name, { min: 2, max: 40, field: 'Nome da categoria', required: true }), active: flag(b.active, 'Ativa', k.active) };
+    const changes = {}; for (const x of ['name', 'active']) if (o[x] !== k[x]) changes[x] = [k[x], o[x]];
+    if (Object.keys(changes).length) {
+      try {
+        await db.batch([db.prepare(`UPDATE fin_expense_categories SET name = ?, active = ?, updated_at = ${FIN_NOW} WHERE id = ?`).bind(o.name, o.active, k.id),
+          finHist(db, 'categoria', k.id, null, 'alterada', { campos: changes }, me.id), audit(db, 'fin_expense_saved', { actor: me.id, detail: { registro: k.id, tipo: 'categoria', acao: 'alterada' } })]);
+      } catch (e) { if (finUnique(e)) throw new HttpError(409, 'Já existe uma categoria com esse nome.'); throw e; }
+    }
+    return json({ category: { id: k.id, name: o.name, active: !!o.active } });
+  }
+  const category = async id => { const k = await first(db, 'SELECT * FROM fin_expense_categories WHERE id = ?', idOf(id, 'Categoria', true)); if (!k) throw new HttpError(404, 'Categoria não encontrada.'); return k; };
+  if (path === '/api/fin/expenses' && method === 'GET') {
+    const st = oneOf(q.get('status'), ['pendentes', 'a_pagar', 'vencidas', 'pagas', 'canceladas', 'todas'], 'Situação', 'todas');
+    const [from, to] = range(monthStart, monthEnd);
+    const w = ['e.due_date BETWEEN ? AND ?'], p = [from, to];
+    const cat = idOf(q.get('category'), 'Categoria'); if (cat) { w.push('e.category_id = ?'); p.push(cat); }
+    const cond = { pendentes: 'e.cancelled_at IS NULL AND e.paid_at IS NULL', a_pagar: 'e.cancelled_at IS NULL AND e.paid_at IS NULL AND e.due_date >= ?', vencidas: 'e.cancelled_at IS NULL AND e.paid_at IS NULL AND e.due_date < ?',
+      pagas: 'e.paid_at IS NOT NULL', canceladas: 'e.cancelled_at IS NOT NULL', todas: '' }[st];
+    if (cond) { w.push(cond); if (st === 'a_pagar' || st === 'vencidas') p.push(today); }
+    const rows = await all(db, `${FIN_EXP_SEL} WHERE ${w.join(' AND ')} ORDER BY e.due_date, e.description COLLATE NOCASE LIMIT 1000`, ...p);
+    const items = rows.map(e => finExpOut(e, today)), sum = f => items.filter(f).reduce((a, e) => a + e.amount_cents, 0);
+    const recs = await all(db, 'SELECT r.*, k.name category_name FROM fin_expense_recurrences r JOIN fin_expense_categories k ON k.id = r.category_id ORDER BY r.active DESC, r.description COLLATE NOCASE');
+    return json({ items, from, to, totals: { paid_cents: sum(e => e.status === 'paga'), open_cents: sum(e => e.status === 'a_pagar' || e.status === 'vencidas' || e.status === 'vencida'), late_cents: sum(e => e.status === 'vencida') },
+      recurrences: recs.map(r => ({ id: r.id, description: r.description, category: { id: r.category_id, name: r.category_name }, amount_cents: r.amount_cents, due_day: r.due_day,
+        start_month: r.start_month, end_month: r.end_month, active: !!r.active })) });
+  }
+  const expFields = async (b, e = {}) => {
+    const o = { description: str(b.description ?? e.description, { min: 2, max: 120, field: 'Descrição', required: true }),
+      category_id: (await category(b.category_id ?? e.category_id)).id, amount_cents: finCents(b.amount_cents ?? e.amount_cents, 'Valor', { min: 1, required: true }),
+      due_date: b.due_date ?? e.due_date, note: b.note !== undefined ? str(b.note, { max: 300, field: 'Observação' }) : (e.note ?? null) };
+    if (!isDate(o.due_date)) bad('Vencimento inválido.');
+    if (Math.abs(daysBetween(today, o.due_date)) > 3660) bad('Vencimento fora do intervalo aceito.');
+    return o;
+  };
+  if (path === '/api/fin/expenses' && method === 'POST') {
+    const b = await body(), rid = finRid(b.request_id);
+    if (rid) { const ex = await first(db, `${FIN_EXP_SEL} WHERE e.request_id = ?`, rid); if (ex) return json({ expense: finExpOut(ex, today), repeated: true }); }
+    const o = await expFields(b), id = uuid(), stmts = [];
+    let recId = null;
+    if (b.recurring === true) {
+      // Despesa fixa: cria a recorrência e lança já esta competência (as próximas vêm na geração mensal, sem duplicar).
+      recId = uuid();
+      const endM = finComp(b.end_month, 'Último mês');
+      if (endM && endM < o.due_date.slice(0, 7)) bad('O último mês deve ser depois do primeiro.');
+      const day = Math.min(28, +o.due_date.slice(8, 10));
+      stmts.push(db.prepare('INSERT INTO fin_expense_recurrences (id, description, category_id, amount_cents, due_day, start_month, end_month, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+        .bind(recId, o.description, o.category_id, o.amount_cents, day, o.due_date.slice(0, 7), endM, me.id),
+        finHist(db, 'recorrencia', recId, null, 'criada', { descricao: o.description, valor: o.amount_cents, dia: day, inicio: o.due_date.slice(0, 7), fim: endM }, me.id));
+    }
+    const paid = b.paid === true;
+    const meth = paid ? oneOf(b.paid_method, FIN_METHODS, 'Forma de pagamento', null) || bad('Informe a forma de pagamento.') : null;
+    const paidAt = paid ? date(b.paid_at || today, 'Data do pagamento', true) : null;
+    stmts.push(db.prepare(`INSERT INTO fin_expenses (id, description, category_id, amount_cents, due_date, recurrence_id, competence, note, paid_at, paid_method, paid_by, request_id, created_by)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(id, o.description, o.category_id, o.amount_cents, o.due_date, recId, recId ? o.due_date.slice(0, 7) : null, o.note,
+        paidAt, meth, paid ? me.id : null, rid, me.id),
+      finHist(db, 'despesa', id, null, 'criada', { descricao: o.description, valor: o.amount_cents, vencimento: o.due_date, paga: paid ? { data: paidAt, forma: meth } : null, recorrencia: recId }, me.id),
+      audit(db, 'fin_expense_saved', { actor: me.id, detail: { registro: id, tipo: 'despesa', acao: 'criada' } }));
+    try { await db.batch(stmts); }
+    catch (e) { if (rid && finUnique(e)) { const ex = await first(db, `${FIN_EXP_SEL} WHERE e.request_id = ?`, rid); if (ex) return json({ expense: finExpOut(ex, today), repeated: true }); } throw e; }
+    return json({ expense: finExpOut(await first(db, `${FIN_EXP_SEL} WHERE e.id = ?`, id), today), recurrence_id: recId }, 201);
+  }
+  if ((m = path.match(/^\/api\/fin\/expenses\/([0-9a-f-]{36})(\/(pay|unpay|cancel|history))?$/))) {
+    const e = await first(db, `${FIN_EXP_SEL} WHERE e.id = ?`, m[1]);
+    if (!e) throw new HttpError(404, 'Despesa não encontrada.');
+    const act = m[3] || '';
+    if (act === 'history' && method === 'GET') return json({ expense: finExpOut(e, today), items: (await all(db, `${FIN_HIST_SEL} WHERE h.entity = 'despesa' AND h.entity_id = ? ORDER BY h.id DESC`, e.id)).map(finHistOut) });
+    if (method !== (act ? 'POST' : 'PUT')) throw new HttpError(405, 'Método não permitido.');
+    if (e.cancelled_at) throw new HttpError(409, 'Despesa cancelada não pode ser alterada.');
+    const b = await body();
+    let stmt, hist, acao;
+    if (!act) {
+      if (e.paid_at) throw new HttpError(409, 'Despesa paga não é editada. Estorne o pagamento antes.');
+      const o = await expFields(b, e), changes = {};
+      for (const k of Object.keys(o)) if ((o[k] ?? null) !== (e[k] ?? null)) changes[k] = [e[k] ?? null, o[k] ?? null];
+      if (!Object.keys(changes).length) return json({ expense: finExpOut(e, today) });
+      stmt = db.prepare(`UPDATE fin_expenses SET description = ?, category_id = ?, amount_cents = ?, due_date = ?, note = ?, updated_at = ${FIN_NOW} WHERE id = ? AND updated_at = ? AND paid_at IS NULL AND cancelled_at IS NULL`)
+        .bind(o.description, o.category_id, o.amount_cents, o.due_date, o.note, e.id, e.updated_at);
+      hist = ['alterada', { campos: changes }]; acao = 'alterada';
+    } else if (act === 'pay') {
+      if (e.paid_at) throw new HttpError(409, 'Esta despesa já está paga.');
+      const meth = oneOf(b.method, FIN_METHODS, 'Forma de pagamento', null); if (!meth) bad('Informe a forma de pagamento.');
+      const paidAt = date(b.paid_at || today, 'Data do pagamento', true);
+      stmt = db.prepare(`UPDATE fin_expenses SET paid_at = ?, paid_method = ?, paid_by = ?, updated_at = ${FIN_NOW} WHERE id = ? AND paid_at IS NULL AND cancelled_at IS NULL`).bind(paidAt, meth, me.id, e.id);
+      hist = ['paga', { data: paidAt, forma: meth, valor: e.amount_cents }]; acao = 'paga';
+    } else if (act === 'unpay') {
+      if (!e.paid_at) throw new HttpError(409, 'Esta despesa não está paga.');
+      const reason = finReason(b.reason);
+      stmt = db.prepare(`UPDATE fin_expenses SET paid_at = NULL, paid_method = NULL, paid_by = NULL, updated_at = ${FIN_NOW} WHERE id = ? AND paid_at IS NOT NULL AND cancelled_at IS NULL`).bind(e.id);
+      hist = ['pagamento_estornado', { data: e.paid_at, forma: e.paid_method, valor: e.amount_cents, motivo: reason }]; acao = 'estornada';
+    } else {
+      if (e.paid_at) throw new HttpError(409, 'Despesa paga não é cancelada. Estorne o pagamento antes.');
+      const reason = finReason(b.reason);
+      stmt = db.prepare(`UPDATE fin_expenses SET cancelled_at = ${FIN_NOW}, cancelled_by = ?, cancel_reason = ?, updated_at = ${FIN_NOW} WHERE id = ? AND paid_at IS NULL AND cancelled_at IS NULL`).bind(me.id, reason, e.id);
+      hist = ['cancelada', { motivo: reason, valor: e.amount_cents }]; acao = 'cancelada';
+    }
+    const res = await db.batch([stmt, finHist(db, 'despesa', e.id, null, hist[0], hist[1], me.id, 'changes() = 1'),
+      audit(db, 'fin_expense_saved', { actor: me.id, detail: { registro: e.id, tipo: 'despesa', acao } }, { where: 'changes() = 1' })]);
+    if (res[0].meta?.changes !== 1) throw new HttpError(409, 'A despesa mudou enquanto você salvava. Recarregue e tente de novo.');
+    return json({ expense: finExpOut(await first(db, `${FIN_EXP_SEL} WHERE e.id = ?`, e.id), today) });
+  }
+  if ((m = path.match(/^\/api\/fin\/expense-recurrences\/([0-9a-f-]{36})$/)) && method === 'PUT') {
+    const r = await first(db, 'SELECT * FROM fin_expense_recurrences WHERE id = ?', m[1]);
+    if (!r) throw new HttpError(404, 'Despesa fixa não encontrada.');
+    const b = await body();
+    const o = { description: str(b.description ?? r.description, { min: 2, max: 120, field: 'Descrição', required: true }), category_id: (await category(b.category_id ?? r.category_id)).id,
+      amount_cents: finCents(b.amount_cents ?? r.amount_cents, 'Valor', { min: 1, required: true }), due_day: int(b.due_day ?? r.due_day, 1, 28, 'Dia de vencimento', true),
+      end_month: b.end_month === undefined ? r.end_month : finComp(b.end_month, 'Último mês'), active: flag(b.active, 'Ativa', r.active) };
+    if (o.end_month && o.end_month < r.start_month) bad('O último mês deve ser depois do primeiro.');
+    const changes = {}; for (const k of Object.keys(o)) if ((o[k] ?? null) !== (r[k] ?? null)) changes[k] = [r[k] ?? null, o[k] ?? null];
+    if (Object.keys(changes).length) {
+      await db.batch([db.prepare(`UPDATE fin_expense_recurrences SET description = ?, category_id = ?, amount_cents = ?, due_day = ?, end_month = ?, active = ?, updated_at = ${FIN_NOW} WHERE id = ?`)
+        .bind(o.description, o.category_id, o.amount_cents, o.due_day, o.end_month, o.active, r.id),
+        finHist(db, 'recorrencia', r.id, null, 'alterada', { campos: changes }, me.id), audit(db, 'fin_expense_saved', { actor: me.id, detail: { registro: r.id, tipo: 'recorrencia', acao: 'alterada' } })]);
+    }
+    return json({ recurrence: { id: r.id, ...o, active: !!o.active } });
+  }
+
+  // ----- fluxo de caixa e relatórios -----
+  if ((path === '/api/fin/cashflow' || path === '/api/fin/cashflow.csv') && method === 'GET') {
+    const cur = today.slice(0, 7), from = finComp(q.get('from'), 'Mês inicial') || compAdd(cur, -5), to = finComp(q.get('to'), 'Mês final') || compAdd(cur, 3);
+    if (from > to) bad('O mês inicial deve ser antes do final.');
+    if (compIdx(to) - compIdx(from) > 35) bad('No máximo 36 meses por consulta.');
+    const cf = await finCashflow(db, from, to, today);
+    if (path.endsWith('.csv')) {
+      const head = ['Mês', 'Entradas (R$)', 'Saídas (R$)', 'Resultado (R$)', 'Saldo acumulado (R$)', 'Entradas previstas (R$)', 'Saídas previstas (R$)', 'Estimativa por planos (R$)', 'Estimativa despesas fixas (R$)', 'Saldo projetado (R$)'];
+      const rows = cf.months.map(x => [compLabel(x.month), finBRL(x.in_cents), finBRL(x.out_cents), finBRL(x.net_cents), finBRL(x.balance_cents), finBRL(x.expected_in_cents), finBRL(x.expected_out_cents),
+        finBRL(x.estimated_in_cents), finBRL(x.estimated_out_cents), finBRL(x.projected_balance_cents)]);
+      await audit(db, 'fin_exported', { actor: me.id, target: ['export', 'financeiro.csv'], detail: { linhas: rows.length } }).run();
+      return new Response(finCsv([head, ...rows]), { headers: { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': `attachment; filename="fluxo-de-caixa-${from}-a-${to}.csv"`, 'cache-control': 'no-store' } });
+    }
+    return json(cf);
+  }
+  if (path === '/api/fin/report' && method === 'GET') {
+    const month = finComp(q.get('month'), 'Mês') || today.slice(0, 7);
+    return json(await finMonthReport(db, month, today));
+  }
+
+  // ----- financeiro do aluno -----
+  if ((m = path.match(/^\/api\/fin\/students\/([0-9a-f-]{36})$/)) && method === 'GET') {
+    const stu = await studentOf(m[1]);
+    const subs = (await all(db, `${SUB_SEL} WHERE s.student_id = ? ORDER BY s.status, s.start_date DESC`, stu.id)).map(subOut);
+    const charges = (await all(db, `${FIN_CHARGE_SEL} WHERE c.student_id = ? ORDER BY c.due_date DESC, c.id LIMIT 500`, today, stu.id)).map(r => finChargeOut(r, today));
+    const pays = (await all(db, `${FIN_PAY_SEL} WHERE y.student_id = ? ORDER BY y.paid_at DESC, y.receipt_no DESC LIMIT 500`, stu.id)).map(finPayOut);
+    const hist = (await all(db, `${FIN_HIST_SEL} WHERE h.student_id = ? ORDER BY h.id DESC LIMIT 200`, stu.id)).map(finHistOut);
+    const sum = f => charges.filter(f).reduce((a, c) => a + c.open_cents, 0);
+    return json({ student: stu, subscriptions: subs, charges, payments: pays, history: hist,
+      totals: { open_cents: sum(c => c.status !== 'cancelada'), overdue_cents: sum(c => c.status === 'vencida'), overdue_charges: charges.filter(c => c.status === 'vencida').length,
+        paid_cents: pays.filter(p => !p.reversed_at).reduce((a, p) => a + p.amount_cents, 0) } });
+  }
+
+  throw new HttpError(404, 'Rota não encontrada.');
+}
+
 // ---------- Política A+ de exclusão de alunos (P3-3) ----------
 // =====================================================================
 // Eventos e campeonatos (migração 013)
@@ -3848,7 +4582,7 @@ async function exportIntelligenceCsv(db, me, q) {
 }
 
 // =====================================================================
-// Central de Comunicação e Automações (migração 014)
+// Central de Comunicação e Automações (migração 015)
 // =====================================================================
 const commSeen = new WeakSet();
 async function hasComm(db) {
@@ -3857,13 +4591,8 @@ async function hasComm(db) {
   if (r) commSeen.add(db);
   return !!r;
 }
-const finSeen = new WeakSet();
-async function hasFinanceiro(db) {
-  if (finSeen.has(db)) return true;
-  const r = await first(db, "SELECT 1 x FROM sqlite_master WHERE type = 'table' AND name = 'fin_charges'");
-  if (r) finSeen.add(db);
-  return !!r;
-}
+// Um só detector do módulo financeiro (hasFin, definido no bloco FIN-01): a Comunicação o usa para o filtro e o gatilho de inadimplência.
+const hasFinanceiro = db => hasFin(db);
 
 const COMM_RECIPIENTS_MAX = 500, COMM_MASS_CONFIRM_THRESHOLD = 25, COMM_RETRY_MAX = 5;
 const COMM_WD_NAMES = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
@@ -5536,7 +6265,8 @@ const STUDENT_BLOCK_MSG = {
   stock_movements: 'Entregas de materiais do estoque registradas.',
   crm_converted: 'Aluno convertido de um interessado do CRM.',
   checkin_confirmed: 'Check-in confirmado pela equipe.',
-  event_history: 'Participação confirmada ou resultados em eventos e campeonatos.'
+  event_history: 'Participação confirmada ou resultados em eventos e campeonatos.',
+  financeiro: 'Plano, cobranças ou pagamentos registrados no financeiro.'
 };
 async function studentDeleteBlockers(db, id) {
   const hasEv = await hasEvents(db);
@@ -5553,9 +6283,12 @@ async function studentDeleteBlockers(db, id) {
     (SELECT count(*) FROM checkin_requests WHERE student_id = ? AND status = 'confirmed') checkin_confirmed${hasEv ? `,
     ((SELECT count(*) FROM event_results WHERE student_id = ?) + (SELECT count(*) FROM event_registrations WHERE student_id = ? AND checked_in = 1)) event_history` : ''}`,
     id, id, id, id, id, id, id, id, id, id, ...(hasEv ? [id, id] : []));
+  // FIN-01: histórico financeiro (plano, cobrança, pagamento) fica; o banco também recusa (FK sem cascata), aqui vira 409 claro.
+  const fin = (await hasFin(db)) ? (await first(db, `SELECT (SELECT count(*) FROM fin_subscriptions WHERE student_id = ?) + (SELECT count(*) FROM fin_charges WHERE student_id = ?)
+    + (SELECT count(*) FROM fin_history WHERE student_id = ?) n`, id, id, id)).n : 0;
   return Object.entries(STUDENT_BLOCK_MSG)
-    .filter(([k]) => (r?.[k] || 0) > 0)
-    .map(([code, message]) => ({ code, count: r[code], message }));
+    .filter(([k]) => ((k === 'financeiro' ? fin : r?.[k]) || 0) > 0)
+    .map(([code, message]) => ({ code, count: code === 'financeiro' ? fin : r[code], message }));
 }
 function studentDeleteBlockMessage(blockers) {
   const codes = new Set(blockers.map(b => b.code));
@@ -5564,6 +6297,7 @@ function studentDeleteBlockMessage(blockers) {
   if ((codes.has('grad_enrollments') || codes.has('grad_records') || codes.has('grad_evaluations')) && [...codes].every(c => c.startsWith('grad_'))) {
     return 'Este aluno tem histórico de graduação por modalidade e esse histórico fica: não pode ser excluído. Marque como inativo.';
   }
+  if (codes.has('financeiro') && codes.size === 1) return 'Este aluno tem histórico financeiro (plano, cobranças ou pagamentos) e esse histórico fica: não pode ser excluído. Marque como inativo.';
   if (codes.has('checkin_confirmed') && codes.size === 1) return 'Este aluno tem check-in confirmado pela equipe e não pode ser excluído. Marque como inativo para preservar o histórico.';
   if (codes.has('event_history') && codes.size === 1) return 'Este aluno tem participação confirmada ou resultados em eventos e campeonatos: não pode ser excluído. Marque como inativo para preservar o histórico.';
   return 'Este aluno tem histórico (presenças, graduações, avaliações ou registros oficiais) e não pode ser excluído. Marque como inativo para preservar o histórico.';
@@ -6012,6 +6746,7 @@ async function route(req, env, url, ctx) {
 
       const ORPHAN = `SELECT DISTINCT l.account_id FROM portal_links l WHERE l.student_id = ? AND NOT EXISTS (SELECT 1 FROM portal_links o WHERE o.account_id = l.account_id AND o.student_id <> ? AND o.revoked_at IS NULL)`;
       const OP = [id, id];
+      const finOn = await hasFin(db);
       const cond = `EXISTS (SELECT 1 FROM staff WHERE id = ? AND role = 'admin' AND active = 1)
         AND EXISTS (SELECT 1 FROM students WHERE id = ?)
         AND NOT EXISTS (SELECT 1 FROM attendance WHERE student_id = ?)
@@ -6023,8 +6758,11 @@ async function route(req, env, url, ctx) {
         AND NOT EXISTS (SELECT 1 FROM grad_evaluations WHERE student_id = ?)
         AND NOT EXISTS (SELECT 1 FROM stock_movements WHERE student_id = ?)
         AND NOT EXISTS (SELECT 1 FROM crm_leads WHERE student_id = ?)
-        AND NOT EXISTS (SELECT 1 FROM checkin_requests WHERE student_id = ? AND status = 'confirmed')`;
-      const CP = [me.id, id, id, id, id, id, id, id, id, id, id, id];
+        AND NOT EXISTS (SELECT 1 FROM checkin_requests WHERE student_id = ? AND status = 'confirmed')${finOn ? `
+        AND NOT EXISTS (SELECT 1 FROM fin_subscriptions WHERE student_id = ?)
+        AND NOT EXISTS (SELECT 1 FROM fin_charges WHERE student_id = ?)
+        AND NOT EXISTS (SELECT 1 FROM fin_history WHERE student_id = ?)` : ''}`;
+      const CP = [me.id, id, id, id, id, id, id, id, id, id, id, id, ...(finOn ? [id, id, id] : [])];
 
       const previewCond = ` AND (SELECT count(*) FROM checkin_requests WHERE student_id = ?) = ?
         AND (SELECT count(*) FROM crm_interactions WHERE student_id = ?) = ?
@@ -7284,6 +8022,9 @@ async function route(req, env, url, ctx) {
   // ---------- EST-01: produtos e estoque (docs/estoque.md) ----------
   // Matriz: consultar = os dois perfis; entrada (compra, devolução), saída (uso interno, perda) e entrega a aluno = os dois
   // perfis; catálogo (categorias, produtos, variações, saldo inicial), ajustes e correções = só administrador (action_denied).
+  // FIN-01: financeiro (só administrador; sem a migração 015, 501). Ver finRoute.
+  if (path.startsWith('/api/fin/')) return finRoute({ db, me, path, method, url, body, admin });
+
   if (path.startsWith('/api/stock/')) {
     const isAdm = me.role === 'admin';
     // ----- categorias -----
@@ -8707,7 +9448,7 @@ async function route(req, env, url, ctx) {
     return exportIntelligenceCsv(db, me, url.searchParams);
   }
 
-  // ---------- Central de Comunicação e Automações (migração 014) ----------
+  // ---------- Central de Comunicação e Automações (migração 015) ----------
   if ((m = path.match(/^\/api\/students\/([0-9a-f-]{36})\/communications$/)) && method === 'GET') {
     if (!(await hasComm(db))) throw new HttpError(501, 'A central de comunicação ainda não está disponível nesta instalação.');
     const sid = m[1];

@@ -66,6 +66,15 @@ const stuOff = (await call(admin, 'POST', '/api/students', { name: 'Aluno Inativ
 const stkCat = (await call(admin, 'POST', '/api/stock/categories', { name: 'Quimonos' })).body.category;
 const stkProd = (await call(admin, 'POST', '/api/stock/products', { name: 'Quimono Matriz', category_id: stkCat.id, variants: [{ name: 'A2', initial_qty: 50 }, { name: 'A3', initial_qty: 5 }] })).body.product_id;
 const [stkA2, stkA3] = (await call(admin, 'GET', `/api/stock/products/${stkProd}`)).body.variants;
+// FIN-01: cenário do financeiro (só o administrador opera).
+const finPlan = (await call(admin, 'POST', '/api/fin/plans', { name: 'Plano Matriz', amount_cents: 15000 })).body.plan;
+const finSub = (await call(admin, 'POST', '/api/fin/subscriptions', { student_id: stu.id, plan_id: finPlan.id })).body.subscription;
+const finCh = (await call(admin, 'POST', '/api/fin/charges', { student_id: stu.id, description: 'Taxa matriz', due_date: today, amount_cents: 5000 })).body.charge;
+const finCh2 = (await call(admin, 'POST', '/api/fin/charges', { student_id: stu.id, description: 'Taxa matriz 2', due_date: today, amount_cents: 3000 })).body.charge;
+const finPay = (await call(admin, 'POST', '/api/fin/payments', { charge_id: finCh.id, amount_cents: 1000, method: 'pix' })).body.payment;
+const finCat = (await call(admin, 'POST', '/api/fin/expense-categories', { name: 'Categoria Matriz' })).body.category;
+const finExpR = (await call(admin, 'POST', '/api/fin/expenses', { description: 'Conta matriz', category_id: finCat.id, amount_cents: 1000, due_date: today, recurring: true })).body;
+const finExp = finExpR.expense;
 const stkMov = (await call(admin, 'POST', '/api/stock/movements', { request_id: 'req-matriz-0001', variant_id: stkA2.id, kind: 'compra', quantity: 2 })).body.movement;
 // GRD-01: um sistema (com uma faixa sem uso), duas trajetórias, três avaliações agendadas e uma realizada.
 const grdSys = (await call(admin, 'POST', '/api/grad/systems', { modality: 'Jiu-jitsu', name: 'Matriz', levels: [{ name: 'Branca', degrees: 4 }, { name: 'Azul', degrees: 4 }, { name: 'Sobra' }], criteria: [{ name: 'Técnica' }] })).body.system;
@@ -90,7 +99,7 @@ const evReg1 = (await call(admin, 'POST', `/api/events/${evPub.id}/registrations
 const evRegW = (await call(admin, 'POST', `/api/events/${evPub.id}/registrations`, { student_id: stuProf.id, category_id: evCat.id, allow_waitlist: true })).body.registration;
 const evResAdmin = (await call(admin, 'POST', `/api/events/${evPub.id}/results`, { registration_id: evReg1.id, outcome: 'podium', placement: 1 })).body.result;
 const evCancel = (await call(admin, 'POST', '/api/events', { name: 'Copa Cancelar', modality: 'Jiu-jitsu (Gi)', event_date: ago(-25), start_time: '10:00' })).body.event;
-// Comunicação e automações (014): comunicado enviado à equipe, um agendado pelo administrador (professor não cancela o de outro autor) e caixa de entrada.
+// Comunicação e automações (015): comunicado enviado à equipe, um agendado pelo administrador (professor não cancela o de outro autor) e caixa de entrada.
 const commCamp = (await call(admin, 'POST', '/api/comm/campaigns', { title: 'Comunicado Equipe Matriz', body: 'Reunião geral.', category: 'equipe', audience_type: 'staff' })).body.campaign;
 const commSchedAdmin = (await call(admin, 'POST', '/api/comm/campaigns', { title: 'Agendado Admin', body: 'Lembrete programado.', audience_type: 'individual', segment: { student_ids: [stu.id] }, scheduled_for: `${ago(-5)}T10:00` })).body.campaign;
 const commStaffDelivId = (await call(prof, 'GET', '/api/comm/inbox')).body.items[0].id;
@@ -336,7 +345,7 @@ const T = [
   // Dashboard Gerencial e Inteligência: leitura executiva e exportação CSV exclusivas do administrador/proprietário.
   ['GET', '/api/intelligence/dashboard', null, [401, 403, 'ok']],
   ['GET', '/api/intelligence/export.csv', null, [401, 403, 'ok']],
-  // Comunicação e automações (014)
+  // Comunicação e automações (015)
   ['GET', `/api/students/${stu.id}/communications`, null, [401, 'ok', 'ok']],
   ['GET', '/api/comm/overview', null, [401, 'ok', 'ok']],
   ['POST', '/api/comm/segment-preview', { audience_type: 'students', segment: { student_status: 'ativo' } }, [401, 'ok', 'ok']],
@@ -354,6 +363,43 @@ const T = [
   ['GET', '/api/comm/providers', null, [401, 'ok', 'ok']],
   ['PUT', '/api/comm/providers/email', { provider: 'none', enabled: false }, [401, 403, 'ok']],
   ['GET', '/api/grad/nada', null, [401, 404, 404]],
+  // FIN-01: financeiro inteiro só do administrador (consulta inclusive).
+  ['GET', '/api/fin/overview', null, [401, 403, 'ok']],
+  ['POST', '/api/fin/generate', { competence: today.slice(0, 7), dry_run: true }, [401, 403, 'ok']],
+  ['GET', '/api/fin/plans', null, [401, 403, 'ok']],
+  ['POST', '/api/fin/plans', { name: 'Plano Matriz 2', amount_cents: 1000 }, [401, 403, 'ok']],
+  ['PUT', `/api/fin/plans/${finPlan.id}`, { name: 'Plano Matriz', amount_cents: 15500 }, [401, 403, 'ok']],
+  ['GET', `/api/fin/plans/${finPlan.id}/history`, null, [401, 403, 'ok']],
+  ['GET', '/api/fin/subscriptions', null, [401, 403, 'ok']],
+  ['POST', '/api/fin/subscriptions', { student_id: stuProf.id, plan_id: finPlan.id }, [401, 403, 'ok']],
+  ['PUT', `/api/fin/subscriptions/${finSub.id}`, { due_day: 12 }, [401, 403, 'ok']],
+  ['GET', '/api/fin/charges', null, [401, 403, 'ok']],
+  ['POST', '/api/fin/charges', { student_id: stu.id, description: 'Taxa matriz 3', due_date: today, amount_cents: 2000 }, [401, 403, 'ok']],
+  ['GET', `/api/fin/charges/${finCh.id}`, null, [401, 403, 'ok']],
+  ['PUT', `/api/fin/charges/${finCh.id}`, { surcharge_cents: 100, reason: 'Multa combinada' }, [401, 403, 'ok']],
+  ['POST', `/api/fin/charges/${finCh2.id}/cancel`, { reason: 'Lançada errada' }, [401, 403, 'ok']],
+  ['POST', '/api/fin/payments', { charge_id: finCh.id, amount_cents: 500, method: 'dinheiro' }, [401, 403, 'ok']],
+  ['GET', '/api/fin/payments', null, [401, 403, 'ok']],
+  ['GET', `/api/fin/payments/${finPay.id}`, null, [401, 403, 'ok']],
+  ['POST', `/api/fin/payments/${finPay.id}/reverse`, { reason: 'Pix devolvido' }, [401, 403, 'ok']],
+  ['GET', '/api/fin/delinquency', null, [401, 403, 'ok']],
+  ['GET', '/api/fin/expense-categories', null, [401, 403, 'ok']],
+  ['POST', '/api/fin/expense-categories', { name: 'Categoria Matriz 2' }, [401, 403, 'ok']],
+  ['PUT', `/api/fin/expense-categories/${finCat.id}`, { name: 'Categoria Matriz B' }, [401, 403, 'ok']],
+  ['GET', '/api/fin/expenses', null, [401, 403, 'ok']],
+  ['POST', '/api/fin/expenses', { description: 'Conta matriz 2', category_id: finCat.id, amount_cents: 500, due_date: today }, [401, 403, 'ok']],
+  ['PUT', `/api/fin/expenses/${finExp.id}`, { amount_cents: 1100 }, [401, 403, 'ok']],
+  ['POST', `/api/fin/expenses/${finExp.id}/pay`, { method: 'pix' }, [401, 403, 'ok']],
+  ['POST', `/api/fin/expenses/${finExp.id}/unpay`, { reason: 'Pago em duplicidade' }, [401, 403, 'ok']],
+  ['GET', `/api/fin/expenses/${finExp.id}/history`, null, [401, 403, 'ok']],
+  ['POST', `/api/fin/expenses/${finExp.id}/cancel`, { reason: 'Não era desta academia' }, [401, 403, 'ok']],
+  ['PUT', `/api/fin/expense-recurrences/${finExpR.recurrence_id}`, { amount_cents: 1200 }, [401, 403, 'ok']],
+  ['GET', '/api/fin/cashflow', null, [401, 403, 'ok']],
+  ['GET', '/api/fin/cashflow.csv', null, [401, 403, 'ok']],
+  ['GET', '/api/fin/report', null, [401, 403, 'ok']],
+  ['GET', `/api/fin/students/${stu.id}`, null, [401, 403, 'ok']],
+  ['POST', `/api/fin/subscriptions/${finSub.id}/end`, { reason: 'Fim do plano' }, [401, 403, 'ok']],
+  ['GET', '/api/fin/nada', null, [401, 403, 404]],
   ['GET', '/api/nao-existe', null, [401, 404, 404]]
 ];
 const who = [['anônimo', ''], ['professor', prof], ['administrador', admin]];

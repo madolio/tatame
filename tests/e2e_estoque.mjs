@@ -60,7 +60,7 @@ let PROD = null;
 // ================= administrador no desktop =================
 const A = await context({ width: 1280, height: 800 }, admin); cur = A.page; const d = A.page;
 await step('entrada pelos Ajustes e estado vazio', async () => {
-  await d.goto('https://tatame.test/#ajustes'); await d.click('a.stk-entry'); await d.waitForFunction(() => location.hash === '#estoque');
+  await d.goto('https://tatame.test/#ajustes'); await d.click('a.stk-entry[href="#estoque"]'); await d.waitForFunction(() => location.hash === '#estoque');
   await d.waitForSelector('#stk-ov[aria-busy=false] .stk-empty');
   assert.match(await d.textContent('#stk-ov'), /Nenhum produto cadastrado/);
   assert.equal(await d.getAttribute('.nav a[data-tab=ajustes]', 'aria-current'), 'page', 'a navegação principal não ganhou item: o Estoque fica sob Ajustes');

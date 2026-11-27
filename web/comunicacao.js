@@ -1,4 +1,4 @@
-/* TATAME — Central de Comunicação e Automações (migração 014)
+/* TATAME — Central de Comunicação e Automações (migração 015)
    Comunicados gerais, segmentados, individuais e programados; caixa interna da equipe;
    regras automáticas configuráveis e idempotentes; arquitetura real de provedores (Tatame, E-mail e WhatsApp). */
 'use strict';
