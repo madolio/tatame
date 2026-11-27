@@ -106,10 +106,16 @@ const headerOk = async tab => {
   });
   if (m) assert.ok(m.w >= 100 && m.lines <= 2 && !m.over.length, `cabeçalho de ${tab}: título com ${m.w}px em ${m.lines} linhas; por cima dele: ${m.over}`);
 };
-for (const [tab, title] of [['painel', 'Academia Exemplo BJJ'], ['alunos', 'Alunos'], ['checkin', 'Check-in'], ['aulas', 'Agenda'], ['diario', 'Diário de aulas'], ['tecnicas', 'Técnicas'], ['ajustes', null]]) {
+for (const [tab, title, viaMore] of [['painel', 'Academia Exemplo BJJ', false], ['alunos', 'Alunos', false], ['checkin', 'Check-in', false], ['aulas', 'Agenda', false], ['diario', 'Diário de aulas', false], ['tecnicas', 'Técnicas', true], ['ajustes', null, true]]) {
   await step(`tela ${tab}: barra inferior, cabeçalho legível, sem rolagem lateral`, async () => {
-    await page.click(`.nav a[data-tab=${tab}]`);
-    await page.waitForFunction(t => document.querySelector(`.nav a[data-tab=${t}]`)?.classList.contains('on'), tab);
+    if (viaMore) {   // Técnicas e Ajustes ficam no "Mais" no celular
+      await page.click('.nav button.nav-more');
+      await page.click(`#more-menu a[href="#${tab}"]`);
+      await page.waitForFunction(() => document.querySelector('.nav button.nav-more')?.classList.contains('on'));
+    } else {
+      await page.click(`.nav a[data-tab=${tab}]`);
+      await page.waitForFunction(t => document.querySelector(`.nav a[data-tab=${t}]`)?.classList.contains('on'), tab);
+    }
     if (title) await page.waitForSelector(`#main h1:has-text("${title}")`);
     const nav = await page.locator('.nav').boundingBox();
     assert.ok(nav && Math.round(nav.y + nav.height) === 844 && nav.width === 390, 'barra inferior fora do lugar: ' + JSON.stringify(nav));

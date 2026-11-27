@@ -67,8 +67,8 @@ await step('entrada pelos Ajustes e estado vazio', async () => {
   await d.goto('https://tatame.test/#ajustes'); await d.click('a.grd-entry'); await d.waitForFunction(() => location.hash === '#graduacao');
   await d.waitForSelector('#grd-ov[aria-busy=false] .stk-empty');
   assert.match(await d.textContent('#grd-ov'), /Nenhum sistema de graduação/);
-  assert.equal(await d.getAttribute('.nav a[data-tab=ajustes]', 'aria-current'), 'page', 'a navegação principal não ganhou item');
-  assert.deepEqual(await d.$$eval('.nav a', as => as.map(a => a.dataset.tab)), ['painel', 'alunos', 'checkin', 'aulas', 'diario', 'tecnicas', 'ajustes'], 'barra inferior com os 7 itens da integração (com o Check-in) e nenhum item novo');
+  assert.equal(await d.getAttribute('.nav a[data-tab=graduacao]', 'aria-current'), 'page', 'Graduação destacada diretamente na sidebar desktop');
+  assert.deepEqual(await d.$$eval('.nav a', as => as.map(a => a.dataset.tab)), ['painel', 'alunos', 'checkin', 'aulas', 'diario', 'tecnicas', 'estoque', 'graduacao', 'comunicacao', 'financeiro', 'ajustes'], 'navegação integrada: Check-in na principal e Gestão (Estoque, Graduação, Comunicação, Financeiro, Ajustes)');
 });
 await step('sistema por modelo (jiu-jitsu adulto): faixas em ordem, graus, cor e critérios', async () => {
   await d.click('.stk-top-acts [data-act=grd-sys-new]'); await d.waitForSelector('#grd-sf');

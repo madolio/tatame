@@ -25,7 +25,7 @@ const months = m => m < 1 ? `${Math.round(m * 30)} dias` : m < 12 ? `${n1(m)} ${
 const initials = n => n.split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0].toUpperCase()).join('');
 const BELTS = ['branca', 'cinza', 'amarela', 'laranja', 'verde', 'azul', 'roxa', 'marrom', 'preta'];
 const ADULT = ['branca', 'azul', 'roxa', 'marrom', 'preta'];
-const BELT_HEX = { branca: '#EDEDED', cinza: '#8C8F96', amarela: '#E6C229', laranja: '#E07B28', verde: '#2E9E5B', azul: '#2563EB', roxa: '#7C3AED', marrom: '#7B4B2A', preta: '#3A3D44' };
+const BELT_HEX = { branca: '#F1F1F1', cinza: '#8C8F96', amarela: '#E9C33B', laranja: '#E8833A', verde: '#3E9A4E', azul: '#2F6FD6', roxa: '#7C3FBF', marrom: '#7A4A2A', preta: '#3A3D44' };
 const cap = s => s ? s[0].toUpperCase() + s.slice(1) : '';
 const CATS = ['Fundamentos', 'Quedas', 'Guarda', 'Raspagens', 'Passagens', 'Controle', 'Costas', 'Finalizações', 'Defesas e saídas'];
 const LEVEL = { todos: 'Todos os níveis', iniciante: 'Iniciante', intermediario: 'Intermediário', avancado: 'Avançado', kids: 'Kids', competicao: 'Competição' };
@@ -45,7 +45,9 @@ const P = {
   alert: '<path d="M12 3 2 20h20zM12 10v4M12 17v.5"/>', logout: '<path d="M15 4h4v16h-4M10 8l-4 4 4 4M6 12h11"/>',
   download: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>', undo: '<path d="M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3"/>',
   list: '<path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/>', bolt: '<path d="M13 3 5 13h6l-1 8 8-10h-6z"/>',
-  phone: '<path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/>'
+  phone: '<path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/>',
+  box: '<path d="m12 3 8 4.5v9L12 21l-8-4.5v-9L12 3z"/><path d="M12 12 4 7.5M12 12l8-4.5M12 12v9"/>',
+  more: '<rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/>'
 };
 const I = (n, s = 20) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[n] || ''}</svg>`;
 const belt = (b, deg = 0, lg = false) => {
@@ -129,21 +131,26 @@ async function refresh() {
 // =====================================================================
 // Login e configuração inicial
 // =====================================================================
+const pwField = (name, label, ac, min = 8) => `<label class="field"><span>${label}</span><div class="input-wrap">
+    <input class="input" name="${name}" type="password" autocomplete="${ac}" minlength="${min}" required>
+    <button type="button" class="peek" data-act="peek" aria-label="Mostrar senha">Mostrar</button></div></label>`;
+const authBrand = sub => `<div class="auth-top"><div class="auth-brand"><span class="mark" aria-hidden="true">T</span><div><b>Tatame</b><small>${esc(sub)}</small></div></div></div>`;
+
 function renderLogin(msg = '', setup = false) {
-  $('#root').innerHTML = `<div class="auth"><div class="auth-box">
-    <div class="brand">${belt('preta', 4, true)}<div><h1>Tatame</h1><div class="muted small">${setup ? 'Configuração da academia' : esc(S.academy || 'Gestão da academia de jiu-jitsu')}</div></div></div>
+  $('#root').innerHTML = `<div class="auth">${authBrand(setup ? 'Configuração da academia' : S.academy || 'Gestão da academia de jiu-jitsu')}
+    <div class="auth-box"><div class="auth-head"><h1>${setup ? 'Configure sua <em>academia.</em>' : 'Painel da <em>equipe.</em>'}</h1>
+      <p>${setup ? 'Primeiro acesso: crie a conta do administrador.' : 'Entre com seu e-mail e senha de professor ou administrador.'}</p></div>
     <form id="auth" class="stack" novalidate>
-      ${setup ? `<p class="muted small" style="margin:0 0 4px">Primeiro acesso: crie a conta do administrador.</p>
-        ${S.setupCode ? '<label class="field"><span>Código de ativação</span><input class="input" name="setup_code" autocomplete="off" required style="text-transform:uppercase;letter-spacing:.08em"></label>' : ''}
+      ${setup ? `${S.setupCode ? '<label class="field"><span>Código de ativação</span><input class="input" name="setup_code" autocomplete="off" required style="text-transform:uppercase;letter-spacing:.08em"></label>' : ''}
         <label class="field"><span>Nome da academia</span><input class="input" name="academy_name" maxlength="80" required autofocus></label>
         <label class="field"><span>Seu nome</span><input class="input" name="name" autocomplete="name" maxlength="80" required></label>` : ''}
       <label class="field"><span>E-mail</span><input class="input" name="email" type="email" autocomplete="email" required ${setup ? '' : 'autofocus'}></label>
-      <label class="field"><span>Senha</span><input class="input" name="password" type="password" autocomplete="${setup ? 'new-password' : 'current-password'}" minlength="${setup ? 10 : 8}" required></label>
+      ${pwField('password', 'Senha', setup ? 'new-password' : 'current-password', setup ? 10 : 8)}
       <div class="err" id="auth-err" role="alert">${esc(msg)}</div>
       <button class="btn block" type="submit">${setup ? 'Criar academia' : 'Entrar'}</button>
     </form>
-    ${setup ? '' : '<p class="muted xs" style="text-align:center;margin-top:16px">Esqueceu a senha? Peça ao administrador da academia para redefinir.</p><button type="button" class="btn ghost sm block" id="to-reset">Tenho um código de recuperação</button>'}
-  </div></div>`;
+    ${setup ? '' : '<p class="muted xs" style="text-align:center;margin-top:18px">Esqueceu a senha? Peça ao administrador da academia para redefinir.</p><button type="button" class="btn ghost sm block" id="to-reset">Tenho um código de recuperação</button>'}
+    </div><p class="auth-foot">Tatame · Acesso restrito à equipe da academia.</p></div>`;
   if (!setup) $('#to-reset').onclick = () => renderReset();
   $('#auth').onsubmit = async e => {
     e.preventDefault();
@@ -164,19 +171,19 @@ function renderLogin(msg = '', setup = false) {
 
 // Recuperação de senha com código entregue pelo operador (ver tools/reset-code.mjs). A validação é toda do servidor.
 function renderReset(msg = '') {
-  $('#root').innerHTML = `<div class="auth"><div class="auth-box">
-    <div class="brand">${belt('preta', 4, true)}<div><h1>Tatame</h1><div class="muted small">Recuperar acesso</div></div></div>
+  $('#root').innerHTML = `<div class="auth">${authBrand(S.academy || 'Recuperar acesso')}
+    <div class="auth-box"><div class="auth-head"><h1>Recuperar <em>acesso.</em></h1>
+      <p>Digite seu e-mail, o código de uso único (30 min) e escolha uma nova senha.</p></div>
     <form id="reset" class="stack" novalidate>
-      <p class="muted small" style="margin:0 0 4px">Digite o e-mail da conta, o código que você recebeu e escolha uma nova senha. O código vale por 30 minutos e só pode ser usado uma vez.</p>
       <label class="field"><span>E-mail</span><input class="input" name="email" type="email" autocomplete="email" required autofocus></label>
       <label class="field"><span>Código de recuperação</span><input class="input" name="code" autocomplete="off" autocapitalize="characters" spellcheck="false" required style="text-transform:uppercase;letter-spacing:.08em"></label>
-      <label class="field"><span>Nova senha</span><input class="input" name="password" type="password" autocomplete="new-password" minlength="10" required></label>
-      <label class="field"><span>Repita a nova senha</span><input class="input" name="password_confirm" type="password" autocomplete="new-password" minlength="10" required></label>
+      ${pwField('password', 'Nova senha', 'new-password', 10)}
+      ${pwField('password_confirm', 'Repita a nova senha', 'new-password', 10)}
       <div class="err" id="reset-err" role="alert">${esc(msg)}</div>
       <button class="btn block" type="submit">Redefinir senha</button>
     </form>
     <button type="button" class="btn ghost sm block" id="to-login" style="margin-top:16px">Voltar para o login</button>
-  </div></div>`;
+    </div><p class="auth-foot">Tatame · Recuperação de conta administrativa.</p></div>`;
   $('#to-login').onclick = () => renderLogin();
   $('#reset').onsubmit = async e => {
     e.preventDefault();
@@ -197,31 +204,69 @@ function renderReset(msg = '') {
 // =====================================================================
 // Shell
 // =====================================================================
-const TABS = [['painel', 'Painel', 'home'], ['alunos', 'Alunos', 'users'], ['checkin', 'Check-in', 'check'], ['aulas', 'Agenda', 'calendar'], ['diario', 'Diário', 'edit'], ['tecnicas', 'Técnicas', 'book'], ['ajustes', 'Ajustes', 'gear']];
+const TABS_MAIN = [['painel', 'Painel', 'home', false], ['alunos', 'Alunos', 'users', false], ['checkin', 'Check-in', 'check', false], ['aulas', 'Agenda', 'calendar', false], ['diario', 'Diário', 'edit', false], ['tecnicas', 'Técnicas', 'book', true]];
+// Gestão (só no desktop; no celular entram pelo "Mais"). Financeiro é só do administrador (data-admin: o shell é desenhado antes de o perfil ser conhecido).
+const TABS_MGMT = [['estoque', 'Estoque', 'box', true], ['graduacao', 'Graduação', 'medal', true], ['comunicacao', 'Comunicação', 'send', true], ['financeiro', 'Financeiro', 'money', true, true], ['ajustes', 'Ajustes', 'gear', true]];
+const MORE_ROUTES = ['tecnicas', 'estoque', 'produto', 'graduacao', 'grad-sistema', 'comunicacao', 'comunicado', 'financeiro', 'ajustes'];
 const route = () => (location.hash.replace('#', '') || 'painel').split('/');
-// Alunos tem subabas (CRM, decisão D2 em docs/crm.md), cada uma com o próprio endereço: #alunos, #interessados e
-// #acompanhamento. As telas do CRM estão em web/crm.js; o CRM não acrescenta item à barra inferior
-// (são 7 itens desde a integração com o Check-in: grid de 7 colunas em app.css).
+// Alunos tem subabas (CRM, decisão D2 em docs/crm.md), cada uma com o próprio endereço: #alunos, #interessados e #acompanhamento.
+// A barra inferior do celular tem 6 itens (Painel, Alunos, Check-in, Agenda, Diário e Mais); o resto entra pelo "Mais".
 const ALUNOS_TABS = [['alunos', 'Alunos'], ['interessados', 'Interessados'], ['acompanhamento', 'Acompanhamento']];
 const ALUNOS_ROUTES = ['aluno', 'interessados', 'interessado', 'acompanhamento'];
 const alunosTabs = cur => `<div class="tabs" role="tablist" aria-label="Alunos e interessados">${ALUNOS_TABS.map(([k, l]) => `<button data-act="alunos-tab" data-id="${k}" class="${cur === k ? 'on' : ''}" role="tab" aria-selected="${cur === k}">${l}</button>`).join('')}</div>`;
-// Desktop: sidebar com marca, navegação e conta. Mobile: só a navegação, como barra inferior.
+const navLink = ([k, l, i, desk, adm]) => `<a href="#${k}" data-tab="${k}"${desk ? ' class="desk-only"' : ''}${adm ? ' data-admin="1" hidden' : ''}>${I(i, 20)}<span>${l}</span><em class="nav-count" data-count="${k}"></em></a>`;
+// Desktop: sidebar integrada com selo T, navegação principal + gestão (Estoque, Graduação, Ajustes) e conta.
+// Mobile: topbar fixa com selo T + barra inferior de 5 itens (Painel, Alunos, Agenda, Diário, Mais).
 function renderShell() {
-  $('#root').innerHTML = `<div class="shell"><aside class="side">
-      <a class="side-brand" href="#painel">${belt('preta', 4)}<span class="grow"><b>Tatame</b><span class="side-acad ellipsis"></span></span></a>
-      <nav class="nav" aria-label="Navegação principal">${TABS.map(([k, l, i]) => `<a href="#${k}" data-tab="${k}">${I(i, 20)}<span>${l}</span><em class="nav-count" data-count="${k}"></em></a>`).join('')}</nav>
+  $('#root').innerHTML = `<div class="shell"><header class="mob-bar">
+      <a class="mob-brand" href="#painel"><span class="mark" aria-hidden="true">T</span><span><b>Tatame</b><small class="mob-acad"></small></span></a>
+      <a class="mob-me" href="#ajustes"></a></header>
+    <aside class="side">
+      <a class="side-brand" href="#painel"><span class="mark" aria-hidden="true">T</span><span class="grow"><b>Tatame</b><span class="side-acad ellipsis"></span></span></a>
+      <nav class="nav" aria-label="Navegação principal">${TABS_MAIN.map(navLink).join('')}
+        <span class="nav-sep" aria-hidden="true">Gestão</span>${TABS_MGMT.map(navLink).join('')}
+        <button type="button" class="nav-more" data-act="more-menu" aria-label="Mais seções">${I('more', 20)}<span>Mais</span></button></nav>
       <div class="side-foot"><div class="side-date"></div><a class="side-me" href="#ajustes"></a></div>
     </aside><main class="app" id="main" aria-live="polite"></main></div><div id="overlay"></div>`;
 }
 let lastRoute = '';
 function renderSide(r) {
-  $$('.nav a').forEach(a => { const on = a.dataset.tab === r || (r === 'inteligencia' && a.dataset.tab === 'painel') || (ALUNOS_ROUTES.includes(r) && a.dataset.tab === 'alunos') || (['turmas', 'turma', 'eventos', 'evento'].includes(r) && a.dataset.tab === 'aulas') || (['estoque', 'produto', 'graduacao', 'grad-sistema', 'comunicacao', 'comunicado', 'financeiro'].includes(r) && a.dataset.tab === 'ajustes'); a.classList.toggle('on', on); if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+  $$('.nav a').forEach(a => {
+    const t = a.dataset.tab;
+    // Turmas e Eventos vivem sob a Agenda; o Dashboard gerencial sob o Painel; Estoque, Graduação, Comunicação e Financeiro têm item próprio.
+    const on = t === r || (r === 'inteligencia' && t === 'painel') || (ALUNOS_ROUTES.includes(r) && t === 'alunos') || (['turmas', 'turma', 'eventos', 'evento'].includes(r) && t === 'aulas')
+      || (r === 'produto' && t === 'estoque') || (r === 'grad-sistema' && t === 'graduacao') || (r === 'comunicado' && t === 'comunicacao');
+    a.classList.toggle('on', on);
+    if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+    if (a.dataset.admin) a.hidden = !isAdmin();
+  });
+  const mb = $('.nav button.nav-more');
+  if (mb) mb.classList.toggle('on', MORE_ROUTES.includes(r));
   const due = S.dashboard.todays.filter(c => !c.lesson).length;
   $('[data-count=alunos]').textContent = S.students.filter(s => s.status === 'ativo').length;
   const dc = $('[data-count=aulas]'); dc.textContent = due || ''; dc.classList.toggle('due', due > 0); dc.title = due ? `${due} chamada${due > 1 ? 's' : ''} pendente${due > 1 ? 's' : ''} hoje` : '';
-  $('.side-acad').textContent = S.settings.academy_name || 'Academia';
+  const acad = S.settings.academy_name || 'Academia';
+  $('.side-acad').textContent = acad;
+  const ma = $('.mob-acad'); if (ma) ma.textContent = acad;
   $('.side-date').textContent = `${WDS[pd(S.today).getDay()]} · ${pd(S.today).getDate()} ${MONTHS[pd(S.today).getMonth()]}`;
-  $('.side-me').innerHTML = `<span class="avatar">${esc(initials(S.me.name))}</span><span class="grow"><b class="ellipsis">${esc(S.me.name)}</b><small>${S.me.role === 'admin' ? 'Administrador' : 'Professor'}</small></span>`;
+  const adm = S.me.role === 'admin';
+  const roleTag = `<span class="role-pill${adm ? ' admin' : ''}">${adm ? 'Admin' : 'Professor'}</span>`;
+  $('.side-me').innerHTML = `<span class="avatar${adm ? ' brand' : ''}">${esc(initials(S.me.name))}</span><span class="grow"><b class="ellipsis">${esc(S.me.name)}</b><small>${roleTag}</small></span>`;
+  const mm = $('.mob-me'); if (mm) mm.innerHTML = `<span class="avatar${adm ? ' brand' : ''}">${esc(initials(S.me.name))}</span>${roleTag}`;
+}
+function openMoreMenu() {
+  const r = route()[0];
+  const item = (href, ic, title, sub, active) => `<a class="more-item${active ? ' on' : ''}" href="${href}" data-act="close-sheet"><span class="more-ic">${I(ic, 20)}</span><span class="grow"><b>${title}</b><small>${sub}</small></span>${I('right', 16)}</a>`;
+  sheet(`${sheetHead('Mais seções')}<div class="more-list" id="more-menu">
+    ${item('#tecnicas', 'book', 'Técnicas', 'Currículo da academia e níveis por faixa', r === 'tecnicas')}
+    ${item('#estoque', 'box', 'Produtos e estoque', 'Quimonos, faixas, saldos e entregas aos alunos', r === 'estoque' || r === 'produto')}
+    ${item('#graduacao', 'medal', 'Graduação por modalidade', 'Sistemas de faixas, promoções e avaliações', r === 'graduacao' || r === 'grad-sistema')}
+    ${item('#comunicacao', 'send', 'Comunicação e automações', 'Comunicados segmentados, caixa interna e regras automáticas', r === 'comunicacao' || r === 'comunicado')}
+    ${isAdmin() ? item('#financeiro', 'money', 'Financeiro', 'Planos, mensalidades, pagamentos, inadimplência e caixa', r === 'financeiro') : ''}
+    ${isAdmin() ? item('#inteligencia', 'list', 'Dashboard gerencial', 'Indicadores executivos, retenção e relatórios', r === 'inteligencia') : ''}
+    ${item('#ajustes', 'gear', 'Ajustes', 'Critérios, equipe, conta e exportação', r === 'ajustes')}
+    <button type="button" class="more-item danger" data-act="logout"><span class="more-ic">${I('logout', 19)}</span><span class="grow"><b>Sair</b><small>Encerrar sessão neste aparelho</small></span></button>
+  </div>`);
 }
 function render() {
   if (!S.loaded) return;
@@ -325,15 +370,13 @@ VIEWS.painel = () => {
   const html = `
   <div class="top"><div><h1>${esc(S.settings.academy_name || 'Academia')}</h1><div class="sub">${cap(WD[pd(S.today).getDay()])}, ${ld(S.today)}</div></div></div>
   ${hero}
-  <p class="context">
-    <span><b>${K.active_students}</b> alunos ativos, ${K.new_this_month} novo${K.new_this_month === 1 ? '' : 's'} no mês</span>
-    <span><b>${K.attendance_this_week}</b> presenças na semana, <span class="${dWeek > 0 ? 'up' : dWeek < 0 ? 'down' : ''}">${dWeek == null ? `${K.attendance_last_week} na semana passada` : dWeek === 0 ? 'igual ao mesmo período da semana passada' : `${dWeek > 0 ? '+' : ''}${dWeek}% vs mesmo período da semana passada`}</span></span>
-    <span><b>${n1(K.avg_per_lesson_30d)}</b> alunos por aula em 30 dias, ${K.lessons_30d} aulas</span>
-    <span class="br" aria-hidden="true"></span>
-    <a href="#alunos" data-act="filter-ready"><b${K.ready ? ' class="good"' : ''}>${K.ready}</b> aptos a graduar</a>
-    <a href="#alunos" data-act="filter-risk"><b${K.at_risk ? ' class="warn"' : ''}>${K.at_risk}</b> sem treinar há ${crmRiskDays()}+ dias</a>
-  </p>
-  ${typeof igDashSection === 'function' ? igDashSection() : ''}
+  <div class="stats">
+    <a class="stat" href="#alunos"><div class="stat-label">Alunos ativos</div><div class="stat-value">${K.active_students}</div><div class="delta">${K.new_this_month} novo${K.new_this_month === 1 ? '' : 's'} no mês</div></a>
+    <div class="stat"><div class="stat-label">Presenças na semana</div><div class="stat-value">${K.attendance_this_week}</div><div class="delta ${dWeek > 0 ? 'up' : dWeek < 0 ? 'down' : ''}">${dWeek == null ? `${K.attendance_last_week} na semana passada` : dWeek === 0 ? 'igual à semana passada' : `${dWeek > 0 ? '+' : ''}${dWeek}% vs semana passada`}</div></div>
+    <div class="stat"><div class="stat-label">Média por aula (30d)</div><div class="stat-value">${n1(K.avg_per_lesson_30d)}<small>alunos</small></div><div class="delta">${K.lessons_30d} aulas registradas</div></div>
+    <a class="stat${K.at_risk ? ' accent-glow' : ''}" href="#alunos" data-act="${K.at_risk ? 'filter-risk' : 'filter-ready'}"><div class="stat-label">Atenção</div><div class="stat-value"><span style="color:${K.ready ? 'var(--good)' : 'var(--text)'}">${K.ready}</span><small>aptos</small></div><div class="delta">${K.at_risk ? `<span style="color:var(--warn)">${K.at_risk} sem treinar há ${crmRiskDays()}+ dias</span>` : 'Nenhum aluno ausente'}</div></a>
+  </div>
+    ${typeof igDashSection === 'function' ? igDashSection() : ''}
   <div class="dash">
     <div class="dash-col">
       ${crmDashSection()}
@@ -341,7 +384,7 @@ VIEWS.painel = () => {
       <section style="--o:3"><div class="section-title"><h2>Presenças por semana</h2><span class="muted xs">12 semanas</span></div><div id="ch-week"></div></section>
       <section style="--o:5"><div class="section-title"><h2>Horários mais cheios</h2><span class="muted xs">média de alunos · 8 semanas</span></div>
         ${D.heat.length ? `<div class="heat" style="grid-template-columns:40px repeat(${wds.length},1fr)"><div></div>${wds.map(w => `<div class="h">${WDS[w]}</div>`).join('')}
-          ${hours.map(h => `<div class="h">${String(h).padStart(2, '0')}h</div>${wds.map(w => { const c = D.heat.find(x => x.weekday === w && x.hour === h); return c ? `<div class="c" title="${WD[w]} ${h}h: ${n1(c.avg)} alunos em média (${c.lessons} aulas)" style="background:rgba(74,132,245,${(0.1 + 0.7 * c.avg / maxAvg).toFixed(2)})">${n1(c.avg)}</div>` : '<div class="c" style="background:var(--surface-2)"></div>'; }).join('')}`).join('')}</div>`
+          ${hours.map(h => `<div class="h">${String(h).padStart(2, '0')}h</div>${wds.map(w => { const c = D.heat.find(x => x.weekday === w && x.hour === h); return c ? `<div class="c" title="${WD[w]} ${h}h: ${n1(c.avg)} alunos em média (${c.lessons} aulas)" style="background:rgba(229,56,59,${(0.14 + 0.72 * c.avg / maxAvg).toFixed(2)})">${n1(c.avg)}</div>` : '<div class="c" style="background:var(--surface)"></div>'; }).join('')}`).join('')}</div>`
           : '<div class="chart-empty">Faça chamadas para ver os horários com mais alunos</div>'}</section>
       <section style="--o:6"><div class="section-title"><h2>Técnicas com mais dificuldade</h2><span class="muted xs">menor nível médio</span></div>
         ${hard.length ? hard.map(t => `<div class="macro"><span class="small">${esc(t.name)}</span><span class="small num">${n1(t.avg_level)}<span class="muted">/5</span></span><div class="bar thin"><i style="width:${pct(t.avg_level, 5)}%;background:var(--warn)"></i></div></div>`).join('')
@@ -815,21 +858,28 @@ VIEWS.tecnicas = () => {
 
 function openTech(id) {
   const t = id ? techById(id) : { category: S.ui.techCat || 'Fundamentos', min_belt: 'branca', difficulty: 2, active: 1 };
-  // Professor só consulta o catálogo: mesma folha, campos travados, sem botões de salvar e excluir.
-  const ro = !isAdmin(), dis = ro ? 'disabled' : '';
-  const w = sheet(`${sheetHead(ro ? 'Técnica' : id ? 'Editar técnica' : 'Nova técnica')}<form id="tf" class="form-grid" novalidate>
-    <label class="field full"><span>Nome</span><input class="input" name="name" maxlength="80" value="${esc(t.name || '')}" ${ro ? '' : 'autofocus'} required ${dis}></label>
-    <label class="field"><span>Categoria</span><select class="input" name="category" ${dis}>${CATS.map(c => `<option ${t.category === c ? 'selected' : ''}>${c}</option>`).join('')}</select></label>
-    <label class="field"><span>Currículo da faixa</span><select class="input" name="min_belt" ${dis}>${ADULT.map(b => `<option value="${b}" ${t.min_belt === b ? 'selected' : ''}>${cap(b)}</option>`).join('')}</select></label>
-    <label class="field full"><span>Dificuldade (1 a 5)</span><div class="seg" id="tf-diff">${[1, 2, 3, 4, 5].map(i => `<button type="button" data-d="${i}" class="${+t.difficulty === i ? 'on' : ''}" ${dis}>${i}</button>`).join('')}</div></label>
-    <label class="field full"><span>Descrição</span><textarea class="input" name="description" maxlength="500" ${dis}>${esc(t.description || '')}</textarea></label>
-    ${id ? `<label class="field full row" style="gap:8px"><input type="checkbox" name="active" ${t.active ? 'checked' : ''} ${dis}> <span style="margin:0">Faz parte do currículo (ativa)</span></label>
+  // Professor: folha limpa de consulta (sem inputs desabilitados). Administrador: formulário completo de edição.
+  if (!isAdmin()) {
+    const dots = `<span class="diff" title="Dificuldade ${t.difficulty}/5">${[1, 2, 3, 4, 5].map(i => `<i class="${i <= t.difficulty ? 'on' : ''}"></i>`).join('')}</span>`;
+    sheet(`${sheetHead(esc(t.name || 'Técnica'))}<div id="tech-view">
+      <div class="tech-ro-head">${belt(t.min_belt)}<span class="tag">${esc(t.category)}</span><span class="tag${t.active ? ' good' : ''}">${t.active ? 'No currículo' : 'Desativada'}</span><span class="muted xs">Dificuldade ${dots}</span></div>
+      ${t.description ? `<p class="tech-ro-desc">${esc(t.description)}</p>` : '<p class="tech-ro-desc muted">Sem descrição cadastrada.</p>'}
+      <div class="tech-ro-meta"><div><b>${t.times_taught || 0}×</b><span>vezes ensinada</span></div><div><b>${t.assessed || 0}</b><span>alunos avaliados</span></div><div><b>${t.proficient || 0}</b><span>com nível 3+</span></div></div>
+      <p class="muted xs" style="margin:0">Só o administrador edita o catálogo de técnicas.</p></div>`);
+    return;
+  }
+  const w = sheet(`${sheetHead(id ? 'Editar técnica' : 'Nova técnica')}<form id="tf" class="form-grid" novalidate>
+    <label class="field full"><span>Nome</span><input class="input" name="name" maxlength="80" value="${esc(t.name || '')}" autofocus required></label>
+    <label class="field"><span>Categoria</span><select class="input" name="category">${CATS.map(c => `<option ${t.category === c ? 'selected' : ''}>${c}</option>`).join('')}</select></label>
+    <label class="field"><span>Currículo da faixa</span><select class="input" name="min_belt">${ADULT.map(b => `<option value="${b}" ${t.min_belt === b ? 'selected' : ''}>${cap(b)}</option>`).join('')}</select></label>
+    <label class="field full"><span>Dificuldade (1 a 5)</span><div class="seg" id="tf-diff">${[1, 2, 3, 4, 5].map(i => `<button type="button" data-d="${i}" class="${+t.difficulty === i ? 'on' : ''}">${i}</button>`).join('')}</div></label>
+    <label class="field full"><span>Descrição</span><textarea class="input" name="description" maxlength="500">${esc(t.description || '')}</textarea></label>
+    ${id ? `<label class="field full row" style="gap:8px"><input type="checkbox" name="active" ${t.active ? 'checked' : ''}> <span style="margin:0">Faz parte do currículo (ativa)</span></label>
       <div class="full muted xs">${t.times_taught ? `Ensinada ${t.times_taught} vezes · ${t.assessed} aluno(s) avaliado(s) · ${t.proficient} com nível 3+` : 'Ainda não foi ensinada.'}</div>` : ''}
     <div class="err full" id="tf-err"></div>
-    ${ro ? '<p class="full muted xs" style="margin:0">Só o administrador edita o catálogo de técnicas.</p>'
-      : `${id && !t.times_taught && !t.assessed ? `<button type="button" class="btn danger" id="tf-del">${I('trash', 15)} Excluir</button>` : ''}<button class="btn ${id && !t.times_taught && !t.assessed ? '' : 'full'}">Salvar</button>`}</form>`);
+    ${id && !t.times_taught && !t.assessed ? `<button type="button" class="btn danger" id="tf-del">${I('trash', 15)} Excluir</button>` : ''}<button class="btn ${id && !t.times_taught && !t.assessed ? '' : 'full'}">Salvar</button></form>`);
   let diff = +t.difficulty;
-  if (!ro) $$('#tf-diff button', w).forEach(b => b.onclick = () => { diff = +b.dataset.d; $$('#tf-diff button', w).forEach(x => x.classList.toggle('on', x === b)); });
+  $$('#tf-diff button', w).forEach(b => b.onclick = () => { diff = +b.dataset.d; $$('#tf-diff button', w).forEach(x => x.classList.toggle('on', x === b)); });
   $('#tf', w).onsubmit = async e => {
     e.preventDefault();
     const b = { ...formObj(e.target), difficulty: diff, active: id ? !!e.target.active.checked : true };
@@ -854,14 +904,18 @@ VIEWS.ajustes = () => {
     <a class="card row stk-entry tm-entry" href="#turmas">${I('users', 20)}<span class="grow"><b>Turmas e matrículas</b><span class="muted xs" style="display:block">Capacidade máxima, vagas disponíveis, alunos matriculados e lista de espera</span></span>${I('right', 16)}</a>
     <a class="card row stk-entry ev-entry" href="#eventos">${I('medal', 20)}<span class="grow"><b>Eventos e campeonatos</b><span class="muted xs" style="display:block">Campeonatos, seminários, categorias, inscrições, presença e pódios</span></span>${I('right', 16)}</a>
     <a class="card row stk-entry cm-entry" href="#comunicacao">${I('send', 20)}<span class="grow"><b>Comunicação e automações</b><span class="muted xs" style="display:block">Comunicados segmentados, agendamentos, caixa interna, regras automáticas e canais</span></span>${I('right', 16)}</a>
-    <a class="card row stk-entry" href="#estoque">${I('book', 20)}<span class="grow"><b>Produtos e estoque</b><span class="muted xs" style="display:block">Quimonos, faixas e materiais: saldos, entradas, saídas e entregas aos alunos</span></span>${I('right', 16)}</a>
+    <a class="card row stk-entry" href="#estoque">${I('box', 20)}<span class="grow"><b>Produtos e estoque</b><span class="muted xs" style="display:block">Quimonos, faixas e materiais: saldos, entradas, saídas e entregas aos alunos</span></span>${I('right', 16)}</a>
     <a class="card row stk-entry grd-entry" href="#graduacao">${I('medal', 20)}<span class="grow"><b>Graduação por modalidade</b><span class="muted xs" style="display:block">Sistemas de faixas de cada modalidade, promoções, avaliações técnicas e indicadores</span></span>${I('right', 16)}</a>
-    <div class="section-title"><h2>Critérios de graduação</h2>${adm ? '' : '<span class="muted xs">só o administrador edita</span>'}</div>
-    <form id="rules" class="card" novalidate><div class="table-wrap"><table class="rules"><thead><tr><th>Faixa</th><th>Meses entre graus</th><th>Aulas entre graus</th><th>Meses na faixa</th><th>Aulas na faixa</th><th>Currículo %</th><th>Idade p/ próxima</th></tr></thead>
-      <tbody>${BELTS.map(b => { const r = S.rules.find(x => x.belt === b); const black = b === 'preta'; const inp = (k, v) => `<td><input class="input" name="${b}.${k}" inputmode="decimal" value="${v ?? ''}" ${adm && !(black && k !== 'degree_months' && k !== 'degree_classes') ? '' : 'disabled'} aria-label="${k} ${b}"></td>`;
+    <div class="section-title"><h2>Critérios de graduação</h2>${adm ? '' : '<span class="muted xs">consulta · só o administrador edita</span>'}</div>
+    ${adm ? `<form id="rules" class="card" novalidate><div class="table-wrap"><table class="rules"><thead><tr><th>Faixa</th><th>Meses entre graus</th><th>Aulas entre graus</th><th>Meses na faixa</th><th>Aulas na faixa</th><th>Currículo %</th><th>Idade p/ próxima</th></tr></thead>
+      <tbody>${BELTS.map(b => { const r = S.rules.find(x => x.belt === b); const black = b === 'preta'; const inp = (k, v) => `<td><input class="input" name="${b}.${k}" inputmode="decimal" value="${v ?? ''}" ${!(black && k !== 'degree_months' && k !== 'degree_classes') ? '' : 'disabled'} aria-label="${k} ${b}"></td>`;
         return `<tr><td><span class="row" style="gap:8px">${belt(b)} ${cap(b)}</span></td>${inp('degree_months', r.degree_months)}${inp('degree_classes', r.degree_classes)}${inp('belt_months', r.belt_months)}${inp('belt_classes', r.belt_classes)}${inp('curriculum_pct', r.curriculum_pct)}${inp('next_min_age', r.next_min_age)}</tr>`; }).join('')}</tbody></table></div>
       <p class="muted xs">Padrões: tempo mínimo na faixa azul (24 meses), roxa (18) e marrom (12) e idades mínimas (azul/roxa 16, marrom 18, preta 19; amarela 7, laranja 10, verde 13) seguem o Sistema Geral de Graduação da IBJJF. Meses e aulas entre graus e o % de currículo são escolha da academia. “Currículo %” é a parcela das técnicas até a faixa atual com nível 3 (executa sozinho) ou mais.</p>
-      ${adm ? '<button class="btn">Salvar critérios</button>' : ''}</form>
+      <button class="btn">Salvar critérios</button></form>`
+      : `<div class="card" id="rules-ro"><div class="table-wrap"><table class="rules rules-ro"><thead><tr><th>Faixa</th><th>Meses/grau</th><th>Aulas/grau</th><th>Meses na faixa</th><th>Aulas na faixa</th><th>Currículo %</th><th>Idade mín.</th></tr></thead>
+      <tbody>${BELTS.map(b => { const r = S.rules.find(x => x.belt === b); const cell = (v, suf = '') => v == null || v === '' ? '<td class="num empty-val">—</td>' : `<td class="num">${String(v).replace('.', ',')}${suf}</td>`;
+        return `<tr><td><span class="row" style="gap:8px">${belt(b)} <b>${cap(b)}</b></span></td>${cell(r.degree_months)}${cell(r.degree_classes)}${cell(r.belt_months)}${cell(r.belt_classes)}${cell(r.curriculum_pct, '%')}${cell(r.next_min_age)}</tr>`; }).join('')}</tbody></table></div>
+      <p class="muted xs" style="margin-bottom:0">Padrões de tempo mínimo e idade seguem o Sistema Geral de Graduação da IBJJF. Somente o administrador pode alterar estes critérios.</p></div>`}
     <div class="section-title"><h2>Níveis calculados</h2></div>
     <div class="card small"><b>Experiência</b> (aulas registradas + meses de experiência anterior × 8): ${S.labels.experience.map(([n, l]) => `${l} ${n}+`).join(' · ')}<hr class="sep">
       <b>Aprendizado</b> (média do nível 0–5 nas técnicas do currículo até a faixa do aluno): ${S.labels.learning.map(([n, l]) => `${l} ${n}%+`).join(' · ')}<hr class="sep">
@@ -1208,6 +1262,8 @@ async function inactivateStudent(id) {
 
 const ACT = {
   'close-sheet': () => closeSheet(),
+  'more-menu': () => openMoreMenu(),
+  peek: el => { const i = el.parentElement.querySelector('input'); const show = i.type === 'password'; i.type = show ? 'text' : 'password'; el.textContent = show ? 'Ocultar' : 'Mostrar'; el.setAttribute('aria-label', show ? 'Ocultar senha' : 'Mostrar senha'); },
   reload: () => location.reload(),
   'filter-ready': () => { S.ui.stuFilter = 'aptos'; },
   'filter-risk': () => { S.ui.stuFilter = 'risco'; },
