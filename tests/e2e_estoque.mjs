@@ -64,7 +64,7 @@ await step('entrada pelos Ajustes e estado vazio', async () => {
   await d.waitForSelector('#stk-ov[aria-busy=false] .stk-empty');
   assert.match(await d.textContent('#stk-ov'), /Nenhum produto cadastrado/);
   assert.equal(await d.getAttribute('.nav a[data-tab=estoque]', 'aria-current'), 'page', 'Estoque destacado diretamente na sidebar desktop');
-  assert.deepEqual(await d.$$eval('.nav a', as => as.map(a => a.dataset.tab)), ['painel', 'alunos', 'checkin', 'aulas', 'diario', 'tecnicas', 'estoque', 'graduacao', 'comunicacao', 'financeiro', 'ajustes'], 'navegação integrada: Check-in na principal e Gestão (Estoque, Graduação, Comunicação, Financeiro, Ajustes)');
+  assert.deepEqual(await d.$$eval('.nav a', as => as.map(a => a.dataset.tab)), ['painel', 'alunos', 'checkin', 'aulas', 'diario', 'tecnicas', 'estoque', 'graduacao', 'comunicacao', 'financeiro', 'inteligencia', 'ajustes'], 'navegação integrada: Check-in na principal e Gestão (Estoque, Graduação, Comunicação, Financeiro, Inteligência, Ajustes)');
 });
 await step('categorias e produto com variações (modelo de quimono, saldo e mínimo)', async () => {
   await d.goto('https://tatame.test/#estoque/produtos'); await d.waitForSelector('#stk-prod[aria-busy=false]');

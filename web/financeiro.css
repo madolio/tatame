@@ -10,7 +10,7 @@
 .fin-k.good .stat-value { color: var(--good); }
 .fin-k.warn .stat-value { color: var(--warn); }
 .fin-k.bad .stat-value { color: var(--bad); }
-.fin-gen { display: flex; align-items: center; gap: 12px; border-color: rgba(74,132,245,.35); background: var(--accent-soft); }
+.fin-gen { display: flex; align-items: center; gap: 12px; border-color: var(--accent-line); background: var(--accent-soft); }
 .fin-row { gap: 10px; }
 .fin-row .grow { min-width: 0; }
 .fin-amt { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; flex: none; text-align: right; }

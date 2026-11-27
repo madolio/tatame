@@ -399,7 +399,7 @@ VIEWS.evento = id => {
           ${adm && (ev.status === 'draft' || ev.status === 'published') ? `<button class="btn danger sm" data-act="ev-cancel-sheet">${I('x', 14)} Cancelar</button>` : ''}
         </div>
       </div>
-      ${ev.description ? `<p class="small" style="margin:0;color:var(--fg)">${esc(ev.description)}</p>` : ''}
+      ${ev.description ? `<p class="small" style="margin:0;color:var(--text)">${esc(ev.description)}</p>` : ''}
       ${ev.status === 'cancelled' && ev.cancel_reason ? `<div class="ev-cancel-box"><b>Evento cancelado:</b> ${esc(ev.cancel_reason)}</div>` : ''}
       ${evOccBar(ev.registered_count, ev.max_participants, ev.waitlist_count)}
     </div>

@@ -46,6 +46,7 @@ const P = {
   download: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>', undo: '<path d="M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3"/>',
   list: '<path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/>', bolt: '<path d="M13 3 5 13h6l-1 8 8-10h-6z"/>',
   phone: '<path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/>',
+  send: '<path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/>',
   box: '<path d="m12 3 8 4.5v9L12 21l-8-4.5v-9L12 3z"/><path d="M12 12 4 7.5M12 12l8-4.5M12 12v9"/>',
   more: '<rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/>'
 };
@@ -205,9 +206,9 @@ function renderReset(msg = '') {
 // Shell
 // =====================================================================
 const TABS_MAIN = [['painel', 'Painel', 'home', false], ['alunos', 'Alunos', 'users', false], ['checkin', 'Check-in', 'check', false], ['aulas', 'Agenda', 'calendar', false], ['diario', 'Diário', 'edit', false], ['tecnicas', 'Técnicas', 'book', true]];
-// Gestão (só no desktop; no celular entram pelo "Mais"). Financeiro é só do administrador (data-admin: o shell é desenhado antes de o perfil ser conhecido).
-const TABS_MGMT = [['estoque', 'Estoque', 'box', true], ['graduacao', 'Graduação', 'medal', true], ['comunicacao', 'Comunicação', 'send', true], ['financeiro', 'Financeiro', 'money', true, true], ['ajustes', 'Ajustes', 'gear', true]];
-const MORE_ROUTES = ['tecnicas', 'estoque', 'produto', 'graduacao', 'grad-sistema', 'comunicacao', 'comunicado', 'financeiro', 'ajustes'];
+// Gestão (só no desktop; no celular entram pelo "Mais"). Financeiro e Inteligência são exclusivos do administrador (data-admin: o shell é desenhado antes de o perfil ser conhecido).
+const TABS_MGMT = [['estoque', 'Estoque', 'box', true], ['graduacao', 'Graduação', 'medal', true], ['comunicacao', 'Comunicação', 'send', true], ['financeiro', 'Financeiro', 'money', true, true], ['inteligencia', 'Inteligência', 'list', true, true], ['ajustes', 'Ajustes', 'gear', true]];
+const MORE_ROUTES = ['tecnicas', 'estoque', 'produto', 'graduacao', 'grad-sistema', 'comunicacao', 'comunicado', 'financeiro', 'inteligencia', 'ajustes'];
 const route = () => (location.hash.replace('#', '') || 'painel').split('/');
 // Alunos tem subabas (CRM, decisão D2 em docs/crm.md), cada uma com o próprio endereço: #alunos, #interessados e #acompanhamento.
 // A barra inferior do celular tem 6 itens (Painel, Alunos, Check-in, Agenda, Diário e Mais); o resto entra pelo "Mais".
@@ -233,8 +234,8 @@ let lastRoute = '';
 function renderSide(r) {
   $$('.nav a').forEach(a => {
     const t = a.dataset.tab;
-    // Turmas e Eventos vivem sob a Agenda; o Dashboard gerencial sob o Painel; Estoque, Graduação, Comunicação e Financeiro têm item próprio.
-    const on = t === r || (r === 'inteligencia' && t === 'painel') || (ALUNOS_ROUTES.includes(r) && t === 'alunos') || (['turmas', 'turma', 'eventos', 'evento'].includes(r) && t === 'aulas')
+    // Turmas e Eventos vivem sob a Agenda; Estoque, Graduação, Comunicação, Financeiro e Inteligência têm item próprio em Gestão (e ficam sob "Mais" no celular).
+    const on = t === r || (ALUNOS_ROUTES.includes(r) && t === 'alunos') || (['turmas', 'turma', 'eventos', 'evento'].includes(r) && t === 'aulas')
       || (r === 'produto' && t === 'estoque') || (r === 'grad-sistema' && t === 'graduacao') || (r === 'comunicado' && t === 'comunicacao');
     a.classList.toggle('on', on);
     if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');

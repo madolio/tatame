@@ -6,7 +6,7 @@
   position: relative;
   min-height: 100dvh;
   background:
-    radial-gradient(900px 480px at 82% -8%, rgba(74, 132, 245, .14), transparent 62%),
+    radial-gradient(900px 480px at 82% -8%, rgba(229, 56, 59, .14), transparent 62%),
     radial-gradient(640px 420px at 8% 100%, rgba(60, 192, 142, .07), transparent 60%),
     var(--bg);
   color: var(--text);
@@ -119,7 +119,7 @@
   padding: 4px 10px;
   border-radius: 999px;
   background: var(--accent-soft);
-  border: 1px solid rgba(74, 132, 245, .28);
+  border: 1px solid rgba(229, 56, 59, .3);
   color: var(--accent-fg);
   font-size: 12px;
   font-weight: 600;
@@ -256,8 +256,8 @@
 }
 
 .ax-path.primary {
-  background: linear-gradient(135deg, rgba(46, 106, 230, .2), rgba(74, 132, 245, .06) 65%), var(--surface-2);
-  border-color: rgba(74, 132, 245, .45);
+  background: linear-gradient(135deg, rgba(200, 25, 31, .22), rgba(229, 56, 59, .06) 65%), var(--surface-2);
+  border-color: var(--accent-line);
 }
 
 .ax-path-ic {
@@ -316,7 +316,7 @@
   font-weight: 600;
   background: var(--accent-soft);
   color: var(--accent-fg);
-  border: 1px solid rgba(74, 132, 245, .3);
+  border: 1px solid rgba(229, 56, 59, .3);
 }
 
 .ax-badge.good {
@@ -429,7 +429,7 @@
 }
 
 .ax-step.on {
-  border-color: rgba(74, 132, 245, .45);
+  border-color: var(--accent-line);
   background: var(--accent-soft);
   color: var(--text);
 }
@@ -519,7 +519,7 @@
 .ax-form select.input:focus {
   background: var(--surface-2);
   border-color: var(--accent);
-  box-shadow: 0 0 0 3px rgba(74, 132, 245, .18);
+  box-shadow: 0 0 0 3px rgba(229, 56, 59, .18);
 }
 
 .ax-code {
@@ -786,7 +786,7 @@
 @media (hover: hover) and (pointer: fine) {
   .ax-portal-link:hover { background: var(--surface-2); border-color: var(--line-3); color: var(--text); }
   .ax-path:hover { border-color: var(--line-3); background: var(--surface-3); }
-  .ax-path.primary:hover { border-color: rgba(74, 132, 245, .7); }
+  .ax-path.primary:hover { border-color: rgba(229, 56, 59, .7); }
   .ax-path:hover .ax-path-arr { transform: translateX(2px); color: var(--text); }
   .ax-back:hover { background: var(--surface-2); color: var(--text); }
   .ax-peek:hover { color: var(--text); background: var(--surface-3); }

@@ -8,7 +8,7 @@
 
 .ev-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(310px, 1fr)); gap: 12px; }
 .ev-card {
-  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg);
   padding: 14px; display: flex; flex-direction: column; gap: 10px; transition: border-color .15s; min-width: 0;
 }
 .ev-card:hover { border-color: var(--line-2); }
@@ -19,7 +19,7 @@
   flex: 0 0 50px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--line);
   padding: 6px 4px; text-align: center; line-height: 1.1;
 }
-.ev-date-pill b { display: block; font-size: 18px; font-weight: 700; color: var(--fg); }
+.ev-date-pill b { display: block; font-size: 18px; font-weight: 700; color: var(--text); }
 .ev-date-pill span { display: block; font-size: 10px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin-top: 2px; }
 .ev-card-title { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 15px; line-height: 1.25; }
 .ev-card-meta { margin-top: 4px; line-height: 1.4; }
@@ -34,7 +34,7 @@
 .ev-occ-bar > i.bad { background: var(--bad); }
 
 .ev-hero {
-  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg);
   padding: 16px; margin-bottom: 14px; display: flex; flex-direction: column; gap: 12px;
 }
 .ev-hero-top { display: flex; gap: 14px; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; }
@@ -43,21 +43,21 @@
 .ev-hero-acts { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .ev-cancel-box {
   background: rgba(232, 84, 84, .1); border: 1px solid rgba(232, 84, 84, .35);
-  border-radius: 10px; padding: 10px 12px; font-size: 13px; color: var(--fg);
+  border-radius: 10px; padding: 10px 12px; font-size: 13px; color: var(--text);
 }
 
 .ev-status-draft { background: var(--surface-2); color: var(--muted); }
 .ev-status-published { background: rgba(61, 190, 139, .14); color: var(--good); border-color: rgba(61, 190, 139, .35); }
-.ev-status-closed { background: rgba(92, 138, 255, .14); color: var(--accent-fg); border-color: rgba(92, 138, 255, .35); }
+.ev-status-closed { background: var(--accent-soft); color: var(--accent-fg); border-color: var(--accent-line); }
 .ev-status-cancelled { background: rgba(232, 84, 84, .14); color: var(--bad); border-color: rgba(232, 84, 84, .35); }
 
 .ev-part-row {
   display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
-  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 11px 12px;
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 11px 12px;
 }
 .ev-part-row.off { opacity: .65; }
 .ev-part-main { flex: 1 1 180px; min-width: 0; }
-.ev-part-name { font-weight: 600; font-size: 14px; color: var(--fg); text-decoration: none; display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.ev-part-name { font-weight: 600; font-size: 14px; color: var(--text); text-decoration: none; display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .ev-part-name:hover { text-decoration: underline; }
 .ev-part-acts { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .ev-chk-btn {
@@ -70,7 +70,7 @@
 
 .ev-cat-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); gap: 12px; }
 .ev-cat-card {
-  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg);
   padding: 13px; display: flex; flex-direction: column; gap: 9px; min-width: 0;
 }
 .ev-cat-crit { display: flex; gap: 6px; flex-wrap: wrap; }
@@ -78,7 +78,7 @@
 .ev-podium-group { margin-bottom: 16px; }
 .ev-podium-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; }
 .ev-podium-card {
-  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg);
   padding: 12px; display: flex; align-items: center; gap: 10px; min-width: 0;
 }
 .ev-podium-card.p1 { border-color: rgba(245, 196, 81, .55); background: linear-gradient(135deg, rgba(245, 196, 81, .11), transparent 65%); }
@@ -86,7 +86,7 @@
 .ev-podium-card.p3 { border-color: rgba(212, 136, 84, .48); background: linear-gradient(135deg, rgba(212, 136, 84, .09), transparent 65%); }
 .ev-medal {
   flex: 0 0 38px; height: 38px; border-radius: 10px; display: flex; align-items: center; justify-content: center;
-  font-weight: 800; font-size: 14px; background: var(--surface-2); color: var(--fg);
+  font-weight: 800; font-size: 14px; background: var(--surface-2); color: var(--text);
 }
 .ev-medal.p1 { background: rgba(245, 196, 81, .22); color: #f5c451; }
 .ev-medal.p2 { background: rgba(192, 200, 214, .2); color: #d6dde8; }
@@ -94,7 +94,7 @@
 
 .ev-medals-strip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-bottom: 14px; }
 .ev-medal-stat {
-  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg);
   padding: 10px 8px; text-align: center;
 }
 .ev-medal-stat b { display: block; font-size: 20px; font-weight: 700; }

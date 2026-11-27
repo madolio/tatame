@@ -318,7 +318,7 @@
       <a class="ps-qcard" href="#/presenca">${IC.presenca}<span class="ps-qcard-txt"><b>Presença</b><small>Calendário</small></span></a>
     </nav>`;
 
-    const msgCard = msgRes && unreadMsgs > 0 ? `<section class="card" aria-label="Mensagens da academia" style="border-color:rgba(74,132,245,.45)">
+    const msgCard = msgRes && unreadMsgs > 0 ? `<section class="card" aria-label="Mensagens da academia" style="border-color:rgba(229,56,59,.45)">
       <div class="sec-head"><h2>Mensagens novas (${unreadMsgs})</h2><a class="link-btn" href="#/mensagens">Abrir caixa</a></div>
       <ul class="lessons">${msgRes.items.filter(m => !m.read).slice(0, 2).map(m => `<li class="lesson">
         <div class="grow"><b>${esc(m.title)}</b><div class="l-meta">${esc(m.body.length > 90 ? m.body.slice(0, 90) + '…' : m.body)}</div></div>

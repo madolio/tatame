@@ -45,14 +45,14 @@
 .tm-pick-list { max-height: 260px; overflow: auto; display: grid; gap: 4px; border: 1px solid var(--line); border-radius: var(--r); padding: 6px; background: var(--surface); }
 .tm-pick { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; border-radius: var(--r-sm); text-align: left; transition: background .12s; }
 .tm-pick:hover:not([disabled]) { background: var(--surface-2); }
-.tm-pick.on { background: var(--accent-soft); box-shadow: inset 0 0 0 1px rgba(74,132,245,.45); }
+.tm-pick.on { background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent-line); }
 .tm-pick.taken { opacity: .55; cursor: default; }
 
 /* Banner na aba Horários da Agenda + dias múltiplos no formulário de turma */
 .tm-banner { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
 .tm-days { display: flex; flex-wrap: wrap; gap: 6px; }
 .tm-day-chk { display: inline-flex; align-items: center; gap: 5px; height: 32px; padding: 0 9px; border-radius: 6px; border: 1px solid var(--line-2); background: var(--surface-2); font-size: 12.5px; cursor: pointer; }
-.tm-day-chk:has(input:checked) { border-color: rgba(74,132,245,.6); background: var(--accent-soft); color: var(--text); }
+.tm-day-chk:has(input:checked) { border-color: var(--accent-line); background: var(--accent-soft); color: var(--text); }
 .tm-day-chk input { margin: 0; }
 
 /* Agenda: indicação de vagas */

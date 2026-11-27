@@ -30,7 +30,7 @@
 .ps-list { display: flex; flex-direction: column; gap: 10px; }
 
 .ps-card {
-  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg);
   padding: 13px; display: flex; flex-direction: column; gap: 9px; min-width: 0;
 }
 .ps-card.is-mine { border-color: rgba(60, 192, 142, .45); }

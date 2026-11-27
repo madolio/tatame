@@ -486,7 +486,11 @@ function igRenderFinanceiro(d) {
     </div>`;
   }
   const cur = fin.current, del = fin.delinquency;
-  return `<div class="ig-kpis">
+  const f = IG.filters || {};
+  const scopeBanner = (f.modality || f.class_id || f.instructor_id)
+    ? `<div class="ig-note" data-ig-fin-scope="1"><b>Escopo consolidado da academia:</b> mensalidades, recebimentos e despesas são vinculados ao aluno e ao caixa geral (não a uma turma, modalidade ou professor isolado); os indicadores abaixo refletem toda a academia no período selecionado.</div>`
+    : '';
+  return `${scopeBanner}<div class="ig-kpis">
       <div class="ig-kpi">
         <div class="ig-kpi-top"><span class="ig-kpi-lbl">Receita recebida</span>${igDeltaBadge(fin.deltas.received_pct)}</div>
         <div class="ig-kpi-val">${igBrl(cur.received_cents)}</div>
