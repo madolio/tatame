@@ -7200,15 +7200,64 @@ async function route(req, env, url, ctx) {
   if (path === '/api/journal' && method === 'GET') {
     const q = url.searchParams, today = todayStr();
     const from = q.get('from') || addDays(today, -30), to = q.get('to') || today;
+    const classIdF = q.get('class_id') || '';
     if (!isDate(from) || !isDate(to) || to < from) bad('Período inválido.');
     if (dnum(to) - dnum(from) >= 92) bad('Consulte no máximo 92 dias por vez.');
-    const rows = await all(db, `SELECT l.id, l.date, l.start_time, l.end_time, l.modality, l.instructor_id, l.created_by, c.name class_name, s.name instructor_name,
-        (SELECT count(*) FROM attendance a WHERE a.lesson_id = l.id) present, j.published, j.updated_at j_updated, j.created_by j_by, j.created_at j_at
+    const where = ['l.date BETWEEN ? AND ?', 'l.date <= ?'];
+    const params = [from, to, today];
+    if (classIdF) { where.push('l.class_id = ?'); params.push(classIdF); }
+    if (me.role !== 'admin' && q.get('mine') === '1') {
+      where.push('(l.instructor_id = ? OR l.created_by = ? OR c.instructor_id = ? OR (l.instructor_id IS NULL AND c.instructor_id IS NULL))');
+      params.push(me.id, me.id, me.id);
+    }
+    const rows = await all(db, `SELECT l.id, l.class_id, l.date, l.start_time, l.end_time, l.modality, l.instructor_id, l.created_by, c.name class_name, s.name instructor_name,
+        (SELECT count(*) FROM attendance a WHERE a.lesson_id = l.id) present, j.content j_content, j.movements j_movements, j.published, j.updated_at j_updated, j.created_by j_by, j.created_at j_at
       FROM lessons l LEFT JOIN classes c ON c.id = l.class_id LEFT JOIN staff s ON s.id = l.instructor_id LEFT JOIN lesson_journal j ON j.lesson_id = l.id
-      WHERE l.date BETWEEN ? AND ? AND l.date <= ? ORDER BY l.date DESC, l.start_time DESC LIMIT 500`, from, to, today);
-    return json({ from, to, items: rows.map(r => ({ id: r.id, date: r.date, start_time: r.start_time, end_time: r.end_time, modality: r.modality, name: r.class_name || 'Aula avulsa',
-      instructor: r.instructor_name, present: r.present, journal: r.j_updated ? { published: r.published === 1, updated_at: r.j_updated } : null,
+      WHERE ${where.join(' AND ')} ORDER BY l.date DESC, l.start_time DESC LIMIT 500`, ...params);
+    return json({ from, to, items: rows.map(r => ({ id: r.id, class_id: r.class_id || null, date: r.date, start_time: r.start_time, end_time: r.end_time, modality: r.modality, name: r.class_name || 'Aula avulsa',
+      instructor: r.instructor_name, present: r.present,
+      journal: r.j_updated ? { content: r.j_content || '', movements: JSON.parse(r.j_movements || '[]'), published: r.published === 1, updated_at: r.j_updated } : null,
       can_edit: journalAccess(r, r.j_updated ? { created_by: r.j_by, created_at: r.j_at } : null) })) });
+  }
+  if ((m = path.match(/^\/api\/professor\/classes\/([0-9a-f-]{36})\/radar$/)) && method === 'GET') {
+    const cid = m[1];
+    const cls = await first(db, 'SELECT id, name, weekday, start_time, end_time, modality, instructor_id FROM classes WHERE id = ?', cid);
+    if (!cls) throw new HttpError(404, 'Turma não encontrada.');
+    if (me.role !== 'admin' && cls.instructor_id && cls.instructor_id !== me.id) {
+      throw new HttpError(403, 'Acesso restrito às turmas sob sua responsabilidade.');
+    }
+    const hasEnroll = !!(await first(db, "SELECT 1 x FROM sqlite_master WHERE type = 'table' AND name = 'class_enrollments'"));
+    const idSet = new Set();
+    if (hasEnroll) {
+      const enr = await all(db, "SELECT student_id FROM class_enrollments WHERE class_id = ? AND status = 'enrolled'", cid);
+      for (const r of enr) idSet.add(r.student_id);
+    }
+    const attRows = await all(db, 'SELECT DISTINCT a.student_id FROM attendance a JOIN lessons l ON l.id = a.lesson_id WHERE l.class_id = ?', cid);
+    for (const r of attRows) idSet.add(r.student_id);
+    const C = await computeAll(db);
+    const officialByStu = new Map();
+    const counts = await all(db, 'SELECT student_id, count(*) n FROM attendance GROUP BY student_id');
+    for (const r of counts) officialByStu.set(r.student_id, r.n);
+    const students = C.students
+      .filter(s => idSet.has(s.id) && s.status !== 'inativo')
+      .map(s => {
+        const m_ = s.metrics || {};
+        const official = officialByStu.get(s.id) || 0;
+        const readiness_status = m_.ready ? 'pronto' : ((m_.progress || 0) >= 70 ? 'acompanhar' : 'em_evolucao');
+        return {
+          id: s.id,
+          name: s.name,
+          belt: s.belt,
+          degrees: s.degrees,
+          official_attendances: official,
+          progress: m_.progress || 0,
+          ready: !!m_.ready,
+          next: m_.next || null,
+          readiness_status
+        };
+      })
+      .sort((a, b) => Number(b.ready) - Number(a.ready) || b.progress - a.progress || a.name.localeCompare(b.name));
+    return json({ class: cls, students });
   }
   if ((m = path.match(/^\/api\/lessons\/([0-9a-f-]{36})\/journal$/)) && (method === 'GET' || method === 'PUT')) {
     const l = await first(db, `SELECT l.*, c.name class_name, s.name instructor_name, (SELECT count(*) FROM attendance a WHERE a.lesson_id = l.id) present
@@ -7219,7 +7268,8 @@ async function route(req, env, url, ctx) {
     const out = async () => {
       const jj = await first(db, 'SELECT * FROM lesson_journal WHERE lesson_id = ?', l.id);
       const tids = jj ? (await all(db, 'SELECT technique_id FROM lesson_journal_techniques WHERE lesson_id = ?', l.id)).map(r => r.technique_id) : [];
-      return { lesson: lessonOut, can_edit: journalAccess(l, jj), lesson_technique_ids: (await all(db, 'SELECT technique_id FROM lesson_techniques WHERE lesson_id = ?', l.id)).map(r => r.technique_id),
+      const present_students = await all(db, 'SELECT s.id, s.name, s.belt, s.degrees FROM attendance a JOIN students s ON s.id = a.student_id WHERE a.lesson_id = ? ORDER BY s.name', l.id);
+      return { lesson: lessonOut, can_edit: journalAccess(l, jj), present_students, lesson_technique_ids: (await all(db, 'SELECT technique_id FROM lesson_techniques WHERE lesson_id = ?', l.id)).map(r => r.technique_id),
         journal: jj ? { content: jj.content, objective: jj.objective, guidance: jj.guidance, movements: JSON.parse(jj.movements || '[]'), technique_ids: tids,
           published: jj.published === 1, published_at: jj.published_at, updated_at: jj.updated_at } : null };
     };
