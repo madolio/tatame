@@ -3,6 +3,10 @@
 Branch `feat/financeiro`. Este documento **não executa nada**: registra o que a consolidação futura precisa fazer, com os
 comandos prontos. Nada aqui foi rodado em Cloudflare, nenhum banco remoto foi tocado, nenhuma branch foi integrada.
 
+> **Atualização (27/11/2026):** a renumeração do §2 foi executada na consolidação geral (`integration/consolidacao-geral`): o Financeiro
+> é `014_financeiro` e a Comunicação `015_comunicacao_automacoes`. Ver `docs/consolidacao-geral.md`. Os §3 (homologação em D1) e §4
+> (Portal) continuam pendentes; nos comandos do §3, use os nomes novos.
+
 ## 1. Preservação do módulo
 
 O Financeiro (`276a4c6`) é um módulo existente. A consolidação **mescla** a branch; não reescreve, não recria e não
