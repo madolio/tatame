@@ -399,6 +399,9 @@ const T = [
   ['GET', '/api/fin/report', null, [401, 403, 'ok']],
   ['GET', `/api/fin/students/${stu.id}`, null, [401, 403, 'ok']],
   ['POST', `/api/fin/subscriptions/${finSub.id}/end`, { reason: 'Fim do plano' }, [401, 403, 'ok']],
+  // FIN: visibilidade das mensalidades no Portal (só o administrador consulta e muda).
+  ['GET', '/api/fin/portal-settings', null, [401, 403, 'ok']],
+  ['PUT', '/api/fin/portal-settings', { enabled: false }, [401, 403, 'ok']],
   ['GET', '/api/fin/nada', null, [401, 403, 404]],
   ['GET', '/api/nao-existe', null, [401, 404, 404]]
 ];

@@ -103,3 +103,4 @@
 }
 /* Grade de 2 colunas no celular: indicador sozinho na última linha ocupa a largura toda (sem buraco). */
 @media (max-width: 899px) { .fin-stats > :last-child:nth-child(odd) { grid-column: 1 / -1; } }
+.fin-portal { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }

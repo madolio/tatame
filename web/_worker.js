@@ -469,6 +469,7 @@ const AUDIT_EVENTS = {
   fin_generated: { target: [null], outcomes: ['ok'], detail: { competencia: v => isComp(v), cobrancas: AUD_INT(0, 100000), despesas: AUD_INT(0, 100000) } },
   fin_payment_saved: { target: ['student'], outcomes: ['ok'], detail: { pagamento: AUD_ID, cobranca: AUD_ID, acao: AUD_ONE('registrado', 'estornado') } },
   fin_expense_saved: { target: [null], outcomes: ['ok'], detail: { registro: AUD_ID, tipo: AUD_ONE('despesa', 'categoria', 'recorrencia'), acao: AUD_ONE('criada', 'alterada', 'paga', 'estornada', 'cancelada') } },
+  fin_portal_visibility: { target: [null], outcomes: ['ok'], detail: { ativo: AUD_BOOL } },
   fin_exported: { target: ['export'], outcomes: ['ok'], detail: { linhas: AUD_INT(0, 100000) } },
   // GRD-01 (docs/graduacao.md): ids, quantidades, campos alterados, número de etapas, resultado. Nunca nomes de faixa, de
   // sistema ou de aluno, observações, justificativas ou comentários. Registros e avaliações ficam nas próprias tabelas (imutáveis).
@@ -787,7 +788,7 @@ async function portalRoute(req, db, path, method, body, ctx) {
 
   if (path === '/api/portal/me' && method === 'GET') {
     // Projeção fechada: nome e tipo da conta; dos alunos, só id e nome. Nada de e-mail, contato, observações ou dados de equipe.
-    return json({ account: { name: me.name, kind: me.kind }, students: me.students.map(({ id, name }) => ({ id, name })) });
+    return json({ account: { name: me.name, kind: me.kind }, students: me.students.map(({ id, name }) => ({ id, name })), finance: await finPortalEnabled(db) });   // finance: só o interruptor da academia (o Portal não pede as mensalidades se estiver desligado)
   }
 
   if (path === '/api/portal/password' && method === 'POST') {
@@ -857,6 +858,15 @@ async function portalRoute(req, db, path, method, body, ctx) {
       return json(await checkinPortalView(db, sid));
     }
     throw new HttpError(405, 'Método não permitido.');
+  }
+
+  // ----- Mensalidades e recibos no Portal (somente leitura; ver finPortalView) -----
+  if ((m = path.match(/^\/api\/portal\/students\/([^/]+)\/finance(?:\/receipts\/([0-9a-f-]{36}))?$/)) && method === 'GET') {
+    const sid = me.students.some(s => s.id === m[1]) ? m[1] : null;
+    if (!sid) throw new HttpError(404, 'Aluno não encontrado.');
+    await finPortalGuard(db);
+    if (m[2]) return json(await finPortalReceipt(db, sid, m[2]));
+    return json(await finPortalView(db, sid));
   }
 
   // ----- Diário de Aulas: só registros PUBLICADOS de aulas em que ESTE aluno tem presença registrada -----
@@ -3070,6 +3080,62 @@ async function finMonthReport(db, month, today) {
 const finCsv = rows => '﻿' + rows.map(r => r.map(v => { let s = String(v ?? '').replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g, ''); if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; return `"${s.replace(/"/g, '""')}"`; }).join(';')).join('\r\n');
 const finBRL = c => (c / 100).toFixed(2).replace('.', ',');
 
+// ----- Portal do Aluno e da Família: mensalidades e recibos (SOMENTE LEITURA) -----
+// Mostra o que o Financeiro já registrou, sem criar, alterar ou simular nada. Regras:
+//  - desligado por padrão: a academia decide exibir (settings.fin_portal_visible, Financeiro › Planos); sem as tabelas, também indisponível;
+//  - o id do aluno é conferido contra os alunos vinculados à sessão (aluno de outra conta e inexistente recebem o mesmo 404);
+//  - projeção fechada, campo a campo: cobrança cancelada e pagamento estornado não aparecem; nada de equipe, motivos, observações,
+//    histórico interno, request_id ou external_ref.
+const FIN_PORTAL_KEY = 'fin_portal_visible';
+async function finPortalEnabled(db) {
+  if (!(await hasFin(db))) return false;
+  return (await first(db, 'SELECT value FROM settings WHERE key = ?', FIN_PORTAL_KEY))?.value === '1';
+}
+async function finPortalGuard(db) {
+  if (!(await finPortalEnabled(db))) throw new HttpError(501, 'As mensalidades ainda não estão disponíveis no Portal desta academia.');
+}
+async function finPortalView(db, sid) {
+  const today = todayStr();
+  const st = await first(db, 'SELECT id, name FROM students WHERE id = ?', sid);
+  const rows = await all(db, `SELECT c.id, c.description, c.competence, c.due_date, c.amount_cents, c.discount_cents, c.surcharge_cents, c.paid_cents, ${finStatusSql} status
+    FROM fin_charges c WHERE c.student_id = ? AND c.cancelled_at IS NULL ORDER BY c.due_date DESC, c.id LIMIT 120`, today, sid);
+  const charges = rows.map(r => {
+    const total = r.amount_cents - r.discount_cents + r.surcharge_cents;
+    return { id: r.id, description: r.description, competence: r.competence, due_date: r.due_date, amount_cents: r.amount_cents, discount_cents: r.discount_cents,
+      surcharge_cents: r.surcharge_cents, total_cents: total, paid_cents: r.paid_cents, open_cents: Math.max(0, total - r.paid_cents), status: r.status,
+      partial: r.paid_cents > 0 && r.paid_cents < total, days_late: r.status === 'vencida' ? daysBetween(r.due_date, today) : 0 };
+  });
+  const open = charges.filter(c => c.open_cents > 0);
+  const overdue = open.filter(c => c.status === 'vencida');
+  // Totais sobre TODAS as cobranças ativas (a lista acima é só as 120 mais recentes).
+  const agg = await first(db, `SELECT coalesce(sum(${FIN_TOTAL} - c.paid_cents), 0) open_cents,
+      coalesce(sum(CASE WHEN c.due_date < ? THEN ${FIN_TOTAL} - c.paid_cents ELSE 0 END), 0) overdue_cents,
+      coalesce(sum(CASE WHEN c.due_date < ? THEN 1 ELSE 0 END), 0) overdue_count,
+      min(CASE WHEN c.due_date >= ? THEN c.due_date END) next_due
+    FROM fin_charges c WHERE c.student_id = ? AND c.cancelled_at IS NULL AND c.paid_cents < ${FIN_TOTAL}`, today, today, today, sid);
+  const nextDue = agg.next_due ? open.find(c => c.due_date === agg.next_due) || null : null;
+  const plans = (await all(db, `SELECT s.amount_cents, s.discount_cents, s.period, s.due_day, p.name FROM fin_subscriptions s JOIN fin_plans p ON p.id = s.plan_id
+    WHERE s.student_id = ? AND s.status = 'ativa' ORDER BY p.name COLLATE NOCASE`, sid))
+    .map(p => ({ name: p.name, period_label: FIN_PERIOD_LABEL[p.period], total_cents: p.amount_cents - p.discount_cents, due_day: p.due_day }));
+  const pays = (await all(db, `SELECT y.id, y.paid_at, y.amount_cents, y.method, y.receipt_no, c.description FROM fin_payments y JOIN fin_charges c ON c.id = y.charge_id
+    WHERE y.student_id = ? AND y.reversed_at IS NULL ORDER BY y.paid_at DESC, y.receipt_no DESC LIMIT 120`, sid))
+    .map(y => ({ id: y.id, paid_at: y.paid_at, amount_cents: y.amount_cents, method_label: FIN_METHOD_LABEL[y.method], receipt_no: y.receipt_no, charge_description: y.description }));
+  return { today, student: { id: st.id, name: st.name }, plans,
+    summary: { open_cents: agg.open_cents, overdue_cents: agg.overdue_cents, overdue_count: agg.overdue_count,
+      next_due: nextDue ? { date: nextDue.due_date, cents: nextDue.open_cents, description: nextDue.description } : null },
+    charges, payments: pays };
+}
+async function finPortalReceipt(db, sid, payId) {
+  const r = await first(db, `SELECT y.id, y.paid_at, y.amount_cents, y.method, y.receipt_no, y.created_at, c.description, c.due_date,
+      (c.amount_cents - c.discount_cents + c.surcharge_cents) total, c.paid_cents, st.name student_name
+    FROM fin_payments y JOIN fin_charges c ON c.id = y.charge_id JOIN students st ON st.id = y.student_id
+    WHERE y.id = ? AND y.student_id = ? AND y.reversed_at IS NULL`, payId, sid);
+  if (!r) throw new HttpError(404, 'Recibo não encontrado.');
+  const academy = (await first(db, "SELECT value FROM settings WHERE key = 'academy_name'"))?.value || 'Academia';
+  return { receipt: { number: r.receipt_no, academy, student_name: r.student_name, amount_cents: r.amount_cents, method_label: FIN_METHOD_LABEL[r.method],
+    paid_at: r.paid_at, issued_at: r.created_at, charge: { description: r.description, due_date: r.due_date }, charge_open_cents: Math.max(0, r.total - r.paid_cents) } };
+}
+
 async function finRoute({ db, me, path, method, url, body, admin }) {
   await admin('fin_admin');
   if (!(await hasFin(db))) throw new HttpError(501, 'O módulo financeiro ainda não está disponível nesta instalação.');
@@ -3560,6 +3626,18 @@ async function finRoute({ db, me, path, method, url, body, admin }) {
     }
     return json(cf);
   }
+  // ----- visibilidade das mensalidades no Portal (a academia decide; desligado por padrão) -----
+  if (path === '/api/fin/portal-settings' && (method === 'GET' || method === 'PUT')) {
+    const cur = (await first(db, 'SELECT value FROM settings WHERE key = ?', FIN_PORTAL_KEY))?.value === '1';
+    if (method === 'GET') return json({ enabled: cur });
+    const on = flag((await body()).enabled, 'Exibir no Portal', cur ? 1 : 0) === 1;
+    if (on !== cur) {
+      await db.batch([db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value').bind(FIN_PORTAL_KEY, on ? '1' : '0'),
+        audit(db, 'fin_portal_visibility', { actor: me.id, detail: { ativo: on } })]);
+    }
+    return json({ enabled: on });
+  }
+
   if (path === '/api/fin/report' && method === 'GET') {
     const month = finComp(q.get('month'), 'Mês') || today.slice(0, 7);
     return json(await finMonthReport(db, month, today));

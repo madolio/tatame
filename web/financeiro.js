@@ -17,7 +17,7 @@ const FIN_ENT = { plano: 'Plano', assinatura: 'Plano do aluno', cobranca: 'Cobra
 const FIN = {
   month: null, ov: null, ovErr: '', ch: null, chErr: '', cf: { status: 'pendentes', q: '' }, del: null, delErr: '', dmin: 1,
   pays: null, paysErr: '', pf: { method: '', status: 'validos' }, exp: null, expErr: '', emonth: null, ef: { status: 'todas' }, cats: null,
-  flow: null, flowErr: '', rep: null, rmonth: null, plans: null, plansErr: '', stu: null, seq: 0
+  flow: null, flowErr: '', rep: null, rmonth: null, plans: null, plansErr: '', portal: null, stu: null, seq: 0
 };
 const finMoney = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
 const brl = c => finMoney.format((c || 0) / 100);
@@ -63,7 +63,7 @@ function finFetch(tab) {
     FIN.rmonth = FIN.rmonth || today.slice(0, 7); FIN.flow = null; FIN.rep = null;
     finLoad('flow', '/api/fin/cashflow');
     api('GET', `/api/fin/report?month=${FIN.rmonth}`).then(r => { FIN.rep = r; finPaint(); }).catch(() => {});
-  } else if (tab === 'planos') { FIN.plans = null; finLoad('plans', '/api/fin/plans'); }
+  } else if (tab === 'planos') { FIN.plans = null; FIN.portal = null; finLoad('plans', '/api/fin/plans'); api('GET', '/api/fin/portal-settings').then(r => { FIN.portal = r.enabled; finPaint(); }).catch(() => {}); }
 }
 const addDaysISO = (s, n) => new Date(Date.parse(s + 'T12:00:00Z') + n * 864e5).toISOString().slice(0, 10);
 
@@ -233,7 +233,10 @@ function finPlansHtml() {
   if (FIN.plansErr && !FIN.plans) return finErr(FIN.plansErr, 'fin-retry');
   if (!FIN.plans) return finSkel(3);
   const items = FIN.plans.items;
-  return `<div class="row fin-plan-head"><p class="muted xs grow" style="margin:0">Valor por período. O aluno recebe uma cópia do valor ao entrar no plano; reajustes só valem para quem já tem o plano se você escolher aplicar.</p><button class="btn sm" data-act="fin-plan-new">${I('plus', 15)} Novo plano</button></div>
+  const pv = FIN.portal;
+  const portalCard = pv === null ? '' : `<div class="card fin-portal row"><span class="grow"><b>Mensalidades no Portal do Aluno</b><span class="muted xs" style="display:block">Alunos e responsáveis consultam as próprias mensalidades, pagamentos e recibos (somente leitura; nada é cobrado pelo Portal). ${pv ? 'Está <b>ligado</b>.' : 'Está <b>desligado</b>: ninguém vê dinheiro no Portal até você ligar.'}</span></span>
+    <button class="btn ${pv ? 'ghost' : ''} sm" data-act="fin-portal-toggle" data-on="${pv ? 0 : 1}">${pv ? 'Desligar' : 'Ligar no Portal'}</button></div>`;
+  return `${portalCard}<div class="row fin-plan-head"><p class="muted xs grow" style="margin:0">Valor por período. O aluno recebe uma cópia do valor ao entrar no plano; reajustes só valem para quem já tem o plano se você escolher aplicar.</p><button class="btn sm" data-act="fin-plan-new">${I('plus', 15)} Novo plano</button></div>
     ${items.length ? `<div class="list">${items.map(p => `<button class="item fin-row${p.active ? '' : ' fin-rev'}" data-act="fin-plan" data-id="${p.id}"><span class="grow"><b class="ellipsis">${esc(p.name)}</b>
       <span class="muted xs" style="display:block">${p.period_label} · vence dia ${p.due_day}${p.duration_months ? ` · ${p.duration_months} meses` : ''} · ${p.active_subscriptions} aluno${p.active_subscriptions === 1 ? '' : 's'}</span></span>
       <span class="fin-amt"><b class="num">${brl(p.amount_cents)}</b>${p.active ? '' : '<span class="tag fin-tag off">Inativo</span>'}</span></button>`).join('')}</div>`
@@ -541,6 +544,10 @@ Object.assign(ACT, {
   'fin-expense': el => { const e = FIN.exp && FIN.exp.items.find(x => x.id === el.dataset.id); if (e) finExpenseSheet(e); },
   'fin-rec': el => { const r = FIN.exp && FIN.exp.recurrences.find(x => x.id === el.dataset.id); if (r) finRecSheet(r); },
   'fin-cats': () => finCatsSheet(),
+  'fin-portal-toggle': async el => {
+    try { const r = await api('PUT', '/api/fin/portal-settings', { enabled: el.dataset.on === '1' }); FIN.portal = r.enabled; toast(r.enabled ? 'Mensalidades ligadas no Portal do Aluno.' : 'Mensalidades desligadas no Portal.', 'success'); finPaint(); }
+    catch (e) { if (e.status !== 401) toast(e.message, 'error'); }
+  },
   'fin-plan-new': () => finPlanSheet(null),
   'fin-plan': el => { const p = FIN.plans && FIN.plans.items.find(x => x.id === el.dataset.id); if (p) finPlanSheet(p); },
   'fin-sub-new': el => finSubSheet(el.dataset.id, null),

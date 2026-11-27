@@ -87,3 +87,25 @@
 .ps-evo-item:first-child { border-top: 0; padding-top: 0; }
 .ps-evo-swatch { width: 12px; height: 34px; border-radius: 6px; flex: none; border: 1px solid rgba(255, 255, 255, .15); }
 .ps-back { display: inline-flex; align-items: center; gap: 4px; margin-bottom: 10px; text-decoration: none; }
+
+/* ---------- Mensalidades e recibos (aluno/mensalidades.js) ---------- */
+.pf-line { margin: 0; font-size: 14px; color: var(--text-2); }
+.pf-bad { color: #FF8A8D; }
+.pf-num { font-variant-numeric: tabular-nums; font-weight: 700; }
+.pf-amt { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-top: 8px; }
+.pf-amt .pf-num { font-size: 18px; }
+.pf-charge.is-late { border-color: rgba(229, 56, 59, .45); }
+.pf-pay { text-decoration: none; color: inherit; display: block; }
+.pf-go { display: block; margin-top: 8px; font-size: 12.5px; font-weight: 600; color: var(--red-fg, #FF8A8D); }
+.pf-foot { margin: 14px 2px 4px; }
+.pf-receipt { display: grid; gap: 12px; }
+.pf-receipt header { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; border-bottom: 1px solid var(--line); padding-bottom: 10px; }
+.pf-receipt p { margin: 0; line-height: 1.5; }
+.pf-dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 16px; margin: 0; }
+.pf-dl dt { color: var(--muted); font-size: 12px; }
+.pf-dl dd { margin: 2px 0 0; }
+@media print {
+  body.pf-printing * { visibility: hidden !important; }
+  body.pf-printing .pf-receipt, body.pf-printing .pf-receipt * { visibility: visible !important; color: #000 !important; }
+  body.pf-printing .pf-receipt { position: absolute; left: 0; top: 0; width: 100%; background: #fff !important; border: 1px solid #999 !important; }
+}

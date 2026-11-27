@@ -348,7 +348,9 @@
       }).join('')}</ul>
     </section>` : '';
 
-    return { top: quick + msgCard, bottom: clsCard + evCard };
+    // Mensalidades (aluno/mensalidades.js): só aparece se a academia exibe no Portal; some sozinho no 501.
+    const finCard = window.TatamePortalFinanceCard ? await window.TatamePortalFinanceCard(c) : '';
+    return { top: quick + msgCard + finCard, bottom: clsCard + evCard };
   };
 
   // Caixa de mensagens internas no Portal (#/mensagens)

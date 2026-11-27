@@ -167,6 +167,29 @@ for (const [email, sid] of [['ana@tatame.local', ids[0]], ['bruno@tatame.local',
   await portalCall('POST', `/api/portal/students/${sid}/checkin`, { slot: 'c:' + demo }, cookie).catch(e => console.warn('solicitação de exemplo não criada:', e.message));
 }
 
+// ---------- financeiro de demonstração (criado pela API REAL do Financeiro; só neste servidor local, banco em memória) ----------
+// Para ver e testar o Portal (Mensalidades e recibos) e o Financeiro com dados. Nada disto existe em produção ou staging.
+{
+  const fin = (m, p, b) => api(m, '/api/fin' + p, b);
+  const plan = (await fin('POST', '/plans', { name: 'Mensal Adulto', amount_cents: 20000, period: 'mensal', due_day: 10 })).plan;
+  const planKids = (await fin('POST', '/plans', { name: 'Mensal Kids', amount_cents: 15000, period: 'mensal', due_day: 5 })).plan;
+  const cobrar = async (sid, description, due, cents) => (await fin('POST', '/charges', { student_id: sid, description, due_date: due, amount_cents: cents })).charge;
+  const pagar = (c, cents, method, at) => fin('POST', '/payments', { charge_id: c.id, amount_cents: cents, method, paid_at: at });
+  for (const [sid, pl] of [[henrique, plan], [ids[0], plan], [KIDS[0], planKids], [KIDS[1], planKids]]) await fin('POST', '/subscriptions', { student_id: sid, plan_id: pl.id, start_date: addDays(today, -75) });
+  // Henrique: um mês pago, um vencido pago pela metade, um a vencer.
+  await pagar(await cobrar(henrique, 'Mensalidade Mensal Adulto', addDays(today, -50), 20000), 20000, 'pix', addDays(today, -48));
+  await pagar(await cobrar(henrique, 'Mensalidade Mensal Adulto', addDays(today, -15), 20000), 8000, 'dinheiro', addDays(today, -10));
+  await cobrar(henrique, 'Mensalidade Mensal Adulto', addDays(today, 12), 20000);
+  // Ana: em dia, com um pagamento.
+  await pagar(await cobrar(ids[0], 'Mensalidade Mensal Adulto', addDays(today, -20), 20000), 20000, 'cartao_debito', addDays(today, -21));
+  await cobrar(ids[0], 'Mensalidade Mensal Adulto', addDays(today, 10), 20000);
+  // Teo e Luísa (responsável): Teo com mensalidade vencida; Luísa em dia.
+  await cobrar(KIDS[0], 'Mensalidade Mensal Kids', addDays(today, -6), 15000);
+  await pagar(await cobrar(KIDS[1], 'Mensalidade Mensal Kids', addDays(today, -25), 15000), 15000, 'pix', addDays(today, -26));
+  await cobrar(KIDS[1], 'Mensalidade Mensal Kids', addDays(today, 5), 15000);
+  await fin('PUT', '/portal-settings', { enabled: true });
+}
+
 const st = await api('GET', '/api/state');
 const h = st.students.find(s => s.id === henrique);
 console.log(`Henrique Madolio: faixa ${h.belt} ${h.degrees} graus · próximo: ${h.metrics.next && (h.metrics.next.to_belt || 'a definir')} · ${h.metrics.progress}% dos critérios · apto: ${h.metrics.ready ? 'sim' : 'não'}`);
@@ -193,6 +216,9 @@ Tatame LOCAL rodando (banco em memória; nada é enviado a produção ou staging
     Henrique:      henrique@tatame.local   senha: ${PORTAL_PASS}
     Ana:           ana@tatame.local        senha: ${PORTAL_PASS}
     responsável:   familia@tatame.local    senha: ${PORTAL_PASS}   (Teo e Luísa)
+
+  Financeiro (equipe) ... http://localhost:${PORT}/#financeiro   (administrador)
+  Mensalidades e recibos (Portal) ... http://localhost:${PORT}/aluno/#/mensalidades   (já ligado neste servidor)
 
   Aula de demonstração de hoje: ${hm(demoStart)}–${hm(demoEnd)} (check-in aberto agora)
 
