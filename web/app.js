@@ -141,8 +141,8 @@ async function refresh() {
 // =====================================================================
 const TABS_MAIN = [['painel', 'Painel', 'home', false], ['alunos', 'Alunos', 'users', false], ['checkin', 'Check-in', 'check', false], ['aulas', 'Agenda', 'calendar', false], ['diario', 'Diário', 'edit', false], ['tecnicas', 'Técnicas', 'book', true]];
 // Gestão (só no desktop; no celular entram pelo "Mais"). Financeiro e Inteligência são exclusivos do administrador (data-admin: o shell é desenhado antes de o perfil ser conhecido).
-const TABS_MGMT = [['estoque', 'Estoque', 'box', true], ['graduacao', 'Graduação', 'medal', true], ['comunicacao', 'Comunicação', 'send', true], ['financeiro', 'Financeiro', 'money', true, true], ['inteligencia', 'Inteligência', 'list', true, true], ['convites', 'Convites', 'users', true, true], ['ajustes', 'Ajustes', 'gear', true]];
-const MORE_ROUTES = ['tecnicas', 'estoque', 'produto', 'graduacao', 'grad-sistema', 'comunicacao', 'comunicado', 'financeiro', 'inteligencia', 'convites', 'ajustes'];
+const TABS_MGMT = [['diario-prof', 'Diário e radar', 'edit', true], ['estoque', 'Estoque', 'box', true], ['graduacao', 'Graduação', 'medal', true], ['comunicacao', 'Comunicação', 'send', true], ['financeiro', 'Financeiro', 'money', true, true], ['inteligencia', 'Inteligência', 'list', true, true], ['convites', 'Convites', 'users', true, true], ['ajustes', 'Ajustes', 'gear', true]];
+const MORE_ROUTES = ['diario-prof', 'tecnicas', 'estoque', 'produto', 'graduacao', 'grad-sistema', 'comunicacao', 'comunicado', 'financeiro', 'inteligencia', 'convites', 'ajustes'];
 const route = () => (location.hash.replace('#', '') || 'painel').split('/');
 // Alunos tem subabas (CRM, decisão D2 em docs/crm.md), cada uma com o próprio endereço: #alunos, #interessados e #acompanhamento.
 // A barra inferior do celular tem 6 itens (Painel, Alunos, Check-in, Agenda, Diário e Mais); o resto entra pelo "Mais".
@@ -193,6 +193,7 @@ function openMoreMenu() {
   const r = route()[0];
   const item = (href, ic, title, sub, active) => `<a class="more-item${active ? ' on' : ''}" href="${href}" data-act="close-sheet"><span class="more-ic">${I(ic, 20)}</span><span class="grow"><b>${title}</b><small>${sub}</small></span>${I('right', 16)}</a>`;
   sheet(`${sheetHead('Mais seções')}<div class="more-list" id="more-menu">
+    ${item('#diario-prof', 'edit', 'Diário pedagógico e radar', 'Registro das aulas e evolução dos alunos por turma', r === 'diario-prof')}
     ${item('#tecnicas', 'book', 'Técnicas', 'Currículo da academia e níveis por faixa', r === 'tecnicas')}
     ${item('#estoque', 'box', 'Produtos e estoque', 'Quimonos, faixas, saldos e entregas aos alunos', r === 'estoque' || r === 'produto')}
     ${item('#graduacao', 'medal', 'Graduação por modalidade', 'Sistemas de faixas, promoções e avaliações', r === 'graduacao' || r === 'grad-sistema')}

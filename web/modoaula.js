@@ -33,7 +33,8 @@ function maProfPanel() {
     ${mine.length ? table(mine) : `<div class="tk-card ma-empty"><b>Nenhuma aula sua hoje</b><span class="muted xs">${todays.length ? 'As aulas de hoje estão com outros professores. Você ainda pode abrir a chamada delas abaixo.' : 'Não há horário fixo hoje.'}</span></div>`}
     ${others.length ? `<div class="section-title sub"><h2>Demais aulas de hoje</h2><span class="muted xs">com outros professores</span></div>${table(others)}` : ''}
     <div class="cc-actions" style="margin-top:10px"><button class="btn ghost sm" data-act="student-new">${I('plus', 14)} Novo aluno</button>
-      <button class="btn ghost sm" data-act="lesson-new" data-date="${S.today}">${I('calendar', 14)} Aula avulsa</button></div>
+      <button class="btn ghost sm" data-act="lesson-new" data-date="${S.today}">${I('calendar', 14)} Aula avulsa</button>
+      <a class="btn ghost sm" href="#diario-prof">${I('edit', 14)} Diário e radar</a></div>
   </section>`;
 }
 async function maProfLoad() {
@@ -86,6 +87,15 @@ function maRow(v, kind, canDecide) {
   return `<tr>${who}<td class="ma-st">${why}</td><td class="ma-act"><div class="tk-actions">${canDecide ? `<button class="tk-btn secondary sm" data-act="ma-mark" data-id="${v.sid}">Marcar presença</button>` : ''}</div></td></tr>`;
 }
 
+// Diário da Aula (web/diario_prof.js, contrato window.TatameDiarioProf). O diário pertence a uma aula registrada: sem chamada aberta ainda,
+// o cabeçalho explica isso em vez de mostrar um botão que não teria aula para abrir.
+function maDiaryButton(cls, lesson) {
+  const D = window.TatameDiarioProf;
+  if (!D || typeof D.renderLessonDiaryButton !== 'function') return '<span class="tk-badge ma-slot" title="O módulo do Diário da Aula não está carregado">Diário da aula · indisponível</span>';
+  if (!lesson) return '<span class="tk-badge ma-slot" title="Confirme um check-in ou marque uma presença para abrir a chamada">Diário da aula · após abrir a chamada</span>';
+  return D.renderLessonDiaryButton({ id: lesson.id, class_id: cls.id, name: cls.name }) || '';
+}
+
 VIEWS.aula = cid => {
   const date = route()[2] && /^\d{4}-\d{2}-\d{2}$/.test(route()[2]) ? route()[2] : maToday();
   if (MA.key !== cid + '|' + date) { MA.data = null; maLoad(cid, date); }
@@ -112,7 +122,7 @@ VIEWS.aula = cid => {
         <span class="tk-badge ${done ? 'used' : 'pending'}">${done ? 'Chamada concluída' : 'Chamada pendente'}</span></div>
       <div class="ma-head-bar">
         <span class="muted xs"><b class="num">${ok.length}</b> presença${ok.length === 1 ? '' : 's'} oficial${ok.length === 1 ? '' : 'is'} · <b class="num">${pend.length}</b> check-in${pend.length === 1 ? '' : 's'} aguardando</span>
-        <div class="ma-ext" id="ma-ext" data-slot="aula-header" aria-label="Ações da aula">${ext || '<span class="tk-badge ma-slot" title="Em breve: o Diário da Aula aparece aqui">Diário da aula · em breve</span>'}
+        <div class="ma-ext" id="ma-ext" data-slot="aula-header" aria-label="Ações da aula">${ext}${maDiaryButton(cls, lesson)}
           <button class="tk-btn ghost sm" data-act="ma-full">Chamada completa</button></div></div>
       ${future ? '<p class="muted xs" style="margin:8px 0 0">Aula futura: presença só no dia da aula.</p>' : ''}
       ${checkinOn ? '' : '<p class="muted xs" style="margin:8px 0 0">O check-in pelo portal não está habilitado nesta academia: marque a presença manualmente.</p>'}

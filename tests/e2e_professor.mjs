@@ -97,6 +97,8 @@ const FORBIDDEN_UI = /inadimplent|Abrir Financeiro|R\$|Emitir convite|Gestão de
     assert.match(await txt(page, '.ma-head'), /Chamada pendente/); assert.match(await txt(page, '.ma-head'), /A presença oficial só existe depois da sua confirmação/);
     assert.equal(await page.locator('[data-act=ma-confirm-all]').textContent().then(t => /\(2\)/.test(t)), true);
     assert.equal(await page.locator('#ma-ext[data-slot=aula-header]').count(), 1, 'ponto de extensão do cabeçalho ausente');
+    assert.match(await txt(page, '#ma-ext'), /Diário da aula · após abrir a chamada/, 'sem chamada aberta ainda, o Diário explica que depende da aula registrada');
+    assert.equal(await page.locator('#ma-ext [data-dp-open]').count(), 0);
     assert.deepEqual(att(), [], 'check-in pendente não pode gerar presença');
     assert.ok(await noHScroll(page)); await shot(page, 'prof-modo-aula-360');
   });
@@ -142,12 +144,46 @@ const FORBIDDEN_UI = /inadimplent|Abrir Financeiro|R\$|Emitir convite|Gestão de
   await step('"Chamada completa" abre a tela de chamada que já existe (técnicas e observações)', async () => {
     await p.click('[data-act=ma-full]'); await p.waitForSelector('#lesson-screen'); await p.evaluate(() => ACT['lesson-close']());
   });
+  await step('Diário da Aula (Gemini): com a chamada aberta, o botão do contrato TatameDiarioProf aparece no cabeçalho e abre o diário desta aula', async () => {
+    const LID = one('SELECT id FROM lessons WHERE class_id = ? AND date = ?', NOITE, TODAY).id;
+    await p.goto('https://tatame.test/#painel'); await p.waitForSelector('.ma-home'); await p.goto(`https://tatame.test/#aula/${NOITE}`); await p.waitForSelector('#ma-ext [data-dp-open]');
+    assert.equal(await p.getAttribute('#ma-ext [data-dp-open]', 'data-dp-open'), LID, 'o botão do diário precisa apontar para a aula desta chamada');
+    assert.equal(await p.getAttribute('#ma-ext [data-dp-open]', 'data-dp-class'), NOITE);
+    await p.click('#ma-ext [data-dp-open]'); await p.waitForSelector('[aria-label="Diário pedagógico da aula"]');
+    await shot(p, 'prof-diario-modal-1280');
+    await p.click('[data-dp-close]'); await p.waitForSelector('[aria-label="Diário pedagógico da aula"]', { state: 'detached' });
+  });
+  await step('navegação: "Diário e radar" acessível ao professor (sidebar e Painel); Financeiro, Inteligência e Convites continuam ocultos', async () => {
+    assert.equal(await p.locator('.side a[href="#diario-prof"]:visible').count(), 1, 'Diário e radar ausente na barra lateral');
+    for (const h of ['#financeiro', '#inteligencia', '#convites']) assert.equal(await p.locator(`.side a[href="${h}"]:visible`).count(), 0, h + ' visível para o professor');
+    await p.goto('https://tatame.test/#painel'); await p.waitForSelector('.ma-home');
+    await p.click('.ma-home a[href="#diario-prof"]'); await p.waitForFunction(() => location.hash === '#diario-prof');
+    await p.waitForSelector('[data-act=dp-tab][data-id=radar]'); await p.click('[data-act=dp-tab][data-id=radar]'); await p.waitForTimeout(600);
+    assert.ok(await noHScroll(p)); await shot(p, 'prof-diario-radar-1280');
+  });
+  await ctx.close(); }
+
+// ================= 360px: Diário e radar pelo menu "Mais" =================
+{ const calls = []; const { ctx, page } = await ctxFor(360, prof, calls);
+  await step('professor (360px): "Diário pedagógico e radar" no menu Mais; Financeiro, Inteligência e Convites fora do menu', async () => {
+    await page.goto('https://tatame.test/'); await page.waitForSelector('.ma-home');
+    await page.click('[data-act=more-menu]');
+    await page.waitForSelector('#sheet a[href="#diario-prof"]');
+    const sh = await txt(page, '#sheet'); assert.ok(!/Financeiro|Dashboard gerencial|Gestão de convites/.test(sh), 'item exclusivo do administrador no menu do professor');
+    await page.click('#sheet a[href="#diario-prof"]'); await page.waitForFunction(() => location.hash === '#diario-prof'); await page.waitForTimeout(600);
+    assert.ok(await noHScroll(page)); await shot(page, 'prof-diario-360');
+    assert.deepEqual(calls.filter(p => /^\/api\/(fin|intelligence|admin\/invites)/.test(p)), []);
+  });
   await ctx.close(); }
 
 // ================= administrador: Painel continua o do administrador =================
 { const { ctx, page } = await ctxFor(1280, adm);
   await step('administrador: Painel continua com o Centro de comando (sem "Minhas aulas hoje")', async () => {
     await page.goto('https://tatame.test/'); await page.waitForSelector('.cc-grid'); assert.equal(await page.locator('.ma-home').count(), 0);
+  });
+  await step('administrador: "Diário e radar" também acessível, ao lado de Financeiro, Inteligência e Convites', async () => {
+    for (const h of ['#diario-prof', '#financeiro', '#inteligencia', '#convites']) assert.equal(await page.locator(`.side a[href="${h}"]:visible`).count(), 1, h + ' ausente para o administrador');
+    await page.click('.side a[href="#diario-prof"]'); await page.waitForSelector('[data-act=dp-tab][data-id=radar]'); await shot(page, 'admin-diario-1280');
   });
   await ctx.close(); }
 
