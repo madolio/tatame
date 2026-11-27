@@ -120,6 +120,10 @@ for (const [tab, title, viaMore] of [['painel', 'Academia Exemplo BJJ', false], 
     const nav = await page.locator('.nav').boundingBox();
     assert.ok(nav && Math.round(nav.y + nav.height) === 844 && nav.width === 390, 'barra inferior fora do lugar: ' + JSON.stringify(nav));
     await headerOk(tab);
+    if (tab === 'painel') {   // o nome da aula de hoje não pode passar da coluna (palavra longa sem quebra era cortada no celular)
+      const w = await page.evaluate(() => { const h = document.querySelector('.today h2'); return h ? [h.scrollWidth, h.clientWidth] : null; });
+      if (w) assert.ok(w[0] <= w[1] + 1, 'título da aula de hoje estoura a coluna: ' + w);
+    }
     if (tab === 'ajustes') {   // atalhos de Estoque e Graduação: cartões, não links sublinhados
       const deco = await page.$$eval('#main a.card', as => as.map(a => getComputedStyle(a).textDecorationLine + '|' + getComputedStyle(a.querySelector('b') || a).textDecorationLine));
       assert.ok(deco.length >= 2 && deco.every(d => !/underline/.test(d)), 'atalho em Ajustes sublinhado: ' + deco);
