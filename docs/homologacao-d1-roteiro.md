@@ -78,7 +78,7 @@ $env:TATAME_EVIDENCE_DIR = 'C:\TatameEvidence'        # pasta fora do repositór
 node tools\db.mjs identify --env restore-test         # [LEITURA] esperado: nome tatame-restore-test, UUID 1f76de57…, "diferente da produção"
 node tools\db.mjs check --env restore-test            # [LEITURA] esperado: schema atual, quick_check ok, 0 FK. Anote até que migração ele já está
 node tools\db.mjs timetravel-info --env restore-test  # [LEITURA] esperado: um bookmark. Anote: é o ponto de volta
-node tools\db.mjs migrate --env restore-test --dry-run   # [LEITURA] esperado: lista de pendentes (000..015 se o banco estiver vazio)
+node tools\db.mjs migrate --env restore-test --dry-run   # [LEITURA] esperado: lista de pendentes (000..016 se o banco estiver vazio)
 ```
 
 **Interrompe** se: o UUID/nome não bater, o `check` apontar `quick_check` ou FK com problema, ou o banco tiver equipe cadastrada que
@@ -87,8 +87,8 @@ você queira preservar (o primeiro acesso da F3.5 exige banco sem equipe).
 ### F2. Banco descartável (autorização B)
 
 ```powershell
-node tools\db.mjs migrate --env restore-test          # [ALTERA REMOTO: restore-test] aplica 000..015 pendentes; guarda o bookmark ANTES; verifica antes e depois
-node tools\db.mjs check --env restore-test            # [LEITURA] esperado: cadeia 000..015, schema = esperado (5f1f3945f8a0a1d5…), integridade ok
+node tools\db.mjs migrate --env restore-test          # [ALTERA REMOTO: restore-test] aplica 000..016 pendentes; guarda o bookmark ANTES; verifica antes e depois
+node tools\db.mjs check --env restore-test            # [LEITURA] esperado: cadeia 000..016, schema = esperado (5f57ef75…), integridade ok
 ```
 
 Smoke tests. Cada um é um comando separado:
@@ -197,11 +197,14 @@ Só com F3.5 aprovada. Em `https://tatame-homolog.pages.dev`, com a academia cri
 Não toca `tatame-db` (produção), `tatame-staging` nem `tatame-preview`; não usa `--remote` fora do wrapper; não configura segredo; não envia
 mensagem externa; não cria domínio; não faz push; não restaura backup com dados reais.
 
-## 8. Atualização: a cadeia passou a ter a migração 016 (Gestão de Convites)
+## 8. Atualização: a cadeia passou a ter a migração 016 (Gestão de Convites) — APLICADA em 27/11/2026
 
 O código da branch `feat/admin-evolution` inclui `db/migrations/016_convites_acesso.sql` (tabela `access_invites`, aditiva, com reversão). O banco
-`tatame-restore-test` foi migrado só até a **015** na F2 (schema `5f1f3945f8a0a1d5…`, igual ao esperado daquela cadeia). Com a 016 o schema esperado muda
-(`node tools/homologacao-preflight.mjs` mostra o valor novo). O ambiente publicado `tatame-homolog` continua com o commit `7fb4b25` e **não foi alterado**.
+`tatame-restore-test` foi migrado até a 015 na F2 (schema `5f1f3945f8a0a1d5…`) e, em **27/11/2026**, recebeu a **016**: registro 000–016 completo, sem
+pendentes; `integrity_check` ok e 0 violações de FK; schema `5f57ef75…` (o esperado da cadeia 000..016); dados preservados (equipe 1, 36 alunos,
+1 cobrança, 1 pagamento, 130 presenças). Bookmark de volta: `00000011-00000000-00005130-0a463e8057d777fb9e715e7ebc1cb6a6`.
+O ambiente publicado `tatame-homolog` passou a servir o commit `fe72984` (deployment `0173b7bf`, PWA `tatame-pwa-27`), com o binding no D1 certo.
+Evidências: `C:\TatameEvidence\sprints-1-2-homologacao-2026-11-27.json` (na máquina que executou).
 
-Para homologar a Gestão de Convites em D1 real, seria preciso, com autorização própria (fase B): `node tools\db.mjs migrate --env restore-test` (aplica só a 016) e `check`.
-Sem isso, as rotas `/api/admin/invites` respondem 501 nesse banco. Nada disso foi executado.
+Executado com autorização própria (fase B): `node tools\db.mjs migrate --env restore-test` (aplicou só a 016) e `check`. As rotas `/api/admin/invites`
+passam a responder nesse banco (sem sessão: 401; rota pública de convite sem token: 404). Produção (`tatame-db`) e staging não foram tocados.
