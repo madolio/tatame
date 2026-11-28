@@ -1300,17 +1300,39 @@ async function portalHome(db, sid) {
 // Diário de Aulas no Portal. A autorização está na consulta: registro publicado E presença deste aluno naquela aula. Não existe
 // matrícula em turma no modelo, então a presença é a única prova de que o aluno participou. Projeção fechada: nunca lessons.title
 // (tema interno), lessons.notes, ids da equipe, presentes ou rascunhos.
+// Sanitiza orientações do diário para o Portal: preserva observações gerais da turma e eventual nota individual
+// do PRÓPRIO aluno (`[Aluno: Nome] ...`), mas descarta no servidor qualquer anotação direcionada a outro aluno.
+const normPortalName = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
+function sanitizePortalGuidance(guidance, studentName) {
+  if (!guidance) return null;
+  const meNorm = normPortalName(studentName);
+  const kept = [];
+  for (const line of String(guidance).split(/\r?\n/)) {
+    const m = line.match(/^\s*\[Aluno:\s*(.+?)\]\s*(.*)$/i);
+    if (!m) { kept.push(line); continue; }
+    if (meNorm && normPortalName(m[1]) === meNorm) {
+      const note = m[2].trim();
+      if (note) kept.push(`[Nota individual] ${note}`);
+    }
+  }
+  const out = kept.join('\n').trim();
+  return out || null;
+}
 async function portalJournal(db, sid, { from, to, lessonId } = {}) {
   const where = lessonId ? 'l.id = ?' : 'l.date BETWEEN ? AND ?', args = lessonId ? [lessonId] : [from, to];
-  const rows = await all(db, `SELECT l.id, l.date, l.start_time, l.end_time, l.modality, c.name class_name, s.name instructor, j.content, j.objective, j.guidance, j.movements, j.published_at
-    FROM lesson_journal j JOIN lessons l ON l.id = j.lesson_id JOIN attendance a ON a.lesson_id = l.id AND a.student_id = ?
-    LEFT JOIN classes c ON c.id = l.class_id LEFT JOIN staff s ON s.id = l.instructor_id
-    WHERE j.published = 1 AND ${where} ORDER BY l.date DESC, l.start_time DESC LIMIT 400`, sid, ...args);
+  const [stu, rows] = await Promise.all([
+    first(db, 'SELECT name FROM students WHERE id = ?', sid),
+    all(db, `SELECT l.id, l.date, l.start_time, l.end_time, l.modality, c.name class_name, s.name instructor, j.content, j.objective, j.guidance, j.movements, j.published_at
+      FROM lesson_journal j JOIN lessons l ON l.id = j.lesson_id JOIN attendance a ON a.lesson_id = l.id AND a.student_id = ?
+      LEFT JOIN classes c ON c.id = l.class_id LEFT JOIN staff s ON s.id = l.instructor_id
+      WHERE j.published = 1 AND ${where} ORDER BY l.date DESC, l.start_time DESC LIMIT 400`, sid, ...args)
+  ]);
   if (!rows.length) return [];
+  const stuName = stu ? stu.name : '';
   const techs = await all(db, `SELECT jt.lesson_id, t.name, t.category FROM lesson_journal_techniques jt JOIN techniques t ON t.id = jt.technique_id
     WHERE jt.lesson_id IN (SELECT value FROM json_each(?)) ORDER BY t.category, t.name`, JSON.stringify(rows.map(r => r.id)));
   return rows.map(r => ({ lesson_id: r.id, date: r.date, start_time: r.start_time, end_time: r.end_time, modality: r.modality ?? null, name: r.class_name || 'Aula avulsa',
-    instructor: r.instructor ?? null, content: r.content, objective: r.objective ?? null, guidance: r.guidance ?? null, movements: JSON.parse(r.movements || '[]'),
+    instructor: r.instructor ?? null, content: r.content, objective: r.objective ?? null, guidance: sanitizePortalGuidance(r.guidance, stuName), movements: JSON.parse(r.movements || '[]'),
     techniques: techs.filter(t => t.lesson_id === r.id).map(t => ({ name: t.name, category: t.category })), published_at: r.published_at }));
 }
 // Validação do corpo do diário (equipe). Campos fora da lista = 400.
@@ -1408,11 +1430,14 @@ async function portalCategoryEligibility(db, ev, cat, stu) {
 
 async function portalEventsView(db, sid) {
   const today = todayStr();
-  const [stu, pubEvents, myRegs, myResults] = await Promise.all([
+  const [stu, pubEvents, closedEvents, myRegs, myResults] = await Promise.all([
     first(db, 'SELECT id, status, belt, degrees, birth_date, sex, weight_kg FROM students WHERE id = ?', sid),
     all(db, `SELECT e.id, e.name, e.kind, e.description, e.modality, e.location, e.event_date, e.start_time, e.end_time, e.max_participants, e.status, r.name responsible
       FROM events e LEFT JOIN staff r ON r.id = e.responsible_id
       WHERE e.status = 'published' ORDER BY e.event_date ASC, e.start_time ASC`),
+    all(db, `SELECT e.id, e.name, e.kind, e.description, e.modality, e.location, e.event_date, e.start_time, e.end_time, e.status, r.name responsible
+      FROM events e LEFT JOIN staff r ON r.id = e.responsible_id
+      WHERE e.status = 'closed' ORDER BY e.event_date DESC, e.start_time DESC LIMIT 30`),
     all(db, `SELECT r.id, r.event_id, r.category_id, r.status, r.waitlist_pos, r.checked_in, r.registered_at, r.cancelled_at,
       e.name event_name, e.kind event_kind, e.modality event_modality, e.location event_location, e.event_date, e.start_time, e.end_time, e.status event_status,
       c.name category_name, res.id result_id, res.placement result_placement, res.outcome result_outcome
@@ -1505,6 +1530,18 @@ async function portalEventsView(db, sid) {
       checked_in: myRegs.filter(r => r.checked_in === 1).length
     },
     events: eventsOut,
+    past_events: closedEvents.map(e => {
+      const mine = activeRegByEv.get(e.id) || null;
+      return {
+        id: e.id, name: e.name, kind: e.kind, description: e.description ?? null, modality: e.modality, location: e.location ?? null,
+        event_date: e.event_date, start_time: e.start_time, end_time: e.end_time ?? null, responsible: e.responsible ?? null, status: e.status,
+        my_registration: mine ? {
+          id: mine.id, category_id: mine.category_id, category_name: mine.category_name ?? null,
+          status: mine.status, checked_in: !!mine.checked_in,
+          result: mine.result_id ? { outcome: mine.result_outcome, placement: mine.result_placement } : null
+        } : null
+      };
+    }),
     registrations: myRegs.map(r => ({
       id: r.id, event_id: r.event_id, event_name: r.event_name, event_kind: r.event_kind, event_modality: r.event_modality,
       event_location: r.event_location ?? null, event_date: r.event_date, start_time: r.start_time, end_time: r.end_time ?? null,
@@ -1523,8 +1560,12 @@ async function portalEventsView(db, sid) {
 }
 
 async function portalEvolutionView(db, sid) {
-  const hasGrad = !!(await first(db, "SELECT 1 x FROM sqlite_master WHERE type = 'table' AND name = 'grad_enrollments'"));
-  if (!hasGrad) return { trajectories: [], records: [], evaluations: [] };
+  const [attRow, hasGradRow] = await Promise.all([
+    first(db, 'SELECT count(*) n FROM attendance WHERE student_id = ?', sid),
+    first(db, "SELECT 1 x FROM sqlite_master WHERE type = 'table' AND name = 'grad_enrollments'")
+  ]);
+  const official_attendances = attRow ? Number(attRow.n) || 0 : 0;
+  if (!hasGradRow) return { official_attendances, trajectories: [], records: [], evaluations: [] };
   const [enrs, recs, evals] = await Promise.all([
     all(db, `SELECT e.id, e.degree, e.since, g.modality, g.name system_name, l.name level_name, l.color, l.color2, l.degrees max_degrees
       FROM grad_enrollments e JOIN grad_systems g ON g.id = e.system_id JOIN grad_levels l ON l.id = e.level_id
@@ -1538,6 +1579,7 @@ async function portalEvolutionView(db, sid) {
       ORDER BY coalesce(v.date, v.scheduled_for) DESC, v.created_at DESC LIMIT 40`, sid)
   ]);
   return {
+    official_attendances,
     trajectories: enrs.map(e => ({ modality: e.modality, system: e.system_name, level: e.level_name, degree: e.degree, max_degrees: e.max_degrees, color: e.color, color2: e.color2, since: e.since })),
     records: recs.map(r => ({ date: r.effective_date, kind: r.kind, modality: r.modality, system: r.system_name, level: r.to_label, degree: r.to_degree })),
     evaluations: evals.map(v => ({ date: v.date || v.scheduled_for, status: v.status, modality: v.modality, system: v.system_name, level: v.level_label, degree: v.degree, result: v.result }))
