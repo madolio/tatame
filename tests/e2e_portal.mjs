@@ -171,10 +171,10 @@ await step('agenda: semana atual (segunda a domingo), 7 dias por consulta, hoje 
   const [f, t] = agendaCalls.at(-1).split('|'); assert.equal(f, MONDAY); assert.equal(dn(t) - dn(f), 6);
   assert.ok(await noHScroll(page)); await shot(page, 'p6-agenda-390');
 });
-await step('agenda: semana passada mostra a aula realizada com "Você foi"; tema interno não aparece', async () => {
+await step('agenda: semana passada mostra a aula realizada com "Presença oficial"; tema interno não aparece', async () => {
   await page.click('[data-act=week][data-d="-1"]'); await page.waitForFunction(() => document.querySelector('.week-label')?.textContent.includes('Semana passada'));
   const slot = page.locator('.slot.mine'); assert.equal(await slot.count(), 1);
-  assert.match(await slot.textContent(), /07:00.*Fundamentos.*Você foi.*Realizada/s);
+  assert.match(await slot.textContent(), /07:00.*Fundamentos.*Presença oficial.*Realizada/s);
   assert.match(await page.textContent('.week-sum'), /você esteve em 1/);
   assert.ok(!/TEMA-INTERNO/.test(await bodyText())); await shot(page, 'p6-agenda-passada');
 });

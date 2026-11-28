@@ -101,3 +101,7 @@ button.cal-d.sel { background: rgba(60,192,142,.34); color: #fff; box-shadow: in
   font-size: 12px; font-weight: 600; font-stretch: 85%; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: background .15s, border-color .15s, color .15s; }
 .kq-btn:hover { background: var(--surface-3); border-color: rgba(229,56,59,.45); color: var(--text); }
 @media (max-width: 340px) { .kid-quick { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* Design System (Sprint 3): o portal passou a usar Plus Jakarta Sans. Exceção funcional: os rótulos da barra inferior do celular continuam
+   na Archivo condensada (eixo wdth), a única forma de caber 7 ou 8 abas em 320–390px sem cortar texto. Plus Jakarta não tem eixo de largura. */
+@media (max-width: 899px) { .nav a span { font-family: 'Archivo', var(--font); } }

@@ -130,7 +130,7 @@ assert(again.status === 409 && again.n === 1, 'segunda confirmação: 409 e uma 
 
 // ================= de volta ao aluno: a tela se atualiza sozinha =================
 await hp.waitForSelector('.ci-hero.is-confirmed', { timeout: 25000 });
-assert((await hp.locator('.ci-status.good').innerText()).includes('Presença confirmada'), 'aluno: "Presença confirmada" aparece sem recarregar (atualização a cada 15 s)');
+assert((await hp.locator('.ci-status.good').innerText()).includes('Presença oficial confirmada'), 'aluno: "Presença oficial confirmada" aparece sem recarregar (atualização a cada 15 s)');
 assert(await hp.locator('.ci-hist .pill.good').count() >= 1, 'histórico: solicitação confirmada');
 await shot(hp, '07-aluno-celular-confirmada');
 await shot(hp, '08-aluno-celular-pagina-inteira', true);

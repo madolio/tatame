@@ -104,11 +104,21 @@
     if (s.open) return 'open';
     return s.phase === 'em_breve' ? 'soon' : 'ended';
   }
-  async function homeCheckinBlock(c) {
-    if (!VIEWS.checkin) return '';
-    let d;
-    try { d = await c.api('GET', `/api/portal/students/${encodeURIComponent(c.student.id)}/checkin`); }
-    catch (err) { if (err.status === 401) throw err; return ''; }
+  // Check-in de hoje (GET .../checkin), buscado UMA vez e usado pelo cartão de check-in, pela Rotina da Semana e pela Agenda.
+  // Sem o módulo (501) ou com erro: null, e as telas seguem sem o estado de check-in. 401 continua encerrando a sessão.
+  async function fetchCheckin(c) {
+    if (!VIEWS.checkin) return null;
+    try { return await c.api('GET', `/api/portal/students/${encodeURIComponent(c.student.id)}/checkin`); }
+    catch (err) { if (err.status === 401) throw err; return null; }
+  }
+  // Estado de check-in de UMA aula de hoje (mesmo horário e nome da grade). Presença oficial = attended (chamada) ou confirmação.
+  const ciSlotFor = (ci, l) => ci && Array.isArray(ci.slots) ? ci.slots.find(s => s.start_time === l.start_time && s.name === l.name) || null : null;
+  const CI_TAG = {
+    open: ['ci-avail', 'Disponível para check-in'], 'rejected-open': ['ci-avail', 'Disponível para check-in'],
+    pending: ['ci-wait', 'Check-in solicitado · aguardando confirmação do professor'],
+    confirmed: ['ci-ok', 'Presença oficial confirmada'], rejected: ['ci-bad', 'Check-in recusado pelo professor']
+  };
+  function homeCheckinBlock(c, d) {
     if (stale(c) || !d || !Array.isArray(d.slots) || !d.slots.length) return '';
     const by = (k, f = () => true) => d.slots.find(s => ciStateOf(s) === k && f(s));
     const slot = by('pending') || by('confirmed', s => s.open) || by('rejected-open') || by('open') || by('soon')
@@ -120,7 +130,7 @@
       open: ['is-open', 'Check-in aberto agora', 'Fazer check-in', true, 'Chegou na academia? Avise o professor em um toque.'],
       'rejected-open': ['is-open', 'Check-in disponível', 'Abrir check-in', true, 'A solicitação anterior foi recusada; você pode conferir ou pedir de novo.'],
       pending: ['is-wait', 'Aguardando confirmação', 'Ver status', false, 'Pedido enviado. O professor confirma a presença na aula.'],
-      confirmed: ['is-good', 'Presença confirmada hoje', 'Ver check-in', false, 'Sua presença nesta aula já está registrada. Bom treino!'],
+      confirmed: ['is-good', 'Presença oficial confirmada hoje', 'Ver check-in', false, 'O professor confirmou: esta aula já conta na sua frequência. Bom treino!'],
       soon: ['is-soon', `Check-in abre às ${esc(slot.opens_at)}`, 'Ir para check-in', false, `Dá para avisar a partir de ${d.window_before_min} min antes da aula.`]
     }[st];
     if (!cfg) return '';
@@ -137,20 +147,75 @@
       <p class="hint home-ci-note">${note}</p></section>`;
   }
 
+  // ---------- Rotina da Semana (Sprint 3 · Aluno Completo, parte 1) ----------
+  // Só leitura do que a API do portal já entrega para ESTE aluno: próxima aula, grade da semana (agenda), presenças oficiais
+  // (attendance = chamada confirmada pela equipe) e o check-in de hoje. Check-in pedido NÃO conta como presença.
+  const MONTH = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+  const soft = p => p.catch(e => { if (e.status === 401) throw e; return null; });
+  function routineBlock(c, d, ci, wk, mo) {
+    const today = d.today, mon = mondayOf(today), sun = addDays(mon, 6);
+    const nx = d.next_lessons[0] || null;
+    let state = '';
+    if (nx && nx.date === today) {
+      const sl = ciSlotFor(ci, nx), st = sl ? ciStateOf(sl) : null;
+      if (st && CI_TAG[st]) state = `<span class="rt-state ${CI_TAG[st][0]}">${CI_TAG[st][1]}</span>`;
+      else if (st === 'soon') state = `<span class="rt-state ci-soon">Check-in abre às ${esc(sl.opens_at)}</span>`;
+    } else if (nx && VIEWS.checkin) state = '<span class="rt-state ci-soon">Check-in abre 30 min antes, no dia</span>';
+    const next = nx ? `<div class="rt-next">
+        <div class="date-chip${nx.date === today ? ' now' : ''}"><b>${dparts(nx.date).day}</b><span>${WDS[dparts(nx.date).wd]}</span></div>
+        <div class="grow"><div class="eyebrow">Próxima aula · ${relDay(nx.date, today)}</div>
+          <div class="l-top"><b>${esc(nx.name)}</b><span class="time">${esc(nx.start_time)}–${esc(nx.end_time)}</span></div>
+          ${lessonMeta(nx) ? `<div class="l-meta">${lessonMeta(nx)}</div>` : ''}${state}</div></div>`
+      : '<div class="rt-next rt-none"><div class="grow"><div class="eyebrow">Próxima aula</div><b>Nenhuma aula prevista nas próximas duas semanas.</b></div></div>';
+    const items = wk && Array.isArray(wk.items) ? wk.items : null;
+    const weekClasses = items ? items.filter(i => i.status !== 'cancelada').length : null;
+    const weekOfficial = items ? items.filter(i => i.attended).length : null;
+    const monthOfficial = mo && Array.isArray(mo.items) ? mo.items.length : null;
+    const n = v => v == null ? '–' : v;
+    const stat = (v, l) => `<div class="rt-stat"><b>${n(v)}</b><span>${l}</span></div>`;
+    const act = (href, label, sub, primary) => `<a class="rt-act${primary ? ' primary' : ''}" href="${href}"><b>${label}</b><small>${sub}</small></a>`;
+    const ciSub = !ci || !Array.isArray(ci.slots) || !ci.slots.length ? 'Sem aula hoje' : ci.slots.some(s => ['open', 'rejected-open'].includes(ciStateOf(s))) ? 'Aberto agora'
+      : ci.slots.some(s => ciStateOf(s) === 'pending') ? 'Aguardando professor' : 'Ver aulas de hoje';
+    return `<section class="card rt" aria-label="Rotina da semana">
+        <div class="sec-head"><h2>Rotina da semana</h2><span class="rt-range">${dshort(mon)} – ${dshort(sun)}</span></div>
+        ${next}
+        <div class="rt-stats">${stat(weekClasses, 'aulas na grade da semana')}${stat(weekOfficial, 'presenças oficiais na semana')}${stat(monthOfficial, `presenças oficiais em ${MONTH[dparts(today).mon]}`)}</div>
+        <nav class="rt-acts" aria-label="Atalhos da rotina">
+          ${VIEWS.checkin ? act('#/checkin', 'Fazer check-in', ciSub, ci && ci.slots && ci.slots.some(s => ['open', 'rejected-open'].includes(ciStateOf(s)))) : ''}
+          ${act('#/agenda', 'Ver agenda', 'Semana e presenças', false)}
+          ${VIEWS.mensalidades ? act('#/mensalidades', 'Mensalidades', 'Situação e recibos', false) : ''}
+        </nav>
+        <p class="hint rt-note">Check-in é um aviso de que você chegou. A presença só vale oficialmente depois que o professor confirma.</p>
+      </section>`;
+  }
+  // Espaço reservado para o módulo de Evolução/Graduação e Eventos (construído à parte). Contrato: o módulo define
+  // window.TatamePortalSlots = { evolucao: async c => html }; sem ele (ou com erro), o espaço fica vazio e oculto.
+  async function evolutionSlot(c) {
+    const f = window.TatamePortalSlots && typeof window.TatamePortalSlots.evolucao === 'function' ? window.TatamePortalSlots.evolucao : null;
+    let html = '';
+    if (f) { try { html = await f(c) || ''; } catch (e) { if (e && e.status === 401) throw e; html = ''; } }
+    return `<section class="pt-slot" id="pt-slot-evolucao" data-slot="evolucao-eventos" aria-label="Evolução e eventos"${html ? '' : ' hidden'}>${html}</section>`;
+  }
+
   async function homeView(c) {
-    const [d, nb, ci, extra] = await Promise.all([
-      c.api('GET', `/api/portal/students/${encodeURIComponent(c.student.id)}`),
+    const sid = encodeURIComponent(c.student.id), t0 = todaySP(), mon0 = mondayOf(t0);
+    const [d, nb, ciData, extra, wk, mo, slot] = await Promise.all([
+      c.api('GET', `/api/portal/students/${sid}`),
       noticesBlock(c),
-      homeCheckinBlock(c),
-      window.TatamePortalHomeBlocks ? window.TatamePortalHomeBlocks(c) : Promise.resolve({ top: '', bottom: '' })
+      fetchCheckin(c),
+      window.TatamePortalHomeBlocks ? window.TatamePortalHomeBlocks(c) : Promise.resolve({ top: '', bottom: '' }),
+      soft(c.api('GET', `/api/portal/students/${sid}/agenda?from=${mon0}&to=${addDays(mon0, 6)}`)),
+      soft(c.api('GET', `/api/portal/students/${sid}/attendance?from=${t0.slice(0, 8)}01&to=${t0}`)),
+      evolutionSlot(c)
     ]);
     if (stale(c)) return null;
+    const ci = homeCheckinBlock(c, ciData), rt = routineBlock(c, d, ciData, wk, mo);
     const s = d.student, a = d.attendance, p = d.progress, today = d.today, nx = nextLabel(p.next);
     const lessons = d.next_lessons.map(l => `<li class="lesson">
         <div class="date-chip${l.date === today ? ' now' : ''}"><b>${dparts(l.date).day}</b><span>${WDS[dparts(l.date).wd]}</span></div>
         <div class="grow"><div class="l-top"><b>${esc(l.name)}</b><span class="time">${esc(l.start_time)}–${esc(l.end_time)}</span></div>
           <div class="l-meta">${relDay(l.date, today)}${lessonMeta(l) ? ' · ' + lessonMeta(l) : ''}</div></div></li>`).join('');
-    return ci + (extra && extra.top ? extra.top : '') + nb + `<section class="card hero">
+    return rt + ci + slot + (extra && extra.top ? extra.top : '') + nb + `<section class="card hero">
         <div class="hero-row"><div><div class="eyebrow">Graduação atual</div><h2 class="hero-title">${esc(beltName(s.belt, s.degrees))}</h2></div>
           ${s.status === 'trancado' ? '<span class="pill warn">Matrícula trancada</span>' : ''}</div>
         ${beltBar(s.belt, s.degrees)}
@@ -205,11 +270,16 @@
       return `<section class="day${isToday ? ' today' : ''}${past ? ' past' : ''}" id="day-${day}" aria-label="${WD[dparts(day).wd]}, ${dshort(day)}">
         <header class="day-head"><span class="day-wd">${isToday ? 'Hoje' : WD[dparts(day).wd]}</span><span class="day-dt">${dshort(day)}</span></header>
         ${list.length ? `<ul class="slots">${list.map(l => { const [lab, cls] = STATE[l.status] || [l.status, ''];
-            const canCi = isToday && l.status === 'prevista' && !l.attended && !!VIEWS.checkin;
+            const sl = isToday && !l.attended && l.status !== 'cancelada' ? ciSlotFor(d.ci, l) : null, cst = sl ? ciStateOf(sl) : null;
+            const canCi = isToday && l.status === 'prevista' && !l.attended && !!VIEWS.checkin && (!d.ci || !cst || ['open', 'rejected-open'].includes(cst));
+            const ciTag = l.attended ? '<span class="pill good ci-ok">Presença oficial</span>'
+              : cst === 'pending' ? '<span class="pill warn ci-wait">Check-in solicitado · aguardando professor</span>'
+              : cst === 'rejected' ? '<span class="pill red ci-bad">Check-in recusado</span>'
+              : cst === 'soon' ? `<span class="pill ci-soon">Check-in às ${esc(sl.opens_at)}</span>` : '';
             return `<li class="slot ${cls}${l.attended ? ' mine' : ''}">
             <span class="slot-time">${esc(l.start_time)}<small>${esc(l.end_time)}</small></span>
             <div class="grow"><b>${esc(l.name)}</b><div class="l-meta">${lessonMeta(l)}</div></div>
-            <div class="slot-tags">${l.attended ? '<span class="pill good">Você foi</span>' : ''}<span class="pill ${cls}">${l.status === 'cancelada' && l.cancel_kind === 'holiday' ? 'Feriado' : lab}</span>${canCi ? '<a class="slot-ci" href="#/checkin">Check-in →</a>' : ''}</div></li>`; }).join('')}</ul>`
+            <div class="slot-tags">${ciTag}<span class="pill ${cls}">${l.status === 'cancelada' && l.cancel_kind === 'holiday' ? 'Feriado' : lab}</span>${canCi ? '<a class="slot-ci" href="#/checkin">Disponível para check-in →</a>' : ''}</div></li>`; }).join('')}</ul>`
           : `<div class="day-empty">${S.agFilter === 'all' ? 'Sem aulas' : 'Nenhuma aula neste filtro'}</div>`}</section>`;
     }).join('');
     return `<div class="ps-ag-bar"><a class="btn ghost sm" href="#/turmas">Turmas e matrículas</a><a class="btn ghost sm" href="#/eventos">Eventos e campeonatos</a></div>
@@ -220,7 +290,8 @@
       ${off !== 0 ? '<div class="center"><button class="link-btn" data-act="week" data-d="0">Voltar para esta semana</button></div>' : ''}
       ${strip}${filters}
       <p class="week-sum">${S.agFilter === 'all' ? `${total} aula${total === 1 ? '' : 's'} na semana${mineTotal ? ` · <b>você esteve em ${mineTotal}</b>` : ''}` : `Mostrando ${shown} de ${total} aula${total === 1 ? '' : 's'} · <button type="button" class="link-btn" data-act="ag-filter" data-v="all">Mostrar todas</button>`}</p>
-      <div class="legend"><span><i class="dot st-plan"></i>Prevista</span><span><i class="dot st-done"></i>Realizada</span><span><i class="dot st-off"></i>Cancelada</span><span><i class="dot mine"></i>Sua presença</span></div>
+      <div class="legend"><span><i class="dot st-plan"></i>Prevista</span><span><i class="dot st-done"></i>Realizada</span><span><i class="dot st-off"></i>Cancelada</span><span><i class="dot mine"></i>Presença oficial</span></div>
+      ${d.ci ? '<p class="hint ci-legend"><b>Check-in:</b> <span class="pill ci-avail-l">disponível</span> → <span class="pill warn">aguardando professor</span> → <span class="pill good">presença oficial</span>. Só a confirmação do professor conta como presença.</p>' : ''}
       <div class="week">${days}</div>
       <p class="hint note">A agenda mostra a grade de toda a academia; as presenças marcadas são só suas.</p>`;
   }
@@ -229,8 +300,12 @@
     if (!S.week) S.week = base;
     const off = Math.round((dnum(S.week) - dnum(base)) / 7);
     const from = S.week, to = addDays(S.week, 6);
-    const d = await c.api('GET', `/api/portal/students/${encodeURIComponent(c.student.id)}/agenda?from=${from}&to=${to}`);
+    const [d, ci] = await Promise.all([
+      c.api('GET', `/api/portal/students/${encodeURIComponent(c.student.id)}/agenda?from=${from}&to=${to}`),
+      from <= today && today <= to ? fetchCheckin(c) : Promise.resolve(null)
+    ]);
     if (stale(c)) return null;
+    d.ci = ci;   // estados de check-in de hoje (o filtro redesenha a partir do cache e continua com eles)
     S.agCache = { sid: c.student.id, from, to, off, d };
     return renderAgendaHtml(d, from, to, off);
   }

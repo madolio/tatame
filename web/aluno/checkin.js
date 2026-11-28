@@ -52,9 +52,9 @@
     const BODY = {
       open: () => `${askBtn()}<p class="hint ci-how">O professor recebe o aviso e confirma a presença.</p>`,
       'rejected-open': () => `<div class="ci-status bad">${IC.x}<div><b>Solicitação recusada</b><span>O professor não confirmou ${self(c) ? 'sua presença' : 'a presença'}. Se ${self(c) ? 'você está' : `${esc(first(c.student.name))} está`} na aula, fale com ele ou peça de novo.</span></div></div>${askBtn('Pedir de novo')}`,
-      pending: () => `<div class="ci-status wait"><span class="ci-pulse" aria-hidden="true"></span><div><b>Aguardando confirmação do professor</b><span>Pedido enviado às ${esc(timeOf(s.request.requested_at))}. Esta tela se atualiza sozinha.</span></div></div>
+      pending: () => `<div class="ci-status wait"><span class="ci-pulse" aria-hidden="true"></span><div><b>Aguardando confirmação do professor</b><span>Check-in solicitado às ${esc(timeOf(s.request.requested_at))}. Ainda não é presença oficial: vale depois que o professor confirmar. Esta tela se atualiza sozinha.</span></div></div>
         <button class="link-btn ci-cancel" data-ci="cancel" data-id="${esc(s.request.id)}" ${CI.busy ? 'disabled' : ''}>${CI.armed === s.request.id ? 'Toque de novo para cancelar o pedido' : 'Cancelar pedido'}</button>`,
-      confirmed: () => `<div class="ci-status good">${IC.check}<div><b>Presença confirmada</b><span>${s.request && s.request.decided_at ? `Confirmada pelo professor às ${esc(timeOf(s.request.decided_at))}.` : 'A presença nesta aula está registrada.'} Bom treino!</span></div></div>`,
+      confirmed: () => `<div class="ci-status good">${IC.check}<div><b>Presença oficial confirmada</b><span>${s.request && s.request.decided_at ? `Confirmada pelo professor às ${esc(timeOf(s.request.decided_at))}.` : 'A presença nesta aula está registrada na chamada.'} Bom treino!</span></div></div>`,
       soon: () => `<button class="btn ci-ask" disabled>${IC.clock}Check-in abre às ${esc(s.opens_at)}</button><p class="hint ci-how">Dá para avisar a partir de ${CI.data.window_before_min} minutos antes do início.</p>`
     };
     const body = BODY[st] ? BODY[st]() : '';
@@ -68,14 +68,14 @@
     return {
       open: `<button class="btn sm ci-mini" data-ci="ask" data-slot="${esc(s.slot)}" ${CI.busy ? 'disabled' : ''}>${CI.busy === s.slot ? '<span class="spin" aria-hidden="true"></span>Aguarde' : `${IC.nav}<span class="ci-on">Estou aqui</span><span class="ci-off">Sem conexão</span>`}</button>`,
       'rejected-open': `<button class="btn sm ghost ci-mini" data-ci="ask" data-slot="${esc(s.slot)}" ${CI.busy ? 'disabled' : ''}><span class="ci-on">Pedir de novo</span><span class="ci-off">Sem conexão</span></button>`,
-      pending: '<span class="pill warn">Aguardando</span>', confirmed: '<span class="pill good">Confirmada</span>',
+      pending: '<span class="pill warn">Aguardando professor</span>', confirmed: '<span class="pill good">Presença oficial</span>',
       rejected: '<span class="pill red">Recusada</span>', cancelled: '<span class="pill st-off">Cancelada</span>',
       soon: `<span class="pill">Abre ${esc(s.opens_at)}</span>`, ended: '<span class="pill st-off">Encerrada</span>'
     }[st];
   }
   const rowHtml = s => `<div class="ci-row is-${stateOf(s)}"><div class="ci-rtime"><b>${esc(s.start_time)}</b><span>${esc(s.end_time)}</span></div>
       <div class="grow"><b class="ci-rname">${esc(s.name)}</b><span class="ci-rmeta">${[MOD[s.modality], s.instructor && esc(s.instructor)].filter(Boolean).join(' · ')}</span></div>${chip(s)}</div>`;
-  const HIST = { pending: ['warn', 'Aguardando'], confirmed: ['good', 'Confirmada'], rejected: ['red', 'Recusada'], cancelled: ['st-off', 'Cancelada'], expired: ['st-off', 'Expirada'] };
+  const HIST = { pending: ['warn', 'Aguardando professor'], confirmed: ['good', 'Presença oficial'], rejected: ['red', 'Recusada'], cancelled: ['st-off', 'Cancelada'], expired: ['st-off', 'Expirada'] };
   const timeOf = iso => { try { return new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit' }).format(new Date(iso)); } catch { return ''; } };
   function dayLabel(d, today) {
     if (d === today) return 'Hoje';

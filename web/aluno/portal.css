@@ -9,7 +9,7 @@
   --red-soft: rgba(229,56,59,.13);
   --good: #3CC08E; --warn: #E8B44C;
   --r: 10px; --r-lg: 14px;
-  --font: 'Archivo', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font: 'Plus Jakarta Sans', 'Archivo', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;   /* Design System (igual à equipe) */
   --ease: cubic-bezier(.2,.8,.2,1);
   --nav-h: 64px;
   color-scheme: dark;
@@ -347,3 +347,57 @@ main.view.wide { max-width: 1120px; }
 .notice .n-more summary { cursor: pointer; font-size: 13px; color: var(--muted); margin-bottom: 6px; }
 .notice .n-more[open] + .n-meta, .notice .n-more[open] { margin-top: 2px; }
 .notice .n-meta { font-size: 12px; color: var(--muted); }
+
+/* ---------- Rotina da Semana e estados de check-in (Sprint 3 · Aluno Completo, parte 1) ----------
+   Design System: fundo #0A0A0B, superfícies grafite, bordas discretas, vermelho #E5383B / #C8191F, densidade compacta.
+   Três estados sempre distintos: disponível (vermelho, ação) · aguardando professor (âmbar) · presença oficial (verde). */
+.rt { padding: 16px; }
+.rt .sec-head { margin-bottom: 12px; }
+.rt-range { font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.rt-next { display: flex; gap: 12px; align-items: flex-start; padding: 12px; border-radius: var(--r); background: var(--surface-2); border: 1px solid var(--line); }
+.rt-next .grow { min-width: 0; }
+.rt-next .eyebrow { margin-bottom: 2px; }
+.rt-none b { font-size: 14px; font-weight: 600; color: var(--text-2); }
+.rt-state { display: inline-flex; align-items: center; gap: 6px; margin-top: 8px; padding: 4px 10px; border-radius: 999px; font-size: 12.5px; font-weight: 700;
+  line-height: 1.35; border: 1px solid var(--line-2); color: var(--text-2); }
+.rt-state::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex: none; }
+.rt-state.ci-avail { color: #FFB3B5; border-color: rgba(229,56,59,.5); background: var(--red-soft); }
+.rt-state.ci-wait { color: #F5D88F; border-color: rgba(232,180,76,.45); background: rgba(232,180,76,.12); }
+.rt-state.ci-ok { color: #9BE8C9; border-color: rgba(60,192,142,.45); background: rgba(60,192,142,.12); }
+.rt-state.ci-bad { color: var(--muted); border-style: dashed; }
+.rt-state.ci-soon { color: var(--muted); font-weight: 600; }
+.rt-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 10px; }
+.rt-stat { padding: 10px; border-radius: var(--r); background: var(--surface-2); border: 1px solid var(--line); min-width: 0; }
+.rt-stat b { display: block; font-size: 22px; font-weight: 800; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.rt-stat span { display: block; margin-top: 3px; font-size: 11.5px; line-height: 1.3; color: var(--muted); }
+.rt-acts { display: grid; grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); gap: 8px; margin-top: 10px; }
+.rt-act { display: flex; flex-direction: column; gap: 1px; min-width: 0; padding: 10px 12px; border-radius: var(--r); text-decoration: none; color: var(--text);
+  background: var(--surface-2); border: 1px solid var(--line-2); transition: border-color .15s, background .15s; }
+.rt-act b { font-size: 13.5px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rt-act small { font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rt-act:hover { border-color: rgba(255,255,255,.24); }
+.rt-act:focus-visible { outline: 2px solid var(--red); outline-offset: 2px; }
+.rt-act.primary { background: var(--red-btn); border-color: var(--red-btn); color: #fff; }
+.rt-act.primary small { color: rgba(255,255,255,.85); }
+.rt-note { margin-top: 10px; }
+.pt-slot:empty { display: none; }
+/* Agenda: estados de check-in na aula (o texto pode quebrar em telas estreitas) */
+.slot-tags { flex: 0 1 auto; max-width: 56%; }
+.slot-tags .pill.ci-wait, .slot-tags .pill.ci-ok, .slot-tags .pill.ci-bad { white-space: normal; height: auto; min-height: 24px; padding: 3px 9px; line-height: 1.3; text-align: right; }
+.pill.ci-soon { color: var(--muted); }
+.pill.ci-avail-l { color: #FFB3B5; border-color: rgba(229,56,59,.5); background: var(--red-soft); }
+.ci-legend { margin: 4px 0 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+@media (max-width: 380px) {
+  .rt { padding: 14px; }
+  .rt-stat b { font-size: 19px; }
+  .rt-acts { grid-template-columns: 1fr 1fr; }
+  .rt-acts .rt-act.primary { grid-column: 1 / -1; }
+}
+/* Celular: as etiquetas de estado vão para a linha de baixo, alinhadas ao nome da aula; o nome e os detalhes ficam com a largura toda. */
+@media (max-width: 520px) {
+  .slot { flex-wrap: wrap; row-gap: 8px; }
+  .slot .grow { flex: 1 1 0; min-width: 0; }
+  .slot-tags { order: 3; flex: 1 1 100%; max-width: none; flex-direction: row; flex-wrap: wrap; justify-content: flex-start; align-items: center;
+    gap: 6px; padding-left: 58px; }
+  .slot-tags .pill.ci-wait, .slot-tags .pill.ci-ok, .slot-tags .pill.ci-bad { text-align: left; }
+}
