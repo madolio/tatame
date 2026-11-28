@@ -1328,3 +1328,20 @@ async function start() {
     await start();
   } catch { $('#root').innerHTML = '<div class="auth"><div class="auth-box card"><h2 style="margin-top:0">Sem conexão</h2><p class="muted">Não foi possível falar com o servidor. Verifique sua internet e recarregue.</p></div></div>'; }
 })();
+
+// ---------- Linhas roláveis (abas e chips): avisam quando há mais itens para o lado ----------
+// Só visual: marca .ov-r / .ov-l quando a linha transborda (a borda esmaece em app.css). Telas dos módulos chegam depois
+// (innerHTML assíncrono), por isso um MutationObserver; rAF evita trabalho repetido no mesmo quadro.
+const SCROLL_ROWS = '.tabs, .chips, .dp-tabs, .ax-seg, .table-wrap, .tk-table-wrap';
+function markScrollRows() {
+  for (const el of document.querySelectorAll(SCROLL_ROWS)) {
+    const max = el.scrollWidth - el.clientWidth;
+    el.classList.toggle('ov-r', max > 2 && el.scrollLeft < max - 2);
+    el.classList.toggle('ov-l', max > 2 && el.scrollLeft > 2);
+  }
+}
+let scrollRowsRaf = 0;
+const markScrollRowsSoon = () => { cancelAnimationFrame(scrollRowsRaf); scrollRowsRaf = requestAnimationFrame(markScrollRows); };
+new MutationObserver(markScrollRowsSoon).observe(document.body, { childList: true, subtree: true });
+addEventListener('resize', markScrollRowsSoon);
+document.addEventListener('scroll', e => { if (e.target instanceof Element && e.target.matches(SCROLL_ROWS)) markScrollRowsSoon(); }, true);

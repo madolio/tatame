@@ -80,7 +80,7 @@ function loadSW(source, scope) {
 }
 
 const SW = [
-  { name: 'equipe', file: 'sw.js', scope: '/', offline: '/offline.html', marker: 'Sem conexão', nav: '/agenda', expectVersion: 'tatame-pwa-27' },
+  { name: 'equipe', file: 'sw.js', scope: '/', offline: '/offline.html', marker: 'Sem conexão', nav: '/agenda', expectVersion: 'tatame-pwa-28' },
   { name: 'Portal', file: 'aluno/sw.js', scope: '/aluno/', offline: '/aluno/offline.html', marker: 'sem conexão', nav: '/aluno/agenda', expectVersion: 'tatame-aluno-8' }
 ];
 

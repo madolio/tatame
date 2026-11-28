@@ -47,3 +47,9 @@
   .cc-actions [data-act=cc-invite] { text-transform: capitalize; }
 }
 .f360-kv b.small.ellipsis { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Reformulação visual: lista "nome + descrição" (ex.: check-ins para validar) em duas linhas, cada uma com reticências — antes a
+   descrição da aula quebrava em 2–3 linhas ao lado do nome. Listas com .grow/.tag continuam em linha. */
+.cc-list li:has(> b + span.muted:last-child) { flex-direction: column; align-items: flex-start; gap: 1px; }
+.cc-list li:has(> b + span.muted:last-child) > b { max-width: 100%; }
+.cc-list li:has(> b + span.muted:last-child) > span.muted { display: block; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

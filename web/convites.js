@@ -252,7 +252,11 @@
           </div>
         </td>
       </tr>`;
-    }).join('') : `<tr><td colspan="6" style="text-align:center;padding:24px;color:var(--tk-text-sec)">${INV.loading ? 'Carregando convites…' : 'Nenhum convite encontrado para os filtros selecionados.'}</td></tr>`;
+    }).join('') : `<tr><td colspan="6">${INV.loading ? '<div class="es"><p>Carregando convites…</p></div>'
+      : (INV.filters.kind || INV.filters.status || INV.filters.q.trim())
+        ? `<div class="es"><span class="es-ic">${I('search', 18)}</span><b>Nenhum convite com esses filtros</b><p>Ajuste a busca, o tipo ou o status para ver outros convites.</p></div>`
+        : `<div class="es"><span class="es-ic">${I('users', 18)}</span><b>Nenhum convite emitido ainda</b><p>Convide alunos, responsáveis ou professores. Cada convite tem uso único e vale 72 horas.</p>
+            <div class="es-act"><button type="button" class="tk-btn primary sm" data-act="inv-new-entry">${I('plus', 14)} Novo convite</button></div></div>`}</td></tr>`;
 
     return {
       html: `<div class="top">

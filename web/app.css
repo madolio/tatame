@@ -3,14 +3,14 @@
 :root {
   --bg: #0A0A0B;            /* fundo base obsidiana (igual ao Portal) */
   --surface: #121214;       /* cards, sidebar, superfícies principais */
-  --surface-2: #1A1A1D;     /* campos, hover, sub-blocos */
-  --surface-3: #232327;     /* selecionado neutro, tooltips */
+  --surface-2: #18181B;     /* campos, hover, sub-blocos (Design System) */
+  --surface-3: #222226;     /* selecionado neutro, tooltips (Design System) */
   --raised: #141417;        /* sheets, modais e painéis elevados */
   --line: rgba(255,255,255,.08);
   --line-2: rgba(255,255,255,.14);
   --line-3: rgba(255,255,255,.22);
-  --track: #26262B;
-  --text: #F2F2F3; --text-2: #BDBDC4; --muted: #8E8E97; --faint: #62626B;
+  --track: #222226;
+  --text: #F2F2F3; --text-2: #CBD5E1; --muted: #94A3B8; --faint: #7C8799;   /* secundário azul-acinzentado #94A3B8 (Design System); faint ≥ 4,5:1 */
   --accent: #E5383B;        /* vermelho Tatame: marca, foco, progresso, item ativo */
   --accent-2: #C8191F;      /* fundo de botão primário (contraste 5,9:1 com branco) */
   --accent-hover: #DC2228;  /* hover de botão primário */
@@ -645,3 +645,51 @@ table.rules.rules-ro td.num.empty-val { color: var(--faint); font-weight: 400; }
   .j-head { gap: 12px; } .j-title { font-size: 19px; }
 }
 @media (min-width: 761px) { .j-actions { position: static; background: none; } }
+
+/* =====================================================================
+   Reformulação visual (feat/design-reform-core) — padrões transversais, alinhados à skill saas-ui-skills
+   (tokens por papel, estados não felizes, rolagem visível, estado além da cor, mobile primeiro) e à identidade Tatame.
+   ===================================================================== */
+
+/* [hidden] vale sempre: componentes com display próprio (ex.: .tk-badge) ignoravam o atributo e mostravam
+   "0 check-ins aguardando" em vermelho no Painel do professor. */
+[hidden] { display: none !important; }
+
+/* Cabeçalho de página no celular: o título fica com a linha inteira; ações com texto (.btn ou .tk-btn do UI kit) vão para baixo
+   do subtítulo, em vez de espremer o título em 2–3 linhas ou cobri-lo (Gestão de Convites, Graduação, Comunicação). */
+@media (max-width: 599px) {
+  .top:has(> div:first-child > h1) > :last-child:not(:first-child):is(:has(.btn), :has(.tk-btn), .btn, .tk-btn) {
+    grid-column: 1 / -1; grid-row: 3; justify-self: start; margin-top: 12px; display: flex; flex-wrap: wrap; gap: 8px; }
+  .top .sub { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  .top h1 { font-size: 25px; }
+}
+
+/* Abas e chips roláveis: a borda esmaece quando há mais itens para o lado (antes o texto era cortado sem indicação). A classe
+   .ov-r / .ov-l é posta pelo app.js (markScrollRows), só quando a linha realmente transborda. */
+:is(.tabs, .chips, .dp-tabs, .ax-seg, .table-wrap, .tk-table-wrap).ov-r { -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 40px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 40px), transparent); }
+:is(.tabs, .chips, .dp-tabs, .ax-seg, .table-wrap, .tk-table-wrap).ov-l { -webkit-mask-image: linear-gradient(90deg, transparent, #000 40px); mask-image: linear-gradient(90deg, transparent, #000 40px); }
+:is(.tabs, .chips, .dp-tabs, .ax-seg, .table-wrap, .tk-table-wrap).ov-l.ov-r { -webkit-mask-image: linear-gradient(90deg, transparent, #000 40px, #000 calc(100% - 40px), transparent);
+  mask-image: linear-gradient(90deg, transparent, #000 40px, #000 calc(100% - 40px), transparent); }
+.tabs { scroll-padding-inline: 24px; }
+
+/* Variação de KPI: sinal + seta, não só a cor (acessível para daltônicos). */
+.delta.up::before, .delta.down::before { display: inline-block; margin-right: 4px; font-size: .85em; line-height: 1; }
+.delta.up::before { content: '▲'; }
+.delta.down::before { content: '▼'; }
+
+/* Painel, "Hoje no tatame": nome da aula só quebra entre palavras ("Fundament/os" em 360px) e, no celular estreito, o horário
+   fica numa linha própria e o nome ganha a largura toda. */
+.today h2 { overflow-wrap: break-word; hyphens: manual; }
+@media (max-width: 420px) {
+  .today-row { grid-template-columns: minmax(0, 1fr); grid-template-areas: "time" "info" "cta"; gap: 10px; }
+  .today-time { flex-direction: row; align-items: baseline; gap: 10px; }
+  .today-time b { font-size: 40px; }
+  .today-time span { margin-top: 0; }
+}
+
+/* Estado vazio reutilizável (skill empty-and-loading-states): ícone, uma frase, ação. Primeiro uso ≠ sem resultados. */
+.es { display: grid; justify-items: center; gap: 6px; padding: 28px 16px; text-align: center; color: var(--muted); }
+.es-ic { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--line); color: var(--text-2); margin-bottom: 4px; }
+.es b { color: var(--text); font-size: 14.5px; font-weight: 700; }
+.es p { margin: 0; max-width: 46ch; font-size: 13px; line-height: 1.5; }
+.es .es-act { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }

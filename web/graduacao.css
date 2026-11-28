@@ -98,3 +98,6 @@
 .grd-crit b { font-size: 13.5px; font-weight: 500; }
 .grd-crit .input { grid-column: 1 / -1; }
 .grd-seg button { min-width: 36px; }
+/* Reformulação visual: em telas estreitas cada seletor ocupa a linha (antes "Todos os sistemas" virava "Todos os sister");
+   as duas datas continuam lado a lado. */
+@media (max-width: 420px) { .grd-filters select { grid-column: 1 / -1; } }
