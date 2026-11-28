@@ -1,19 +1,24 @@
-/* Portal do Aluno: Autosserviço (Turmas, Eventos, Evolução completa e atalhos contextuais no Início).
-   Mobile-first (320px/360px) e desktop, seguindo integralmente o design system escuro do Portal. */
+/* =====================================================================
+   TATAME — Portal do Aluno: Turmas, Eventos, Evolução e Mensalidades (Somente Leitura)
+   Design System SaaS Unificado (param087/saas-ui-skills + Identidade Tatame)
+   Mobile-first (360px) até desktop (1280px).
+   ===================================================================== */
 
 /* ---------- Atalhos contextuais no Início ---------- */
-.ps-quick { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-bottom: 14px; }
+.ps-quick { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-bottom: 12px; }
 .ps-qcard {
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px;
-  padding: 11px 6px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface);
+  padding: 11px 8px; border-radius: var(--r-lg); border: 1px solid var(--line); background: var(--surface);
   color: var(--text); text-decoration: none; text-align: center; min-width: 0;
-  transition: border-color .15s, background .15s;
+  transition: border-color .14s var(--ease), background-color .14s var(--ease), transform .08s var(--ease);
 }
-.ps-qcard:hover { border-color: var(--line-2); background: var(--surface-2); }
-.ps-qcard svg { width: 20px; height: 20px; color: var(--red-fg); flex: none; }
-.ps-qcard b { font-size: 12px; font-weight: 700; line-height: 1.15; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
-.ps-qcard small { font-size: 10.5px; color: var(--text-2); line-height: 1.1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
-@media (max-width: 380px) {
+.ps-qcard:hover { border-color: var(--red-line); background: var(--surface-2); }
+.ps-qcard:active { transform: translateY(.5px); }
+.ps-qcard:focus-visible { outline: none; box-shadow: var(--ring); }
+.ps-qcard svg { width: 19px; height: 19px; color: var(--red-fg); flex: none; }
+.ps-qcard b { font-size: 12px; font-weight: 700; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.ps-qcard small { font-size: 10.5px; color: var(--text-2); line-height: 1.15; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+@media (max-width: 400px) {
   .ps-quick { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .ps-qcard { flex-direction: row; justify-content: flex-start; text-align: left; padding: 10px 11px; gap: 9px; }
   .ps-qcard-txt { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
@@ -21,89 +26,102 @@
 
 /* ---------- Links rápidos no topo da Agenda ---------- */
 .ps-ag-bar { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
-.ps-ag-bar a { flex: 1 1 130px; text-decoration: none; justify-content: center; }
+.ps-ag-bar a { flex: 1 1 140px; text-decoration: none; justify-content: center; }
 
-/* ---------- Cards de Turmas e Eventos no Portal ---------- */
+/* ---------- Cards de Turmas, Eventos e Mensagens ---------- */
 .ps-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
 .ps-sec { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin: 16px 2px 8px; }
-.ps-sec h2 { margin: 0; font-size: 15px; font-weight: 700; }
-.ps-list { display: flex; flex-direction: column; gap: 10px; }
+.ps-sec h2 { margin: 0; font-size: 14.5px; font-weight: 700; letter-spacing: -.015em; }
+.ps-list { display: flex; flex-direction: column; gap: 9px; }
 
 .ps-card {
   background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg);
-  padding: 13px; display: flex; flex-direction: column; gap: 9px; min-width: 0;
+  padding: 13px 14px; display: flex; flex-direction: column; gap: 9px; min-width: 0;
+  transition: border-color .14s var(--ease), background-color .14s var(--ease);
 }
-.ps-card.is-mine { border-color: rgba(60, 192, 142, .45); }
-.ps-card.is-wl { border-color: rgba(232, 180, 76, .45); }
+.ps-card:hover { border-color: var(--line-2); }
+.ps-card.is-mine { border-color: var(--good-line); border-left: 3px solid var(--good); }
+.ps-card.is-wl { border-color: var(--warn-line); border-style: dashed; border-left: 3px solid var(--warn); }
 .ps-card-top { display: flex; gap: 10px; align-items: flex-start; justify-content: space-between; min-width: 0; }
 .ps-card-top > .grow { min-width: 0; flex: 1; }
-.ps-card-title { font-size: 15.5px; font-weight: 700; line-height: 1.25; overflow-wrap: anywhere; }
-.ps-meta { font-size: 12.5px; color: var(--text-2); margin-top: 3px; line-height: 1.4; overflow-wrap: anywhere; }
+.ps-card-title { font-size: 14.5px; font-weight: 700; line-height: 1.28; letter-spacing: -.01em; overflow-wrap: anywhere; color: var(--text); }
+.ps-meta { font-size: 12px; color: var(--text-2); margin-top: 3px; line-height: 1.4; overflow-wrap: anywhere; }
 .ps-tags { display: flex; gap: 6px; flex-wrap: wrap; }
 .ps-occ { display: flex; flex-direction: column; gap: 4px; }
-.ps-occ-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 12px; color: var(--text-2); }
+.ps-occ-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 12px; color: var(--text-2); font-variant-numeric: tabular-nums; }
 .ps-occ-row b { color: var(--text); }
-.ps-card-acts { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding-top: 8px; border-top: 1px solid var(--line); }
+.ps-card-acts { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding-top: 9px; border-top: 1px solid var(--line); }
 
 /* ---------- Categorias dentro de um evento ---------- */
 .ps-cats { display: flex; flex-direction: column; gap: 8px; margin-top: 4px; }
 .ps-cat {
-  border: 1px solid var(--line); border-radius: 10px; background: var(--surface-2);
+  border: 1px solid var(--line); border-radius: var(--r); background: var(--surface-2);
   padding: 10px 11px; display: flex; flex-direction: column; gap: 7px; min-width: 0;
 }
-.ps-cat.ineligible { opacity: .68; }
+.ps-cat.ineligible { opacity: .66; }
 .ps-cat-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
-.ps-cat-head b { font-size: 13.5px; line-height: 1.25; overflow-wrap: anywhere; }
+.ps-cat-head b { font-size: 13.5px; font-weight: 700; line-height: 1.25; overflow-wrap: anywhere; }
 .ps-cat-foot { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: space-between; }
 .ps-weight-in { width: 112px; height: 36px; font-size: 16px; padding: 0 10px; }
 
-/* ---------- Medalhas e pódio no Portal ---------- */
-.ps-medals { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 7px; margin-bottom: 12px; }
+/* ---------- Medalhas e pódio ---------- */
+.ps-medals { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-bottom: 12px; }
 .ps-mstat {
-  background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg);
   padding: 10px 6px; text-align: center;
 }
-.ps-mstat b { display: block; font-size: 19px; font-weight: 800; line-height: 1.1; }
-.ps-mstat span { display: block; font-size: 10.5px; color: var(--text-2); margin-top: 3px; }
+.ps-mstat b { display: block; font-size: 19px; font-weight: 800; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.ps-mstat span { display: block; font-size: 10.5px; color: var(--text-2); margin-top: 3px; font-weight: 600; }
 @media (max-width: 359px) { .ps-medals { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
 .ps-podium-row {
-  display: flex; align-items: center; gap: 10px; padding: 10px 11px; border-radius: 11px;
+  display: flex; align-items: center; gap: 10px; padding: 10px 11px; border-radius: var(--r);
   border: 1px solid var(--line); background: var(--surface-2); min-width: 0;
 }
-.ps-podium-row.p1 { border-color: rgba(245, 196, 81, .5); background: linear-gradient(135deg, rgba(245, 196, 81, .11), var(--surface-2) 65%); }
-.ps-podium-row.p2 { border-color: rgba(192, 200, 214, .4); background: linear-gradient(135deg, rgba(192, 200, 214, .09), var(--surface-2) 65%); }
-.ps-podium-row.p3 { border-color: rgba(212, 136, 84, .45); background: linear-gradient(135deg, rgba(212, 136, 84, .09), var(--surface-2) 65%); }
+.ps-podium-row.p1 { border-color: rgba(245, 196, 81, .45); background: linear-gradient(135deg, rgba(245, 196, 81, .1), var(--surface-2) 65%); }
+.ps-podium-row.p2 { border-color: rgba(192, 200, 214, .38); background: linear-gradient(135deg, rgba(192, 200, 214, .08), var(--surface-2) 65%); }
+.ps-podium-row.p3 { border-color: rgba(212, 136, 84, .42); background: linear-gradient(135deg, rgba(212, 136, 84, .08), var(--surface-2) 65%); }
 .ps-badge {
-  flex: 0 0 34px; height: 34px; border-radius: 9px; display: grid; place-items: center;
-  font-weight: 800; font-size: 13px; background: var(--surface); color: var(--text);
+  flex: 0 0 32px; height: 32px; border-radius: var(--r-sm); display: grid; place-items: center;
+  font-weight: 800; font-size: 12.5px; background: var(--surface); border: 1px solid var(--line); color: var(--text);
 }
-.ps-badge.p1 { background: rgba(245, 196, 81, .22); color: #f5c451; }
-.ps-badge.p2 { background: rgba(192, 200, 214, .2); color: #d6dde8; }
-.ps-badge.p3 { background: rgba(212, 136, 84, .22); color: #e29b67; }
+.ps-badge.p1 { background: rgba(245, 196, 81, .2); border-color: rgba(245, 196, 81, .4); color: #f5c451; }
+.ps-badge.p2 { background: rgba(192, 200, 214, .18); border-color: rgba(192, 200, 214, .36); color: #d6dde8; }
+.ps-badge.p3 { background: rgba(212, 136, 84, .2); border-color: rgba(212, 136, 84, .38); color: #e29b67; }
 
 /* ---------- Evolução por modalidade ---------- */
 .ps-evo-item { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line); }
 .ps-evo-item:first-child { border-top: 0; padding-top: 0; }
-.ps-evo-swatch { width: 12px; height: 34px; border-radius: 6px; flex: none; border: 1px solid rgba(255, 255, 255, .15); }
+.ps-evo-swatch { width: 10px; height: 32px; border-radius: 5px; flex: none; border: 1px solid rgba(255, 255, 255, .15); }
 .ps-back { display: inline-flex; align-items: center; gap: 4px; margin-bottom: 10px; text-decoration: none; }
 
-/* ---------- Mensalidades e recibos (aluno/mensalidades.js) ---------- */
-.pf-line { margin: 0; font-size: 14px; color: var(--text-2); }
-.pf-bad { color: #FF8A8D; }
-.pf-num { font-variant-numeric: tabular-nums; font-weight: 700; }
-.pf-amt { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-top: 8px; }
-.pf-amt .pf-num { font-size: 18px; }
-.pf-charge.is-late { border-color: rgba(229, 56, 59, .45); }
-.pf-pay { text-decoration: none; color: inherit; display: block; }
-.pf-go { display: block; margin-top: 8px; font-size: 12.5px; font-weight: 600; color: var(--red-fg, #FF8A8D); }
-.pf-foot { margin: 14px 2px 4px; }
-.pf-receipt { display: grid; gap: 12px; }
-.pf-receipt header { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; border-bottom: 1px solid var(--line); padding-bottom: 10px; }
-.pf-receipt p { margin: 0; line-height: 1.5; }
-.pf-dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 16px; margin: 0; }
-.pf-dl dt { color: var(--muted); font-size: 12px; }
-.pf-dl dd { margin: 2px 0 0; }
+/* ---------- Mensalidades e recibos (100% SOMENTE LEITURA · aluno/mensalidades.js) ---------- */
+.pf-line { margin: 0; font-size: 13.5px; color: var(--text-2); line-height: 1.45; }
+.pf-bad { color: #FF7B7E; }
+.pf-num { font-variant-numeric: tabular-nums; font-weight: 800; letter-spacing: -.015em; }
+.pf-amt { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-top: 4px; }
+.pf-amt .pf-num { font-size: 17px; color: var(--text); }
+.pf-charge.is-late { border-color: var(--red-line); border-left: 3px solid var(--red); }
+.pf-pay {
+  text-decoration: none; color: inherit; display: flex;
+  transition: border-color .14s var(--ease), background-color .14s var(--ease);
+}
+.pf-pay:hover { border-color: var(--red-line); background: #141417; }
+.pf-pay:focus-visible { outline: none; box-shadow: var(--ring); }
+.pf-go { display: inline-flex; align-items: center; gap: 4px; margin-top: 2px; font-size: 12px; font-weight: 700; color: var(--red-fg); }
+.pf-foot { margin: 14px 2px 4px; font-size: 12px; color: var(--muted); }
+.pf-receipt { display: grid; gap: 12px; border-color: var(--line-2); }
+.pf-receipt header {
+  display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap;
+  border-bottom: 1px solid var(--line); padding-bottom: 10px;
+}
+.pf-receipt header b { font-size: 15px; font-weight: 800; }
+.pf-receipt header span { font-size: 12.5px; font-weight: 700; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.pf-receipt p { margin: 0; line-height: 1.55; font-size: 13.5px; color: #D4D4D8; }
+.pf-dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 16px; margin: 0; padding: 11px 12px; border-radius: var(--r); background: var(--surface-2); border: 1px solid var(--line); }
+.pf-dl dt { color: var(--text-2); font-size: 11.5px; font-weight: 600; }
+.pf-dl dd { margin: 2px 0 0; font-size: 13.5px; font-weight: 700; color: var(--text); }
+@media (max-width: 380px) { .pf-dl { grid-template-columns: 1fr; } }
 @media print {
   body.pf-printing * { visibility: hidden !important; }
   body.pf-printing .pf-receipt, body.pf-printing .pf-receipt * { visibility: visible !important; color: #000 !important; }
