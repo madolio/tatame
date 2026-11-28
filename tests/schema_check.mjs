@@ -51,7 +51,7 @@ try {
   const filled = new DatabaseSync(prodLike); filled.exec("INSERT INTO students (id, name, start_date, belt_since, degree_since) VALUES ('s1','Aluno','2026-01-01','2026-01-01','2026-01-01')"); filled.close();
   let h = await run('baseline', '--env', 'local', '--sqlite', prodLike);
   ok(h.code === 0 && /veredito: identica/.test(h.out.join('\n')), 'baseline: banco no formato de 17f1fbd é "identica" e não registra nada');
-  ok(!fpOf(prodLike).tables[MIGRATIONS_TABLE] && new DatabaseSync(prodLike).prepare("SELECT count(*) n FROM sqlite_schema WHERE name = 'd1_migrations'").get().n === 0, 'baseline não cria a tabela de migrações');
+  ok(!fpOf(prodLike).tables[MIGRATIONS_TABLE] && (db => { try { return db.prepare("SELECT count(*) n FROM sqlite_schema WHERE name = 'd1_migrations'").get().n; } finally { db.close(); } })(new DatabaseSync(prodLike)) === 0, 'baseline não cria a tabela de migrações');
   h = await run('baseline-register', '--env', 'local', '--sqlite', prodLike);
   ok(h.code === 3 && /confirm-baseline/.test(h.err.join('\n')), 'baseline-register sem --confirm-baseline é recusado');
   h = await run('baseline-register', '--env', 'local', '--sqlite', prodLike, '--confirm-baseline=001_recuperacao_senha.sql');
