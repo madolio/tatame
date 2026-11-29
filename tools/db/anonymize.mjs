@@ -165,8 +165,20 @@ export const RULES = {
   promotions: { columns: { id: 'keep', student_id: 'keep', kind: 'keep', from_belt: 'keep', from_degrees: 'keep', to_belt: 'keep', to_degrees: 'keep', from_belt_since: 'keep',
     from_degree_since: 'keep', from_imported_belt: 'keep', from_imported_degree: 'keep', date: 'keep', criteria_met: 'keep', notes: ifSet('notes', REDACTED), staff_id: 'keep', created_at: 'keep' } },
   rules: { columns: { belt: 'keep', degree_months: 'keep', degree_classes: 'keep', belt_months: 'keep', belt_classes: 'keep', curriculum_pct: 'keep', next_min_age: 'keep' } },
-  d1_migrations: { columns: { id: 'keep', name: 'keep', applied_at: 'keep' } }
+  d1_migrations: { columns: { id: 'keep', name: 'keep', applied_at: 'keep' } },
+  // 017 (SaaS multi-academia): nome e slug são pseudonimizados; ids, plano, status e datas de assinatura ficam.
+  academies: { columns: { id: 'keep', name: `'Academia ' || ${ord('academies')}`, slug: `'academia-' || ${ord('academies')}`, primary_modality: 'keep',
+    plan_code: 'keep', subscription_status: 'keep', billing_cycle: 'keep', trial_ends_at: 'keep', pending_plan_code: 'keep', pending_billing_cycle: 'keep',
+    pending_requested_at: 'keep', created_at: dayOnly('created_at'), updated_at: dayOnly('updated_at') } },
+  academy_settings: { columns: { academy_id: 'keep', key: 'keep', value: "CASE key WHEN 'academy_name' THEN 'Academia de Teste (anonimizada)' ELSE value END", updated_at: dayOnly('updated_at') },
+    allowedKeys: ['academy_name', 'risk_days', 'fin_portal_visible'] }
 };
+for (const t of ['staff', 'audit_log', 'students', 'classes', 'lessons', 'agenda_exceptions', 'portal_accounts', 'checkin_requests',
+  'crm_leads', 'crm_interactions', 'crm_tasks', 'stock_categories', 'stock_products', 'stock_movements', 'grad_systems', 'grad_enrollments',
+  'grad_records', 'grad_evaluations', 'notices', 'events', 'comm_campaigns', 'comm_deliveries', 'comm_automation_runs', 'fin_plans',
+  'fin_subscriptions', 'fin_charges', 'fin_payments', 'fin_expense_recurrences', 'fin_expenses', 'fin_history']) {
+  RULES[t].columns.academy_id = 'keep';
+}
 
 const norm = s => String(s).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
 const tokens = s => norm(s).split(/[^a-z0-9@._+-]+/).filter(Boolean);

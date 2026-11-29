@@ -1,14 +1,25 @@
-/* TATAME — Experiência de acesso e primeiro acesso (redesign mobile-first).
+/* TATAME — Experiência de acesso, onboarding multi-academia (7 dias grátis) e primeiro acesso.
    Carregado depois de app.js. Usa os helpers e tokens de app.js ($, esc, api, belt, formObj, start, S, BELTS, cap).
    Regras de segurança preservadas integralmente:
-   - Nenhum cadastro público irrestrito;
-   - Criação de academia via POST /api/setup apenas quando o servidor indica setup_needed = true (com setup_code);
+   - Criação self-service de nova academia via POST /api/public/academies/register (trial automático de 7 dias, tenant isolado);
+   - Criação inicial via POST /api/setup quando o servidor indica setup_needed = true (com setup_code);
    - Ativação por convite do Portal via POST /api/portal/activate (redireciona para /aluno/);
    - Recuperação de acesso da equipe via POST /api/reset;
    - Login da equipe via POST /api/login. */
 'use strict';
 
 (function () {
+  const AX_MODALITIES = [
+    'Jiu-Jitsu',
+    'Jiu-Jitsu & No-Gi',
+    'Judô',
+    'Muay Thai',
+    'MMA',
+    'Boxe',
+    'Karatê',
+    'Wrestling / Luta Livre',
+    'Artes Marciais Mistas'
+  ];
   const AX_IC = {
     plus: '<path d="M12 5v14M5 12h14"/>',
     ticket: '<path d="M4 8a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v2.2a1.8 1.8 0 0 0 0 3.6V16a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-2.2a1.8 1.8 0 0 0 0-3.6z"/><path d="M10 6v12"/>',
@@ -34,17 +45,18 @@
   };
 
   function axShell(panelHtml, { heroTitle, heroLead, kicker } = {}) {
-    const acad = S.academy || 'Gestão de academias';
+    const acadStr = (typeof S.academy === 'string' ? S.academy : S.academy?.name) || '';
+    const acad = acadStr || 'Gestão de academias';
     const title = heroTitle || 'Sua academia organizada <em>desde o primeiro treino.</em>';
     const lead = heroLead || (S.setupNeeded ? 'Comece criando sua academia ou entre usando o convite enviado pela sua equipe.'
-      : 'Entre com a sua conta ou ative o convite enviado pela sua academia.');
-    const kick = kicker || (S.setupNeeded ? 'Primeiro acesso · Nova instalação' : acad);
+      : 'Entre na sua academia, ative um convite ou crie sua própria academia com 7 dias grátis.');
+    const kick = kicker || (S.setupNeeded ? 'Primeiro acesso · Nova instalação' : 'Tatame SaaS · Multi-academia');
 
     $('#root').innerHTML = `<div class="ax-page"><div class="ax-shell">
       <header class="ax-topbar">
         <a class="ax-brand" href="#acesso" data-ax="home">
           <span class="mark" aria-hidden="true">T</span>
-          <span class="ax-brand-text"><b>Tatame</b><span>${esc(S.academy || 'Gestão de academias')}</span></span>
+          <span class="ax-brand-text"><b>Tatame</b><span>${esc(acad)}</span></span>
         </a>
         <a class="ax-portal-link" href="/aluno/">Portal do Aluno ${axIco('external', 14)}</a>
       </header>
@@ -58,11 +70,11 @@
             <div class="ax-pillar"><span class="ax-pillar-ic">${axIco('medal', 18)}</span><div><b>Graduação e evolução técnica</b><span>Critérios claros por faixa, histórico imutável e acompanhamento individual.</span></div></div>
             <div class="ax-pillar"><span class="ax-pillar-ic">${axIco('users', 18)}</span><div><b>Portal do aluno e CRM integrados</b><span>Comunicação com alunos, responsáveis e interessados sem planilhas soltas.</span></div></div>
           </div>
-          <div class="ax-trust">${axIco('shield', 18)}<span>Dados isolados por academia · Acesso protegido por convite e permissão</span></div>
+          <div class="ax-trust">${axIco('shield', 18)}<span>Dados 100% isolados por academia · Teste grátis de 7 dias sem cartão</span></div>
         </section>
         <section class="ax-panel" aria-live="polite">${panelHtml}</section>
       </div>
-      <footer class="ax-foot">Tatame · Acesso controlado por academia. Não há cadastro público aberto.</footer>
+      <footer class="ax-foot">Tatame · Plataforma multi-academia com isolamento estrito por academia.</footer>
     </div></div>`;
 
     bindAxCommon();
@@ -119,7 +131,7 @@
         e.preventDefault();
         const act = el.dataset.ax;
         if (act === 'home') return renderEntry();
-        if (act === 'path-create') return S.setupNeeded ? renderSetup() : renderCreateInfo();
+        if (act === 'path-create') return S.setupNeeded ? renderSetup() : renderRegisterAcademy();
         if (act === 'path-invite') return renderInvite('portal');
         if (act === 'invite-portal') return renderInvite('portal');
         if (act === 'invite-staff') return renderInvite('staff');
@@ -138,34 +150,30 @@
     const bannerKind = msg ? kind : (note ? note.kind : 'err');
     const isSuccess = /Senha redefinida/i.test(bannerText);
 
-    // Instalação nova (setup_needed): criar a academia é o caminho principal. Instalação já configurada (produção): não existe
-    // criação de outra academia nem teste grátis (sem backend), então o caminho fica discreto e só explica; o destaque vai para
-    // o convite. Login e convite continuam iguais nos dois casos.
     const fresh = !!S.setupNeeded;
     const createPath = `
-        <button type="button" class="ax-path${fresh ? ' primary' : ''}" data-ax="path-create" id="ax-path-create">
-          <span class="ax-path-ic">${axIco(fresh ? 'plus' : 'info', 20)}</span>
+        <button type="button" class="ax-path primary" data-ax="path-create" id="ax-path-create">
+          <span class="ax-path-ic">${axIco('plus', 20)}</span>
           <span class="ax-path-body">
-            <span class="ax-path-top"><b>${fresh ? 'Criar minha academia' : 'Outra academia?'}</b>${fresh ? '<span class="ax-badge good">Disponível agora</span>' : ''}</span>
-            <span>${fresh ? 'Configure sua academia e o primeiro acesso administrativo.' : `Este endereço atende só a ${esc(S.academy || 'academia configurada')}. Veja como funciona.`}</span>
+            <span class="ax-path-top"><b>${fresh ? 'Criar minha academia' : 'Criar minha academia — 7 dias grátis'}</b><span class="ax-badge good">${fresh ? 'Disponível agora' : '7 dias grátis'}</span></span>
+            <span>${fresh ? 'Configure sua academia e o primeiro acesso administrativo.' : 'Crie o espaço isolado da sua academia e comece o teste grátis agora.'}</span>
           </span>
           <span class="ax-path-arr">${axIco('right', 18)}</span>
         </button>`;
     axShell(`
       <div class="ax-paths" role="navigation" aria-label="Como começar no Tatame">
-        ${fresh ? createPath : ''}
-        <button type="button" class="ax-path${fresh ? '' : ' primary'}" data-ax="path-invite" id="ax-path-invite">
+        ${createPath}
+        <button type="button" class="ax-path" data-ax="path-invite" id="ax-path-invite">
           <span class="ax-path-ic">${axIco('ticket', 20)}</span>
           <span class="ax-path-body">
-            <span class="ax-path-top"><b>Já tenho convite</b><span class="ax-badge">Primeiro acesso</span></span>
+            <span class="ax-path-top"><b>Já tenho um convite</b><span class="ax-badge">Primeiro acesso</span></span>
             <span>Ative seu acesso com o código enviado pela sua academia.</span>
           </span>
           <span class="ax-path-arr">${axIco('right', 18)}</span>
         </button>
-        ${fresh ? '' : createPath}
       </div>
 
-      <div class="ax-divider">ou entre na sua conta</div>
+      <div class="ax-divider">ou entrar na minha academia</div>
 
       ${alertHtml('auth-err', isSuccess ? 'ok' : bannerKind, bannerText)}
 
@@ -280,37 +288,87 @@
   }
 
   // ===================================================================
-  // 2b. Caminho A quando esta instalação já tem academia ativa
+  // 2b. Onboarding SaaS self-service — Criar minha academia (7 dias grátis)
   // ===================================================================
-  function renderCreateInfo() {
-    AX.view = 'create-info';
+  function renderRegisterAcademy(msg = '') {
+    AX.view = 'register';
     axShell(`
       <div class="ax-flow-head">
         <button type="button" class="ax-back" data-ax="home">${axIco('left', 16)} Voltar</button>
-        <h2>Outra academia</h2>
-        <p>Esta instalação já pertence à academia <b>${esc(S.academy || 'configurada')}</b>.</p>
+        <h2>Criar minha academia — 7 dias grátis</h2>
+        <p>Comece em menos de 1 minuto com ambiente exclusivo, dados isolados e 7 dias grátis sem cartão.</p>
       </div>
 
-      <div class="ax-alert info" role="status">${axIco('info', 17)}<span>Por segurança e isolamento de dados, cada instalação do Tatame atende uma única academia.</span></div>
-
-      <div class="ax-info-card">
-        <b>Como funciona</b>
-        <p>Não é possível criar outra academia por este endereço. Cada academia tem a sua própria instalação, preparada pela equipe do Tatame.</p>
-        <ul class="ax-checklist">
-          <li>${axIco('check', 15)}<span>Se você faz parte de <b>${esc(S.academy || 'uma academia')}</b>, entre com sua conta ou ative o convite que recebeu.</span></li>
-          <li>${axIco('check', 15)}<span>Quer o Tatame em outra academia? Fale com quem cuida desta instalação.</span></li>
-        </ul>
+      <div class="ax-steps" aria-label="Etapas do cadastro">
+        <div class="ax-step on"><i>1</i><span>Academia</span></div>
+        <div class="ax-step on"><i>2</i><span>Responsável</span></div>
+        <div class="ax-step"><i>3</i><span>7 dias grátis</span></div>
       </div>
 
-      <div class="stack" style="margin-top:16px">
-        <button type="button" class="btn block ax-submit" data-ax="home">Entrar em ${esc(S.academy || 'minha conta')}</button>
-        <button type="button" class="btn ghost block ax-submit" data-ax="path-invite">Já tenho um convite</button>
+      ${alertHtml('reg-err', 'err', msg)}
+
+      <form id="ax-register-form" class="stack ax-form" novalidate>
+        <div class="ax-section stack">
+          <div class="ax-section-label"><em>1</em> Dados da academia</div>
+          <label class="field"><span>Nome da academia</span>
+            <input class="input" name="academy_name" maxlength="80" placeholder="Ex.: Gracie Barra Centro" required autofocus></label>
+          <label class="field"><span>Modalidade principal</span>
+            <select class="input" name="primary_modality" required>
+              ${AX_MODALITIES.map(m => `<option value="${esc(m)}">${esc(m)}</option>`).join('')}
+            </select></label>
+        </div>
+
+        <div class="ax-section stack">
+          <div class="ax-section-label"><em>2</em> Conta do responsável (administrador)</div>
+          <label class="field"><span>Nome do responsável</span>
+            <input class="input" name="name" autocomplete="name" maxlength="80" placeholder="Ex.: Prof. Ricardo Almeida" required></label>
+          <label class="field"><span>E-mail de acesso</span>
+            <input class="input" name="email" type="email" autocomplete="email" inputmode="email" placeholder="ricardo@suaacademia.com" required></label>
+          <div>
+            ${pwInput('password', 'Crie uma senha', 'new-password', { min: 10, hint: 'mín. 10 caracteres' })}
+            <div class="ax-pw-rules"><span class="ax-pw-rule" data-rule="len">Pelo menos 10 caracteres</span></div>
+          </div>
+        </div>
+
+        <button class="btn block ax-submit" type="submit">Criar academia e começar 7 dias grátis</button>
+      </form>
+
+      <div class="ax-sub-actions" style="margin-top:14px">
+        <button type="button" class="ax-link-btn" data-ax="home">Entrar na minha academia</button>
+        <button type="button" class="ax-link-btn" data-ax="path-invite">Já tenho um convite</button>
       </div>
     `, {
-      kicker: 'Outra academia',
-      heroTitle: 'Isolamento total <em>por academia.</em>',
-      heroLead: 'Nenhum dado é misturado entre academias: cada uma tem a sua própria instalação.'
+      kicker: 'Onboarding self-service · 7 dias grátis',
+      heroTitle: 'Sua academia no ar <em>em poucos minutos.</em>',
+      heroLead: 'Ambiente 100% isolado com chamada, agenda, graduação, financeiro, convites e Portal do Aluno.'
     });
+
+    const form = $('#ax-register-form');
+    bindPwRules(form, 'password', null);
+    form.onsubmit = async e => {
+      e.preventDefault();
+      const b = formObj(e.target);
+      setAlert('reg-err', 'err', '');
+      if (String(b.academy_name || '').trim().length < 2) return setAlert('reg-err', 'err', 'Informe o nome da academia (mín. 2 caracteres).');
+      if (String(b.primary_modality || '').trim().length < 2) return setAlert('reg-err', 'err', 'Selecione a modalidade principal.');
+      if (String(b.name || '').trim().length < 2) return setAlert('reg-err', 'err', 'Informe o nome do responsável.');
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(b.email || '').trim())) return setAlert('reg-err', 'err', 'Informe um e-mail válido.');
+      if (String(b.password || '').length < 10) return setAlert('reg-err', 'err', 'A senha precisa ter pelo menos 10 caracteres.');
+
+      const btn = e.target.querySelector('button[type=submit]');
+      btn.classList.add('loading'); btn.disabled = true;
+      try {
+        const res = await api('POST', '/api/public/academies/register', b);
+        S.setupNeeded = false;
+        S.academy = (res && res.academy && res.academy.name) || String(b.academy_name).trim();
+        S.academyInfo = (res && res.academy) || null;
+        await start();
+      } catch (ex) {
+        setAlert('reg-err', 'err', ex.message);
+      } finally {
+        btn.classList.remove('loading'); btn.disabled = false;
+      }
+    };
   }
 
   // ===================================================================

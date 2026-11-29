@@ -43,7 +43,7 @@ function makeAcademy(extraEnv = {}) {
 await step('sem migração 015: rotas /api/comm/* e /api/portal/messages respondem 501', async () => {
   const DB = makeD1();
   for (const f of fs.readdirSync(P('../db/migrations')).sort()) {
-    if (f.startsWith('015_')) continue;
+    if (Number(f.slice(0, 3)) >= 15) break;
     DB.load(P('../db/migrations/' + f));
   }
   const code = generateCode(); DB.raw.exec(buildSetupSql(code));

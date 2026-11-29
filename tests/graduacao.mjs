@@ -530,7 +530,7 @@ console.log('-- rollback --');
 { const db = loadSql(dumpSql(raw)); const before = db.prepare('SELECT count(*) n FROM students').get().n, promo = db.prepare('SELECT count(*) n FROM promotions').get().n;
   db.exec(readFileSync(P('../db/rollbacks/010_graduacao.down.sql'), 'utf8'));
   ok(db.prepare("SELECT count(*) n FROM sqlite_schema WHERE name LIKE 'grad%'").get().n === 0 && db.prepare('SELECT count(*) n FROM students').get().n === before && db.prepare('SELECT count(*) n FROM promotions').get().n === promo
-    && db.prepare("SELECT count(*) n FROM sqlite_schema WHERE name LIKE 'stock%'").get().n === 16 && db.prepare('PRAGMA foreign_key_check').all().length === 0, 'rollback 010 remove só a graduação por modalidade; alunos, graduação antiga e estoque intactos');
+    && db.prepare("SELECT count(*) n FROM sqlite_schema WHERE name LIKE 'stock%'").get().n === 19 && db.prepare('PRAGMA foreign_key_check').all().length === 0, 'rollback 010 remove só a graduação por modalidade; alunos, graduação antiga e estoque intactos');
   db.exec(readFileSync(P('../db/migrations/010_graduacao.sql'), 'utf8'));
   ok(db.prepare("SELECT count(*) n FROM sqlite_schema WHERE name LIKE 'grad%'").get().n === 34, 'a 010 aplica de novo (7 tabelas, 15 índices, 12 gatilhos)');
   db.close(); }
