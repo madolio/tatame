@@ -76,7 +76,7 @@ await refused(prof, 'PUT', '/api/staff/' + PROF, { name: 'Prof Um', role: 'admin
 await refused(prof, 'PUT', '/api/staff/' + PROF, { name: 'Prof Um', active: 1, id: GHOST }, 'professor tenta mexer em active/id da própria conta', { expect: 403 });
 { const r = await call(admin, 'POST', '/api/students', { name: 'Aluno Extra', start_date: ago(10), id: GHOST, created_at: '2000-01-01', updated_at: '2000-01-01', role: 'admin', is_admin: true, academy_id: 'outra' });
   const row = DB.raw.prepare('SELECT * FROM students WHERE name = ?').get('Aluno Extra');
-  ok(r.status === 201 && row.id !== GHOST && row.created_at > '2020' && !('role' in row) && !('academy_id' in row), 'propriedades extras (id, created_at, role, is_admin, academy_id): ignoradas, sem mass assignment'); }
+  ok(r.status === 201 && row.id !== GHOST && row.created_at > '2020' && !('role' in row) && row.academy_id !== 'outra', 'propriedades extras (id, created_at, role, is_admin, academy_id): ignoradas, sem mass assignment'); }
 { const r = await call(prof, 'PUT', '/api/lessons/' + les, { ...lessonOk, date: ago(1), student_ids: [stu], created_by: GHOST, created_at: '2000-01-01T00:00:00.000Z' });
   const row = DB.raw.prepare('SELECT created_by, created_at FROM lessons WHERE id = ?').get(les);
   ok(r.status === 200 && row.created_by === PROF && row.created_at > '2020', 'autoria no payload (created_by/created_at) ignorada; a autoria vem do banco'); }

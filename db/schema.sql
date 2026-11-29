@@ -14,7 +14,8 @@ CREATE TABLE IF NOT EXISTS staff (
   role TEXT NOT NULL DEFAULT 'professor' CHECK (role IN ('admin', 'professor')),
   belt TEXT,
   active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
-  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  academy_id TEXT NOT NULL DEFAULT '00000000-0000-4000-8000-000000000001'
 );
 
 -- migração 003: nenhuma atualização pode deixar o banco sem administrador ativo (segunda camada do V8).
@@ -70,7 +71,8 @@ CREATE TABLE IF NOT EXISTS audit_log (
   actor_id TEXT,
   target_type TEXT CHECK (target_type IS NULL OR target_type IN ('staff', 'student', 'lesson', 'promotion', 'class', 'technique', 'rules', 'settings', 'export')),
   target_id TEXT,
-  outcome TEXT CHECK (outcome IS NULL OR outcome IN ('ok', 'denied', 'limit'))
+  outcome TEXT CHECK (outcome IS NULL OR outcome IN ('ok', 'denied', 'limit')),
+  academy_id TEXT NOT NULL DEFAULT '00000000-0000-4000-8000-000000000001'
 );
 CREATE INDEX IF NOT EXISTS audit_log_at ON audit_log (at);
 
@@ -101,7 +103,8 @@ CREATE TABLE IF NOT EXISTS students (
   goals TEXT,
   notes TEXT,
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
-  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  academy_id TEXT NOT NULL DEFAULT '00000000-0000-4000-8000-000000000001'
 );
 CREATE INDEX IF NOT EXISTS students_status ON students (status, name);
 
@@ -118,6 +121,7 @@ CREATE TABLE IF NOT EXISTS classes (
   active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
   max_capacity INTEGER CHECK (max_capacity IS NULL OR max_capacity BETWEEN 1 AND 500),
+  academy_id TEXT NOT NULL DEFAULT '00000000-0000-4000-8000-000000000001',
   CHECK (end_time > start_time)
 );
 
@@ -135,6 +139,7 @@ CREATE TABLE IF NOT EXISTS lessons (
   created_by TEXT REFERENCES staff (id) ON DELETE SET NULL,
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
   roll_called INTEGER CHECK (roll_called IN (0, 1)), -- 1 chamada feita, 0 sem chamada, NULL desconhecido (migração 002)
+  academy_id TEXT NOT NULL DEFAULT '00000000-0000-4000-8000-000000000001',
   CHECK (end_time > start_time)
 );
 CREATE INDEX IF NOT EXISTS lessons_date ON lessons (date DESC, start_time);
@@ -153,6 +158,7 @@ CREATE TABLE IF NOT EXISTS agenda_exceptions (
   restored_by TEXT REFERENCES staff (id) ON DELETE SET NULL,
   restored_at TEXT,
   makeup_lesson_id TEXT REFERENCES lessons (id) ON DELETE SET NULL,
+  academy_id TEXT NOT NULL DEFAULT '00000000-0000-4000-8000-000000000001',
   CHECK (kind = 'cancel' OR (class_id IS NULL AND lesson_id IS NULL)),
   CHECK (kind = 'holiday' OR class_id IS NOT NULL OR lesson_id IS NOT NULL)
 );
@@ -296,6 +302,7 @@ CREATE TABLE IF NOT EXISTS portal_accounts (
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
   activated_at TEXT,
   last_login_at TEXT,
+  academy_id TEXT NOT NULL DEFAULT '00000000-0000-4000-8000-000000000001',
   CHECK ((pass_hash IS NULL) = (pass_salt IS NULL)),
   CHECK (activated_at IS NULL OR pass_hash IS NOT NULL)
 );
@@ -417,6 +424,7 @@ CREATE TABLE IF NOT EXISTS checkin_requests (
   requested_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
   decided_by TEXT REFERENCES staff (id) ON DELETE SET NULL,
   decided_at TEXT,
+  academy_id TEXT NOT NULL DEFAULT '00000000-0000-4000-8000-000000000001',
   CHECK (status = 'pending' OR decided_at IS NOT NULL)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS checkin_requests_open ON checkin_requests (student_id, slot) WHERE status IN ('pending', 'confirmed');
@@ -472,6 +480,7 @@ CREATE TABLE IF NOT EXISTS crm_leads (
   -- Exclusão lógica: arquivado some das listas, mas a linha e o histórico ficam.
   archived_at TEXT,
   archived_by TEXT REFERENCES staff (id) ON DELETE SET NULL,
+  academy_id TEXT NOT NULL DEFAULT '00000000-0000-4000-8000-000000000001',
   CHECK (phone IS NOT NULL OR email IS NOT NULL),
   CHECK ((phone IS NULL) = (phone_digits IS NULL)),
   CHECK ((status = 'convertido') = (student_id IS NOT NULL)),
@@ -519,6 +528,7 @@ CREATE TABLE IF NOT EXISTS crm_interactions (
   -- Retenção (CRM-07): resultado de um contato com ALUNO (ligação, WhatsApp, e-mail ou visita). Interessado e nota não têm.
   -- "Quer voltar" é intenção: o retorno efetivo só existe com presença confirmada na chamada (attendance).
   outcome TEXT CHECK (outcome IS NULL OR outcome IN ('sem_resposta', 'conversou', 'quer_voltar', 'nao_volta')),
+  academy_id TEXT NOT NULL DEFAULT '00000000-0000-4000-8000-000000000001',
   CHECK ((lead_id IS NULL) <> (student_id IS NULL)),
   CHECK (lesson_id IS NULL OR kind = 'aula_experimental'),
   CHECK (kind = 'sistema' OR (from_stage_id IS NULL AND to_stage_id IS NULL)),
@@ -545,6 +555,7 @@ CREATE TABLE IF NOT EXISTS crm_tasks (
   created_by TEXT REFERENCES staff (id) ON DELETE SET NULL,
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
   updated_at TEXT,   -- última edição (autor em até 7 dias, ou o administrador)
+  academy_id TEXT NOT NULL DEFAULT '00000000-0000-4000-8000-000000000001',
   CHECK ((lead_id IS NULL) <> (student_id IS NULL)),
   CHECK (done_by IS NULL OR done_at IS NOT NULL)
 );
@@ -568,7 +579,8 @@ CREATE TABLE IF NOT EXISTS stock_categories (
   name TEXT NOT NULL CHECK (length(trim(name)) BETWEEN 2 AND 40),
   active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
-  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  academy_id TEXT NOT NULL DEFAULT '00000000-0000-4000-8000-000000000001'
 );
 CREATE UNIQUE INDEX IF NOT EXISTS stock_categories_name ON stock_categories (name COLLATE NOCASE);
 
@@ -582,7 +594,8 @@ CREATE TABLE IF NOT EXISTS stock_products (
   active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
   created_by TEXT REFERENCES staff (id) ON DELETE SET NULL,
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
-  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  academy_id TEXT NOT NULL DEFAULT '00000000-0000-4000-8000-000000000001'
 );
 CREATE UNIQUE INDEX IF NOT EXISTS stock_products_name ON stock_products (name COLLATE NOCASE);
 CREATE INDEX IF NOT EXISTS stock_products_category ON stock_products (category_id);
@@ -620,6 +633,7 @@ CREATE TABLE IF NOT EXISTS stock_movements (
   request_id TEXT CHECK (request_id IS NULL OR length(request_id) BETWEEN 8 AND 64),
   staff_id TEXT REFERENCES staff (id) ON DELETE SET NULL,
   occurred_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  academy_id TEXT NOT NULL DEFAULT '00000000-0000-4000-8000-000000000001',
   CHECK (kind = 'correcao' OR direction = CASE WHEN kind IN ('saldo_inicial', 'compra', 'devolucao', 'ajuste_entrada') THEN 'entrada' ELSE 'saida' END),
   CHECK (qty_after = qty_before + CASE direction WHEN 'entrada' THEN quantity ELSE -quantity END),
   CHECK ((kind = 'correcao') = (corrects_id IS NOT NULL)),
@@ -661,7 +675,8 @@ CREATE TABLE IF NOT EXISTS grad_systems (
   active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
   created_by TEXT REFERENCES staff (id) ON DELETE SET NULL,
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
-  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  academy_id TEXT NOT NULL DEFAULT '00000000-0000-4000-8000-000000000001'
 );
 CREATE UNIQUE INDEX IF NOT EXISTS grad_systems_name ON grad_systems (modality COLLATE NOCASE, name COLLATE NOCASE);
 
@@ -710,7 +725,8 @@ CREATE TABLE IF NOT EXISTS grad_enrollments (
   notes TEXT CHECK (notes IS NULL OR length(notes) BETWEEN 1 AND 2000),
   created_by TEXT REFERENCES staff (id) ON DELETE SET NULL,
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
-  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  academy_id TEXT NOT NULL DEFAULT '00000000-0000-4000-8000-000000000001'
 );
 CREATE UNIQUE INDEX IF NOT EXISTS grad_enrollments_student ON grad_enrollments (student_id, system_id);
 CREATE INDEX IF NOT EXISTS grad_enrollments_level ON grad_enrollments (system_id, level_id);
@@ -742,6 +758,7 @@ CREATE TABLE IF NOT EXISTS grad_records (
   request_id TEXT CHECK (request_id IS NULL OR length(request_id) BETWEEN 8 AND 64),
   staff_id TEXT REFERENCES staff (id) ON DELETE SET NULL,
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  academy_id TEXT NOT NULL DEFAULT '00000000-0000-4000-8000-000000000001',
   CHECK ((from_level_id IS NULL) = (from_degree IS NULL) AND (from_level_id IS NULL) = (from_position IS NULL) AND (from_level_id IS NULL) = (from_label IS NULL)),
   CHECK (kind <> 'inicial' OR (from_level_id IS NULL AND prev_id IS NULL)),
   CHECK (kind <> 'promocao' OR (from_level_id IS NOT NULL AND prev_id IS NOT NULL)),
@@ -785,6 +802,7 @@ CREATE TABLE IF NOT EXISTS grad_evaluations (
   recorded_at TEXT,
   cancelled_by TEXT REFERENCES staff (id) ON DELETE SET NULL,
   cancelled_at TEXT,
+  academy_id TEXT NOT NULL DEFAULT '00000000-0000-4000-8000-000000000001',
   CHECK ((status IN ('realizada', 'anulada')) = (result IS NOT NULL)),
   CHECK (result IS NULL OR (date IS NOT NULL AND level_id IS NOT NULL AND degree IS NOT NULL AND level_label IS NOT NULL AND recorded_at IS NOT NULL)),
   CHECK (status <> 'agendada' OR (scheduled_for IS NOT NULL AND date IS NULL)),
@@ -896,7 +914,8 @@ CREATE TABLE IF NOT EXISTS notices (
   ends_on TEXT CHECK (ends_on IS NULL OR (ends_on GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' AND ends_on >= starts_on)),
   created_by TEXT REFERENCES staff (id) ON DELETE SET NULL,
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
-  updated_at TEXT
+  updated_at TEXT,
+  academy_id TEXT NOT NULL DEFAULT '00000000-0000-4000-8000-000000000001'
 );
 CREATE INDEX IF NOT EXISTS notices_live ON notices (starts_on, ends_on);
 
@@ -941,6 +960,7 @@ CREATE TABLE IF NOT EXISTS events (
   created_by TEXT REFERENCES staff (id) ON DELETE SET NULL,
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
   updated_at TEXT,
+  academy_id TEXT NOT NULL DEFAULT '00000000-0000-4000-8000-000000000001',
   CHECK (status <> 'cancelled' OR cancelled_at IS NOT NULL),
   CHECK (status = 'cancelled' OR cancel_reason IS NULL)
 );
@@ -1086,6 +1106,7 @@ CREATE TABLE IF NOT EXISTS comm_campaigns (
   cancelled_at TEXT,
   cancel_reason TEXT CHECK (cancel_reason IS NULL OR length(trim(cancel_reason)) BETWEEN 2 AND 300),
   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  academy_id TEXT NOT NULL DEFAULT '00000000-0000-4000-8000-000000000001',
   CHECK (status <> 'scheduled' OR scheduled_for IS NOT NULL),
   CHECK ((status = 'cancelled') = (cancelled_at IS NOT NULL))
 );
@@ -1116,6 +1137,7 @@ CREATE TABLE IF NOT EXISTS comm_deliveries (
   sent_at TEXT,
   read_at TEXT,
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  academy_id TEXT NOT NULL DEFAULT '00000000-0000-4000-8000-000000000001',
   CHECK ((recipient_kind = 'staff' AND staff_id IS NOT NULL AND student_id IS NULL) OR (recipient_kind IN ('student', 'guardian') AND (student_id IS NOT NULL OR portal_account_id IS NOT NULL) AND staff_id IS NULL)),
   CHECK (status NOT IN ('sent', 'delivered', 'read') OR sent_at IS NOT NULL),
   CHECK (channel = 'internal' OR status NOT IN ('sent', 'delivered', 'read') OR (provider <> 'none' AND provider_ref IS NOT NULL))
@@ -1139,7 +1161,8 @@ CREATE TABLE IF NOT EXISTS comm_automation_runs (
   failed_count INTEGER NOT NULL DEFAULT 0 CHECK (failed_count >= 0),
   note TEXT CHECK (note IS NULL OR length(note) <= 300),
   triggered_by TEXT REFERENCES staff (id) ON DELETE SET NULL,
-  ran_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+  ran_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  academy_id TEXT NOT NULL DEFAULT '00000000-0000-4000-8000-000000000001'
 );
 CREATE INDEX IF NOT EXISTS comm_automation_runs_at ON comm_automation_runs (ran_at DESC);
 CREATE INDEX IF NOT EXISTS comm_automation_runs_rule ON comm_automation_runs (automation_id, ran_at DESC);
@@ -1167,7 +1190,8 @@ CREATE TABLE IF NOT EXISTS fin_plans (
   active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
   created_by TEXT REFERENCES staff (id) ON DELETE SET NULL,
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
-  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  academy_id TEXT NOT NULL DEFAULT '00000000-0000-4000-8000-000000000001'
 );
 CREATE UNIQUE INDEX IF NOT EXISTS fin_plans_name ON fin_plans (name COLLATE NOCASE);
 
@@ -1191,6 +1215,7 @@ CREATE TABLE IF NOT EXISTS fin_subscriptions (
   ended_at TEXT,
   end_reason TEXT CHECK (end_reason IS NULL OR length(end_reason) <= 200),
   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  academy_id TEXT NOT NULL DEFAULT '00000000-0000-4000-8000-000000000001',
   CHECK (discount_cents <= amount_cents),
   CHECK ((status = 'encerrada') = (ended_at IS NOT NULL))
 );
@@ -1221,6 +1246,7 @@ CREATE TABLE IF NOT EXISTS fin_charges (
   created_by TEXT REFERENCES staff (id) ON DELETE SET NULL,
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  academy_id TEXT NOT NULL DEFAULT '00000000-0000-4000-8000-000000000001',
   CHECK (discount_cents <= amount_cents + surcharge_cents),
   CHECK (paid_cents <= amount_cents - discount_cents + surcharge_cents),
   CHECK ((kind = 'mensalidade') = (subscription_id IS NOT NULL AND competence IS NOT NULL)),
@@ -1249,6 +1275,7 @@ CREATE TABLE IF NOT EXISTS fin_payments (
   reversed_at TEXT,
   reversed_by TEXT REFERENCES staff (id) ON DELETE SET NULL,
   reverse_reason TEXT CHECK (reverse_reason IS NULL OR length(reverse_reason) BETWEEN 3 AND 200),
+  academy_id TEXT NOT NULL DEFAULT '00000000-0000-4000-8000-000000000001',
   CHECK ((reversed_at IS NULL) = (reverse_reason IS NULL))
 );
 CREATE INDEX IF NOT EXISTS fin_payments_charge ON fin_payments (charge_id);
@@ -1331,7 +1358,8 @@ CREATE TABLE IF NOT EXISTS fin_expense_recurrences (
   active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
   created_by TEXT REFERENCES staff (id) ON DELETE SET NULL,
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
-  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  academy_id TEXT NOT NULL DEFAULT '00000000-0000-4000-8000-000000000001'
 );
 CREATE TABLE IF NOT EXISTS fin_expenses (
   id TEXT PRIMARY KEY,
@@ -1352,6 +1380,7 @@ CREATE TABLE IF NOT EXISTS fin_expenses (
   created_by TEXT REFERENCES staff (id) ON DELETE SET NULL,
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  academy_id TEXT NOT NULL DEFAULT '00000000-0000-4000-8000-000000000001',
   CHECK ((paid_at IS NULL) = (paid_method IS NULL)),
   CHECK (paid_at IS NULL OR cancelled_at IS NULL),
   CHECK ((cancelled_at IS NULL) = (cancel_reason IS NULL)),
@@ -1379,7 +1408,8 @@ CREATE TABLE IF NOT EXISTS fin_history (
   action TEXT NOT NULL CHECK (length(action) BETWEEN 2 AND 40),
   detail TEXT CHECK (detail IS NULL OR (json_valid(detail) AND length(detail) <= 2000)),
   staff_id TEXT REFERENCES staff (id) ON DELETE SET NULL,
-  at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+  at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  academy_id TEXT NOT NULL DEFAULT '00000000-0000-4000-8000-000000000001'
 );
 CREATE INDEX IF NOT EXISTS fin_history_entity ON fin_history (entity, entity_id, id);
 CREATE INDEX IF NOT EXISTS fin_history_student ON fin_history (student_id, id);
@@ -1413,8 +1443,70 @@ CREATE TABLE access_invites (
   revoked_by TEXT REFERENCES staff (id) ON DELETE SET NULL,
   reissued_from_id TEXT REFERENCES access_invites (id) ON DELETE SET NULL,
   created_by TEXT REFERENCES staff (id) ON DELETE SET NULL,
-  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  academy_id TEXT NOT NULL DEFAULT '00000000-0000-4000-8000-000000000001'
 );
 CREATE INDEX access_invites_email ON access_invites (email, created_at DESC);
 CREATE INDEX access_invites_student ON access_invites (student_id, created_at DESC);
 CREATE INDEX access_invites_status ON access_invites (used_at, revoked_at, expires_at);
+
+-- ---------- SaaS Multi-Academia, Trial de 7 dias e Planos/Assinatura (migração 017) ----------
+CREATE TABLE IF NOT EXISTS academies (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL CHECK (length(trim(name)) BETWEEN 2 AND 80),
+  slug TEXT NOT NULL UNIQUE COLLATE NOCASE CHECK (length(trim(slug)) BETWEEN 2 AND 80),
+  primary_modality TEXT NOT NULL DEFAULT 'jiu-jitsu' CHECK (length(trim(primary_modality)) BETWEEN 2 AND 60),
+  plan_code TEXT NOT NULL DEFAULT 'essencial' CHECK (plan_code IN ('essencial', 'pro', 'master')),
+  subscription_status TEXT NOT NULL DEFAULT 'trialing' CHECK (subscription_status IN ('trialing', 'active', 'past_due', 'canceled')),
+  billing_cycle TEXT NOT NULL DEFAULT 'monthly' CHECK (billing_cycle IN ('monthly', 'yearly')),
+  trial_ends_at TEXT,
+  pending_plan_code TEXT CHECK (pending_plan_code IS NULL OR pending_plan_code IN ('essencial', 'pro', 'master')),
+  pending_billing_cycle TEXT CHECK (pending_billing_cycle IS NULL OR pending_billing_cycle IN ('monthly', 'yearly')),
+  pending_requested_at TEXT,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+CREATE INDEX IF NOT EXISTS academies_status ON academies (subscription_status, trial_ends_at);
+
+INSERT OR IGNORE INTO academies (id, name, slug, primary_modality, plan_code, subscription_status, billing_cycle, trial_ends_at)
+VALUES ('00000000-0000-4000-8000-000000000001', 'Academia Padrão', 'academia-padrao', 'jiu-jitsu', 'pro', 'active', 'monthly', NULL);
+
+CREATE TABLE IF NOT EXISTS academy_settings (
+  academy_id TEXT NOT NULL REFERENCES academies (id) ON DELETE CASCADE,
+  key TEXT NOT NULL CHECK (length(trim(key)) BETWEEN 1 AND 80),
+  value TEXT,
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  PRIMARY KEY (academy_id, key)
+);
+
+CREATE INDEX IF NOT EXISTS staff_academy ON staff (academy_id);
+CREATE INDEX IF NOT EXISTS audit_log_academy ON audit_log (academy_id);
+CREATE INDEX IF NOT EXISTS students_academy ON students (academy_id);
+CREATE INDEX IF NOT EXISTS classes_academy ON classes (academy_id);
+CREATE INDEX IF NOT EXISTS lessons_academy ON lessons (academy_id);
+CREATE INDEX IF NOT EXISTS agenda_exceptions_academy ON agenda_exceptions (academy_id);
+CREATE INDEX IF NOT EXISTS portal_accounts_academy ON portal_accounts (academy_id);
+CREATE INDEX IF NOT EXISTS checkin_requests_academy ON checkin_requests (academy_id);
+CREATE INDEX IF NOT EXISTS crm_leads_academy ON crm_leads (academy_id);
+CREATE INDEX IF NOT EXISTS crm_interactions_academy ON crm_interactions (academy_id);
+CREATE INDEX IF NOT EXISTS crm_tasks_academy ON crm_tasks (academy_id);
+CREATE INDEX IF NOT EXISTS stock_categories_academy ON stock_categories (academy_id);
+CREATE INDEX IF NOT EXISTS stock_products_academy ON stock_products (academy_id);
+CREATE INDEX IF NOT EXISTS stock_movements_academy ON stock_movements (academy_id);
+CREATE INDEX IF NOT EXISTS grad_systems_academy ON grad_systems (academy_id);
+CREATE INDEX IF NOT EXISTS grad_enrollments_academy ON grad_enrollments (academy_id);
+CREATE INDEX IF NOT EXISTS grad_records_academy ON grad_records (academy_id);
+CREATE INDEX IF NOT EXISTS grad_evaluations_academy ON grad_evaluations (academy_id);
+CREATE INDEX IF NOT EXISTS notices_academy ON notices (academy_id);
+CREATE INDEX IF NOT EXISTS events_academy ON events (academy_id);
+CREATE INDEX IF NOT EXISTS comm_campaigns_academy ON comm_campaigns (academy_id);
+CREATE INDEX IF NOT EXISTS comm_deliveries_academy ON comm_deliveries (academy_id);
+CREATE INDEX IF NOT EXISTS comm_automation_runs_academy ON comm_automation_runs (academy_id);
+CREATE INDEX IF NOT EXISTS fin_plans_academy ON fin_plans (academy_id);
+CREATE INDEX IF NOT EXISTS fin_subscriptions_academy ON fin_subscriptions (academy_id);
+CREATE INDEX IF NOT EXISTS fin_charges_academy ON fin_charges (academy_id);
+CREATE INDEX IF NOT EXISTS fin_payments_academy ON fin_payments (academy_id);
+CREATE INDEX IF NOT EXISTS fin_expense_recurrences_academy ON fin_expense_recurrences (academy_id);
+CREATE INDEX IF NOT EXISTS fin_expenses_academy ON fin_expenses (academy_id);
+CREATE INDEX IF NOT EXISTS fin_history_academy ON fin_history (academy_id);
+CREATE INDEX IF NOT EXISTS access_invites_academy ON access_invites (academy_id);

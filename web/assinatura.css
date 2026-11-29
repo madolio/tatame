@@ -1,0 +1,218 @@
+/* =====================================================================
+   TATAME — Plano e Assinatura SaaS + Pill de Teste Grátis (Admin)
+   Identidade aprovada: #0A0A0B, grafite (#121214 / #18181B), #E5383B / #C8191F, Plus Jakarta Sans.
+   Usa os tokens e componentes de web/ui-kit.css (.tk-*).
+   ===================================================================== */
+
+/* Pill discreto no cabeçalho do Painel do Admin durante o período de teste grátis */
+.tk-trial-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  margin-bottom: 14px;
+}
+.tk-trial-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: var(--tk-surface-2, #18181B);
+  border: 1px solid var(--tk-red-line, rgba(229, 56, 59, .38));
+  color: var(--tk-text, #F4F4F5);
+  font-family: var(--tk-font, 'Plus Jakarta Sans', sans-serif);
+  font-size: 12.5px;
+  font-weight: 600;
+  text-decoration: none;
+  line-height: 1.2;
+  transition: border-color .15s ease, background-color .15s ease;
+}
+.tk-trial-pill:hover {
+  background: rgba(229, 56, 59, .14);
+  border-color: var(--tk-red, #E5383B);
+}
+.tk-trial-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--tk-red, #E5383B);
+  box-shadow: 0 0 0 3px rgba(229, 56, 59, .22);
+  flex: none;
+}
+.tk-trial-pill.is-expired {
+  border-color: var(--tk-bad-line, rgba(255, 92, 108, .42));
+  background: var(--tk-bad-soft, rgba(255, 92, 108, .12));
+}
+.tk-trial-cta {
+  color: var(--tk-red-fg, #FF7B7E);
+  font-weight: 700;
+}
+
+/* Tela Plano e Assinatura */
+.sub-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.sub-head-row {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.sub-summary-grid {
+  display: grid;
+  grid-template-columns: 1.4fr 1fr;
+  gap: 14px;
+}
+.sub-meta-list {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}
+.sub-meta-box {
+  background: var(--tk-surface-2, #18181B);
+  border: 1px solid var(--tk-border, rgba(255, 255, 255, .08));
+  border-radius: var(--tk-r, 9px);
+  padding: 10px 12px;
+}
+.sub-meta-box small {
+  display: block;
+  font-size: 11px;
+  color: var(--tk-text-sec, #94A3B8);
+  font-weight: 600;
+  margin-bottom: 3px;
+}
+.sub-meta-box b {
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--tk-text, #F4F4F5);
+  font-variant-numeric: tabular-nums;
+}
+
+.sub-cycle-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.sub-plans-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+  align-items: stretch;
+}
+.sub-plan-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 16px;
+  position: relative;
+}
+.sub-plan-card.is-highlight {
+  border-color: var(--tk-red-line, rgba(229, 56, 59, .45));
+  background: linear-gradient(165deg, rgba(229, 56, 59, .09), rgba(18, 18, 20, 1) 46%);
+}
+.sub-plan-card.is-current {
+  border-color: var(--tk-good-line, rgba(60, 192, 142, .45));
+}
+.sub-plan-top {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.sub-plan-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.sub-plan-name {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 800;
+  letter-spacing: -.02em;
+  color: var(--tk-text, #F4F4F5);
+}
+.sub-price-row {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  margin-top: 4px;
+}
+.sub-price-val {
+  font-size: 28px;
+  font-weight: 800;
+  letter-spacing: -.03em;
+  font-variant-numeric: tabular-nums;
+  color: var(--tk-text, #F4F4F5);
+}
+.sub-price-per {
+  font-size: 12.5px;
+  color: var(--tk-text-sec, #94A3B8);
+  font-weight: 600;
+}
+.sub-price-note {
+  font-size: 11.5px;
+  color: var(--tk-text-muted, #64748B);
+  min-height: 16px;
+}
+.sub-features {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.sub-features li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 12.8px;
+  line-height: 1.4;
+  color: var(--tk-text-sec, #94A3B8);
+}
+.sub-features li svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--tk-good, #3CC08E);
+}
+.sub-plan-foot {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--tk-border, rgba(255, 255, 255, .08));
+}
+.sub-plan-foot .tk-btn {
+  width: 100%;
+}
+
+@media (max-width: 980px) {
+  .sub-summary-grid {
+    grid-template-columns: 1fr;
+  }
+  .sub-plans-grid {
+    grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 600px) {
+  .tk-trial-bar {
+    justify-content: stretch;
+  }
+  .tk-trial-pill {
+    width: 100%;
+    justify-content: center;
+    font-size: 12px;
+    padding: 7px 10px;
+  }
+  .sub-meta-list {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+  }
+}

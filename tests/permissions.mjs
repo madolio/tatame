@@ -409,6 +409,10 @@ const T = [
   ['POST', '/api/admin/invites/00000000-0000-4000-8000-0000000000aa/reissue', {}, [401, 403, 404]],
   ['GET', '/api/invites/public/check', null, [404, 404, 404]],
   ['POST', '/api/invites/public/consume', { token: 'curto' }, [400, 400, 400]],
+  // SaaS Multi-Academia e Planos/Assinatura (017): cadastro self-service público; gestão de plano exclusiva do administrador (professor recebe 403).
+  ['POST', '/api/public/academies/register', { academy_name: 'A' }, [400, 400, 400]],
+  ['GET', '/api/admin/subscription', null, [401, 403, 'ok']],
+  ['POST', '/api/admin/subscription/checkout', { plan_code: 'pro', billing_cycle: 'monthly' }, [401, 403, 'ok']],
   ['GET', '/api/fin/nada', null, [401, 403, 404]],
   ['GET', '/api/nao-existe', null, [401, 404, 404]]
 ];

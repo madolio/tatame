@@ -18,7 +18,7 @@ const BASE = expectedAfter(['000_base.sql']);
 const FINAL = expectedAfter(migrationFiles());
 
 try {
-  ok(migrationFiles().join() === '000_base.sql,001_recuperacao_senha.sql,002_marcador_de_chamada.sql,003_auditoria_e_ultimo_admin.sql,004_agenda_cancelamento.sql,005_portal_aluno.sql,006_diario_de_aulas.sql,007_checkin_solicitacoes.sql,008_crm.sql,009_estoque.sql,010_graduacao.sql,011_avisos.sql,012_turmas_matriculas.sql,013_eventos_campeonatos.sql,014_financeiro.sql,015_comunicacao_automacoes.sql,016_convites_acesso.sql', 'migrações encontradas em ordem: 000 a 015');
+  ok(migrationFiles().join() === '000_base.sql,001_recuperacao_senha.sql,002_marcador_de_chamada.sql,003_auditoria_e_ultimo_admin.sql,004_agenda_cancelamento.sql,005_portal_aluno.sql,006_diario_de_aulas.sql,007_checkin_solicitacoes.sql,008_crm.sql,009_estoque.sql,010_graduacao.sql,011_avisos.sql,012_turmas_matriculas.sql,013_eventos_campeonatos.sql,014_financeiro.sql,015_comunicacao_automacoes.sql,016_convites_acesso.sql,017_saas_academies_plans.sql', 'migrações encontradas em ordem: 000 a 017');
   ok(diffSchemas(FINAL, fpOf(make('schemasql', readFileSync(MIGRATIONS_DIR + '../schema.sql', 'utf8')))).length === 0, 'schema.sql e cadeia 000..014 sem diferenças');
   const base = sqlOf('000_base.sql');
   ok(kinds(BASE, make('igual', base)).length === 0, 'banco igual a 17f1fbd: nenhuma diferença');
@@ -70,7 +70,7 @@ try {
 
   // check
   h = await run('check', '--env', 'local', '--sqlite', prodLike);
-  ok(h.code === 0 && /pendentes: 001_recuperacao_senha.sql, 002_marcador_de_chamada.sql, 003_auditoria_e_ultimo_admin.sql, 004_agenda_cancelamento.sql, 005_portal_aluno.sql, 006_diario_de_aulas.sql, 007_checkin_solicitacoes.sql, 008_crm.sql, 009_estoque.sql, 010_graduacao.sql, 011_avisos.sql, 012_turmas_matriculas.sql, 013_eventos_campeonatos.sql, 014_financeiro.sql, 015_comunicacao_automacoes.sql, 016_convites_acesso.sql/.test(h.out.join('\n')), 'check: base registrada confere e lista 001 a 015 como pendentes');
+  ok(h.code === 0 && /pendentes: 001_recuperacao_senha.sql, 002_marcador_de_chamada.sql, 003_auditoria_e_ultimo_admin.sql, 004_agenda_cancelamento.sql, 005_portal_aluno.sql, 006_diario_de_aulas.sql, 007_checkin_solicitacoes.sql, 008_crm.sql, 009_estoque.sql, 010_graduacao.sql, 011_avisos.sql, 012_turmas_matriculas.sql, 013_eventos_campeonatos.sql, 014_financeiro.sql, 015_comunicacao_automacoes.sql, 016_convites_acesso.sql, 017_saas_academies_plans.sql/.test(h.out.join('\n')), 'check: base registrada confere e lista 001 a 017 como pendentes');
   const broken = make('broken', base, 'PRAGMA foreign_keys = OFF', "INSERT INTO attendance (lesson_id, student_id) VALUES ('nao-existe', 'nem-este')", sqlOf('../migrations/000_base.sql').slice(0, 0));
   { const db = new DatabaseSync(broken); db.exec(`CREATE TABLE IF NOT EXISTS d1_migrations(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE, applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL); INSERT INTO d1_migrations (name) VALUES ('000_base.sql')`); db.close(); }
   h = await run('check', '--env', 'local', '--sqlite', broken);

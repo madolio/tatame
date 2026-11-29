@@ -158,14 +158,435 @@ function checkPassword(p, { email = null, name = null } = {}) {
 }
 const checkEmail = e => { const s = str(e, { max: 120, field: 'E-mail', required: true }).toLowerCase(); if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(s)) bad('E-mail inválido.'); return s; };
 
-// ---------- banco ----------
+// ---------- banco & isolamento multi-academia (SaaS, migração 017) ----------
 const all = (db, sql, ...p) => db.prepare(sql).bind(...p).all().then(r => r.results || []);
 const first = (db, sql, ...p) => db.prepare(sql).bind(...p).first();
 const run = (db, sql, ...p) => db.prepare(sql).bind(...p).run();
 
+const DEFAULT_ACADEMY_ID = '00000000-0000-4000-8000-000000000001';
+const TRIAL_DAYS = 7;
+const SAAS_PLAN_CODES = ['essencial', 'pro', 'master'];
+const SAAS_BILLING_CYCLES = ['monthly', 'yearly'];
+const SAAS_PLANS = [
+  {
+    code: 'essencial',
+    name: 'Essencial',
+    tagline: 'Para academias começando a digitalizar o tatame.',
+    highlight: false,
+    max_students: 80,
+    price_monthly_cents: 9900,
+    price_yearly_cents: 94800,
+    price_yearly_monthly_cents: 7900,
+    features: [
+      'Até 80 alunos ativos',
+      'Agenda semanal, chamada e check-in',
+      'Graduação, técnicas e histórico do aluno',
+      'Portal do Aluno e da Família (somente leitura no financeiro)'
+    ]
+  },
+  {
+    code: 'pro',
+    name: 'Pro',
+    tagline: 'Gestão completa para academias em crescimento.',
+    highlight: true,
+    badge: 'Mais escolhido',
+    max_students: 250,
+    price_monthly_cents: 17900,
+    price_yearly_cents: 171600,
+    price_yearly_monthly_cents: 14300,
+    features: [
+      'Até 250 alunos ativos',
+      'Tudo do plano Essencial',
+      'Financeiro completo, inadimplência e caixa',
+      'CRM comercial, retenção, eventos e automações',
+      'Diário pedagógico e gestão de convites (72h)'
+    ]
+  },
+  {
+    code: 'master',
+    name: 'Master',
+    tagline: 'Operação avançada com escala e inteligência.',
+    highlight: false,
+    max_students: null,
+    price_monthly_cents: 29900,
+    price_yearly_cents: 286800,
+    price_yearly_monthly_cents: 23900,
+    features: [
+      'Alunos ativos ilimitados',
+      'Tudo do plano Pro',
+      'Dashboard gerencial e Inteligência avançada',
+      'Controle completo de estoque e materiais',
+      'Exportações ilimitadas e suporte prioritário'
+    ]
+  }
+];
+
+const TENANT_ROOT_TABLES = new Set([
+  'staff', 'audit_log', 'students', 'classes', 'lessons', 'agenda_exceptions',
+  'portal_accounts', 'checkin_requests', 'crm_leads', 'crm_interactions', 'crm_tasks',
+  'stock_categories', 'stock_products', 'stock_movements', 'grad_systems',
+  'grad_enrollments', 'grad_records', 'grad_evaluations', 'notices', 'events',
+  'comm_campaigns', 'comm_deliveries', 'comm_automation_runs', 'fin_plans',
+  'fin_subscriptions', 'fin_charges', 'fin_payments', 'fin_expense_recurrences',
+  'fin_expenses', 'fin_history', 'access_invites'
+]);
+
+const TENANT_CHILD_PREDICATES = {
+  attendance: aid => `lesson_id IN (SELECT id FROM lessons WHERE academy_id = '${aid}')`,
+  lesson_techniques: aid => `lesson_id IN (SELECT id FROM lessons WHERE academy_id = '${aid}')`,
+  skills: aid => `student_id IN (SELECT id FROM students WHERE academy_id = '${aid}')`,
+  skill_history: aid => `student_id IN (SELECT id FROM students WHERE academy_id = '${aid}')`,
+  promotions: aid => `student_id IN (SELECT id FROM students WHERE academy_id = '${aid}')`,
+  portal_links: aid => `student_id IN (SELECT id FROM students WHERE academy_id = '${aid}')`,
+  portal_invites: aid => `account_id IN (SELECT id FROM portal_accounts WHERE academy_id = '${aid}')`,
+  student_instructors: aid => `student_id IN (SELECT id FROM students WHERE academy_id = '${aid}')`,
+  lesson_journal: aid => `lesson_id IN (SELECT id FROM lessons WHERE academy_id = '${aid}')`,
+  lesson_journal_techniques: aid => `lesson_id IN (SELECT id FROM lessons WHERE academy_id = '${aid}')`,
+  class_enrollments: aid => `class_id IN (SELECT id FROM classes WHERE academy_id = '${aid}')`,
+  stock_variants: aid => `product_id IN (SELECT id FROM stock_products WHERE academy_id = '${aid}')`,
+  grad_levels: aid => `system_id IN (SELECT id FROM grad_systems WHERE academy_id = '${aid}')`,
+  grad_criteria: aid => `system_id IN (SELECT id FROM grad_systems WHERE academy_id = '${aid}')`,
+  grad_evaluation_scores: aid => `evaluation_id IN (SELECT id FROM grad_evaluations WHERE academy_id = '${aid}')`,
+  event_categories: aid => `event_id IN (SELECT id FROM events WHERE academy_id = '${aid}')`,
+  event_registrations: aid => `event_id IN (SELECT id FROM events WHERE academy_id = '${aid}')`,
+  event_results: aid => `event_id IN (SELECT id FROM events WHERE academy_id = '${aid}')`
+};
+const TENANT_CHILD_PARENT = {
+  attendance: 'lessons', lesson_techniques: 'lessons', skills: 'students', skill_history: 'students',
+  promotions: 'students', portal_links: 'students', portal_invites: 'portal_accounts',
+  student_instructors: 'students', lesson_journal: 'lessons', lesson_journal_techniques: 'lessons',
+  class_enrollments: 'classes', stock_variants: 'stock_products', grad_levels: 'grad_systems',
+  grad_criteria: 'grad_systems', grad_evaluation_scores: 'grad_evaluations',
+  event_categories: 'events', event_registrations: 'events', event_results: 'events'
+};
+
+const SQL_NO_ALIAS_KW = new Set([
+  'WHERE', 'JOIN', 'LEFT', 'RIGHT', 'INNER', 'OUTER', 'CROSS', 'NATURAL', 'FULL',
+  'ON', 'USING', 'GROUP', 'ORDER', 'LIMIT', 'OFFSET', 'HAVING', 'UNION',
+  'INTERSECT', 'EXCEPT', 'SET', 'VALUES', 'SELECT', 'AND', 'OR', 'END',
+  'ELSE', 'THEN', 'WHEN', 'CASE', 'RETURNING', 'WINDOW'
+]);
+
+function tokenizeSql(sql) {
+  const toks = [];
+  let i = 0, n = sql.length;
+  while (i < n) {
+    const ch = sql[i];
+    if (/\s/.test(ch)) {
+      let j = i + 1; while (j < n && /\s/.test(sql[j])) j++;
+      toks.push({ t: 'ws', v: sql.slice(i, j) }); i = j;
+    } else if (ch === "'") {
+      let j = i + 1;
+      while (j < n) { if (sql[j] === "'" && sql[j + 1] === "'") { j += 2; continue; } if (sql[j] === "'") { j++; break; } j++; }
+      toks.push({ t: 'str', v: sql.slice(i, j) }); i = j;
+    } else if (ch === '"') {
+      let j = i + 1;
+      while (j < n) { if (sql[j] === '"' && sql[j + 1] === '"') { j += 2; continue; } if (sql[j] === '"') { j++; break; } j++; }
+      toks.push({ t: 'id', v: sql.slice(i, j) }); i = j;
+    } else if (ch === '-' && sql[i + 1] === '-') {
+      let j = i + 2; while (j < n && sql[j] !== '\n') j++;
+      toks.push({ t: 'cmt', v: sql.slice(i, j) }); i = j;
+    } else if (ch === '/' && sql[i + 1] === '*') {
+      const end = sql.indexOf('*/', i + 2);
+      const j = end < 0 ? n : end + 2;
+      toks.push({ t: 'cmt', v: sql.slice(i, j) }); i = j;
+    } else if (/[A-Za-z_]/.test(ch)) {
+      let j = i + 1; while (j < n && /[A-Za-z0-9_]/.test(sql[j])) j++;
+      toks.push({ t: 'word', v: sql.slice(i, j) }); i = j;
+    } else {
+      toks.push({ t: 'sym', v: ch }); i++;
+    }
+  }
+  return toks;
+}
+
+function nextSig(toks, idx) {
+  for (let i = idx + 1; i < toks.length; i++) if (toks[i].t !== 'ws' && toks[i].t !== 'cmt') return i;
+  return -1;
+}
+function prevSig(toks, idx) {
+  for (let i = idx - 1; i >= 0; i--) if (toks[i].t !== 'ws' && toks[i].t !== 'cmt') return i;
+  return -1;
+}
+function hasGlobalHint(toks, fromIdx, toIdx) {
+  for (let i = fromIdx + 1; i < toIdx; i++) if (toks[i].t === 'cmt' && /\/\*\s*global\s*\*\//i.test(toks[i].v)) return true;
+  return false;
+}
+function scopePredicateFor(tbl, aid, scopedTables) {
+  if (TENANT_ROOT_TABLES.has(tbl) && (!scopedTables || scopedTables.has(tbl))) return `academy_id = '${aid}'`;
+  if (TENANT_CHILD_PREDICATES[tbl]) {
+    const parent = TENANT_CHILD_PARENT[tbl];
+    if (!scopedTables || !parent || scopedTables.has(parent)) return TENANT_CHILD_PREDICATES[tbl](aid);
+  }
+  return null;
+}
+
+// Reescrita determinística por tokens SQL para isolamento estrito por academy_id em toda leitura e escrita.
+function scopeSqlForAcademy(sql, academyId, scopedTables = null) {
+  if (!UUID_RE.test(academyId)) throw new Error('academy_id inválido no escopo do banco.');
+  const toks = tokenizeSql(sql);
+  const nonDefault = academyId !== DEFAULT_ACADEMY_ID;
+
+  // 1) Identifica o tipo do comando de topo (INSERT / UPDATE / DELETE / SELECT)
+  const firstIdx = nextSig(toks, -1);
+  if (firstIdx < 0) return sql;
+  const firstKw = toks[firstIdx].t === 'word' ? toks[firstIdx].v.toUpperCase() : '';
+
+  const skipFromIdx = new Set();
+  const out = toks.map(tk => tk.v);
+
+  // Auxiliar para injetar/envolver WHERE no nível 0 de UPDATE ou DELETE
+  const scopeTopWhere = (startIdx, pred) => {
+    let depth = 0, whereIdx = -1, endIdx = toks.length;
+    for (let i = startIdx; i < toks.length; i++) {
+      const tk = toks[i];
+      if (tk.t === 'sym' && tk.v === '(') depth++;
+      else if (tk.t === 'sym' && tk.v === ')') depth--;
+      else if (depth === 0 && tk.t === 'word') {
+        const up = tk.v.toUpperCase();
+        if (up === 'WHERE' && whereIdx < 0) whereIdx = i;
+        else if (up === 'ORDER' || up === 'LIMIT' || up === 'RETURNING') { endIdx = i; break; }
+      } else if (depth === 0 && tk.t === 'sym' && tk.v === ';') { endIdx = i; break; }
+    }
+    if (whereIdx >= 0) {
+      out[whereIdx] = `WHERE (${pred}) AND (`;
+      // Fecha parêntese antes do fim (ORDER/LIMIT/; ou final)
+      let lastContent = endIdx - 1;
+      while (lastContent > whereIdx && (toks[lastContent].t === 'ws' || toks[lastContent].t === 'cmt')) lastContent--;
+      out[lastContent] = out[lastContent] + ')';
+    } else {
+      let lastContent = endIdx - 1;
+      while (lastContent >= startIdx && (toks[lastContent].t === 'ws' || toks[lastContent].t === 'cmt')) lastContent--;
+      out[lastContent] = out[lastContent] + ` WHERE (${pred})`;
+    }
+  };
+
+  if (firstKw === 'INSERT') {
+    let i = firstIdx;
+    while (i >= 0 && !(toks[i].t === 'word' && toks[i].v.toUpperCase() === 'INTO')) i = nextSig(toks, i);
+    const tblIdx = i >= 0 ? nextSig(toks, i) : -1;
+    if (tblIdx >= 0 && toks[tblIdx].t === 'word' && !hasGlobalHint(toks, i, tblIdx)) {
+      const tbl = toks[tblIdx].v.toLowerCase();
+      const isSettingsSwap = nonDefault && tbl === 'settings';
+      if ((TENANT_ROOT_TABLES.has(tbl) && (!scopedTables || scopedTables.has(tbl))) || isSettingsSwap) {
+        if (isSettingsSwap) out[tblIdx] = 'academy_settings';
+        const openCol = nextSig(toks, tblIdx);
+        if (openCol >= 0 && toks[openCol].t === 'sym' && toks[openCol].v === '(') {
+          let depth = 0, closeCol = -1, hasCol = false;
+          for (let j = openCol; j < toks.length; j++) {
+            if (toks[j].t === 'sym' && toks[j].v === '(') depth++;
+            else if (toks[j].t === 'sym' && toks[j].v === ')') { depth--; if (depth === 0) { closeCol = j; break; } }
+            else if (depth === 1 && toks[j].t === 'word' && toks[j].v.toLowerCase() === 'academy_id') hasCol = true;
+          }
+          if (!hasCol && closeCol > openCol) {
+            out[openCol] = '(academy_id, ';
+            const afterCol = nextSig(toks, closeCol);
+            const kw = afterCol >= 0 && toks[afterCol].t === 'word' ? toks[afterCol].v.toUpperCase() : '';
+            if (kw === 'VALUES') {
+              let d = 0;
+              for (let j = afterCol + 1; j < toks.length; j++) {
+                const tk = toks[j];
+                if (tk.t === 'sym' && tk.v === '(') { if (d === 0) out[j] = `('${academyId}', `; d++; }
+                else if (tk.t === 'sym' && tk.v === ')') d--;
+                else if (d === 0 && tk.t === 'word' && tk.v.toUpperCase() === 'ON') break;
+                else if (d === 0 && tk.t === 'sym' && tk.v === ';') break;
+              }
+            } else if (kw === 'SELECT') {
+              const afterSel = nextSig(toks, afterCol);
+              if (afterSel >= 0 && toks[afterSel].t === 'word' && toks[afterSel].v.toUpperCase() === 'DISTINCT') {
+                out[afterSel] = `${out[afterSel]} '${academyId}',`;
+              } else {
+                out[afterCol] = `${out[afterCol]} '${academyId}',`;
+              }
+            }
+          }
+          if (isSettingsSwap) {
+            // ON CONFLICT (key) -> ON CONFLICT (academy_id, key)
+            for (let j = closeCol + 1; j < toks.length; j++) {
+              if (toks[j].t === 'word' && toks[j].v.toUpperCase() === 'CONFLICT') {
+                const oc = nextSig(toks, j);
+                if (oc >= 0 && toks[oc].t === 'sym' && toks[oc].v === '(') out[oc] = '(academy_id, ';
+                break;
+              }
+            }
+          }
+        }
+      }
+    }
+  } else if (firstKw === 'UPDATE') {
+    let i = nextSig(toks, firstIdx);
+    if (i >= 0 && toks[i].t === 'word' && toks[i].v.toUpperCase() === 'OR') { i = nextSig(toks, i); i = nextSig(toks, i); }
+    if (i >= 0 && toks[i].t === 'word' && !hasGlobalHint(toks, firstIdx, i)) {
+      const tbl = toks[i].v.toLowerCase();
+      const pred = scopePredicateFor(tbl, academyId, scopedTables);
+      if (pred) scopeTopWhere(i + 1, pred);
+    }
+  } else if (firstKw === 'DELETE') {
+    const fromIdx = nextSig(toks, firstIdx);
+    if (fromIdx >= 0 && toks[fromIdx].t === 'word' && toks[fromIdx].v.toUpperCase() === 'FROM') {
+      skipFromIdx.add(fromIdx);
+      const tblIdx = nextSig(toks, fromIdx);
+      if (tblIdx >= 0 && toks[tblIdx].t === 'word' && !hasGlobalHint(toks, fromIdx, tblIdx)) {
+        const tbl = toks[tblIdx].v.toLowerCase();
+        if (nonDefault && tbl === 'settings') {
+          out[tblIdx] = 'academy_settings';
+          scopeTopWhere(tblIdx + 1, `academy_id = '${academyId}'`);
+        } else {
+          const pred = scopePredicateFor(tbl, academyId, scopedTables);
+          if (pred) scopeTopWhere(tblIdx + 1, pred);
+        }
+      }
+    }
+  }
+
+  // 2) Reescreve TODA referência de tabela em FROM / JOIN (incluindo subqueries, EXISTS, JOINs e INSERT..SELECT)
+  for (let i = 0; i < toks.length; i++) {
+    if (toks[i].t !== 'word') continue;
+    const up = toks[i].v.toUpperCase();
+    if (up !== 'FROM' && up !== 'JOIN') continue;
+    if (skipFromIdx.has(i)) continue;
+    const pIdx = prevSig(toks, i);
+    if (up === 'FROM' && pIdx >= 0 && toks[pIdx].t === 'word' && toks[pIdx].v.toUpperCase() === 'DELETE') continue;
+    const tblIdx = nextSig(toks, i);
+    if (tblIdx < 0 || toks[tblIdx].t !== 'word') continue;
+    if (hasGlobalHint(toks, i, tblIdx)) continue;
+    const tbl = toks[tblIdx].v.toLowerCase();
+    let subq = null;
+    if (nonDefault && tbl === 'settings') {
+      subq = `(SELECT key, value FROM academy_settings WHERE academy_id = '${academyId}')`;
+    } else {
+      const pred = scopePredicateFor(tbl, academyId, scopedTables);
+      if (pred) subq = `(SELECT * FROM ${tbl} WHERE ${pred})`;
+    }
+    if (!subq) continue;
+    const afterIdx = nextSig(toks, tblIdx);
+    const hasAlias = afterIdx >= 0 && toks[afterIdx].t === 'word' && !SQL_NO_ALIAS_KW.has(toks[afterIdx].v.toUpperCase());
+    out[tblIdx] = hasAlias ? subq : `${subq} AS ${tbl}`;
+  }
+
+  return out.join('');
+}
+
+async function getScopedTables(db) {
+  const raw = db._raw || db;
+  const rows = await all(raw, "SELECT name, sql FROM sqlite_master WHERE type = 'table' AND (name = 'academies' OR sql LIKE '%academy_id%')");
+  if (!rows.some(r => r.name === 'academies')) return null;
+  return new Set(rows.filter(r => r.name !== 'academies' && /\bacademy_id\b/i.test(r.sql || '')).map(r => r.name.toLowerCase()));
+}
+
+function tenantDb(rawDb, academyId, scopedTables = null) {
+  const base = rawDb._raw || rawDb;
+  const wrapStmt = stmt => ({
+    _rawStmt: stmt,
+    bind(...args) { return wrapStmt(stmt.bind(...args)); },
+    all() { return stmt.all(); },
+    first(...args) { return stmt.first(...args); },
+    run() { return stmt.run(); }
+  });
+  return {
+    _raw: base,
+    _academyId: academyId,
+    _scopedTables: scopedTables,
+    prepare(sql) { return wrapStmt(base.prepare(scopeSqlForAcademy(sql, academyId, scopedTables))); },
+    batch(stmts) { return base.batch(stmts.map(s => (s && s._rawStmt) ? s._rawStmt : s)); }
+  };
+}
+
+function slugifyAcademy(name) {
+  const s = String(name || '')
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60);
+  return s.length >= 2 ? s : 'academia';
+}
+
+function billingGatewayStatus(env) {
+  const provider = String((env && env.BILLING_PROVIDER) || '').trim().toLowerCase();
+  const hasKey = !!(env && ((env.BILLING_API_KEY && String(env.BILLING_API_KEY).trim()) || (env.BILLING_SECRET_KEY && String(env.BILLING_SECRET_KEY).trim())));
+  const configured = hasKey || (!!provider && provider !== 'none');
+  if (!configured) {
+    return {
+      configured: false,
+      mode: 'demo',
+      provider: 'none',
+      status_label: 'Gateway em modo demonstração / aguardando configuração',
+      message: 'Nenhuma credencial de cobrança (BILLING_*) está configurada neste ambiente. A intenção de plano é registrada sem realizar cobrança real.'
+    };
+  }
+  return {
+    configured: true,
+    mode: 'live',
+    provider: provider || 'configured',
+    status_label: 'Gateway configurado',
+    message: 'Gateway de cobrança pronto para iniciar checkout.'
+  };
+}
+
+function academyTrialMetrics(acad, nowMs = Date.now()) {
+  const status = acad?.subscription_status || 'active';
+  const endsAt = acad?.trial_ends_at || null;
+  const msLeft = endsAt ? Math.max(0, Date.parse(endsAt) - nowMs) : 0;
+  const daysLeft = status === 'trialing' && endsAt ? Math.max(0, Math.ceil(msLeft / 864e5)) : 0;
+  const expired = status === 'trialing' && !!endsAt && Date.parse(endsAt) <= nowMs;
+  return {
+    id: acad?.id || DEFAULT_ACADEMY_ID,
+    name: acad?.name || 'Academia',
+    slug: acad?.slug || 'academia-padrao',
+    primary_modality: acad?.primary_modality || 'Jiu-Jitsu',
+    plan_code: acad?.plan_code || 'pro',
+    subscription_status: status,
+    billing_cycle: acad?.billing_cycle || 'monthly',
+    trial_ends_at: endsAt,
+    trial_days_left: daysLeft,
+    trial_expired: expired,
+    is_trialing: status === 'trialing' && !expired,
+    pending_intent: acad?.pending_plan_code ? {
+      plan_code: acad.pending_plan_code,
+      billing_cycle: acad.pending_billing_cycle || 'monthly',
+      requested_at: acad.pending_requested_at || null
+    } : null,
+    created_at: acad?.created_at || null
+  };
+}
+
+async function getAcademyRow(rawDb, academyId, fallbackName = null) {
+  const base = rawDb._raw || rawDb;
+  const row = await first(base, 'SELECT * FROM academies WHERE id = ?', academyId);
+  if (!row) return null;
+  if (academyId === DEFAULT_ACADEMY_ID && fallbackName) return { ...row, name: fallbackName };
+  return row;
+}
+
+async function buildSubscriptionPayload(rawDb, scopedDb, academyId, env) {
+  const settings = await getSettings(scopedDb);
+  const acad = await getAcademyRow(rawDb, academyId, settings.academy_name || null);
+  const summary = academyTrialMetrics(acad);
+  const [stuCount, staffCount, clsCount] = await Promise.all([
+    first(scopedDb, "SELECT count(*) n FROM students WHERE status = 'ativo'"),
+    first(scopedDb, 'SELECT count(*) n FROM staff WHERE active = 1'),
+    first(scopedDb, 'SELECT count(*) n FROM classes WHERE active = 1')
+  ]);
+  const currentPlan = SAAS_PLANS.find(p => p.code === summary.plan_code) || SAAS_PLANS[1];
+  return {
+    academy: summary,
+    current_plan: currentPlan,
+    usage: {
+      active_students: stuCount?.n || 0,
+      active_staff: staffCount?.n || 0,
+      active_classes: clsCount?.n || 0
+    },
+    plans: SAAS_PLANS,
+    gateway: billingGatewayStatus(env)
+  };
+}
+
 async function getSettings(db) {
   const rows = await all(db, "SELECT key, value FROM settings WHERE key NOT LIKE 'setup\\_token%' ESCAPE '\\'");
-  return Object.fromEntries(rows.map(r => [r.key, r.value]));
+  const obj = Object.fromEntries(rows.map(r => [r.key, r.value]));
+  if (db._academyId && db._raw && !obj.academy_name) {
+    const a = await first(db._raw, 'SELECT name FROM academies WHERE id = ?', db._academyId);
+    if (a?.name) obj.academy_name = a.name;
+  }
+  return obj;
 }
 
 // ---------- sessão ----------
@@ -185,19 +606,22 @@ async function createSession(db, staffId) {
 }
 
 // Devolve a pessoa logada e, quando a sessão está perto de vencer, o cookie renovado (ctx.cookie).
-async function currentStaff(req, db, ctx = {}) {
+async function currentStaff(req, db, ctx = {}, hasAcad = false) {
+  const raw = db._raw || db;
   const token = cookieOf(req, COOKIE);
   if (!token || !/^[0-9a-f]{64}$/.test(token)) return null;
   const th = await sha256(token);
-  const row = await first(db, `SELECT s.id, s.name, s.email, s.role, s.belt, a.expires_at, a.created_at FROM auth_sessions a JOIN staff s ON s.id = a.staff_id
+  const cols = hasAcad ? 's.id, s.name, s.email, s.role, s.belt, s.academy_id, a.expires_at, a.created_at' : 's.id, s.name, s.email, s.role, s.belt, a.expires_at, a.created_at';
+  const row = await first(raw, `SELECT ${cols} FROM auth_sessions a JOIN staff s ON s.id = a.staff_id
     WHERE a.token_hash = ? AND a.expires_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now') AND s.active = 1`, th);
   if (!row) return null;
   const { expires_at, created_at, ...me } = row;
+  if (!me.academy_id) me.academy_id = DEFAULT_ACADEMY_ID;
   const now = Date.now(), cap = Date.parse(created_at) + SESSION_MAX_DAYS * 864e5;
-  if (now >= cap) { await run(db, 'DELETE FROM auth_sessions WHERE token_hash = ?', th); return null; }
+  if (now >= cap) { await run(raw, 'DELETE FROM auth_sessions WHERE token_hash = ?', th); return null; }
   if (Date.parse(expires_at) - now < SESSION_RENEW_DAYS * 864e5) {
     const exp = Math.min(now + SESSION_DAYS * 864e5, cap);
-    await run(db, 'UPDATE auth_sessions SET expires_at = ? WHERE token_hash = ?', new Date(exp).toISOString(), th);
+    await run(raw, 'UPDATE auth_sessions SET expires_at = ? WHERE token_hash = ?', new Date(exp).toISOString(), th);
     ctx.cookie = sessionCookie(token, Math.floor((exp - now) / 1000));
   }
   return me;
@@ -300,7 +724,7 @@ const AUD_KEY = v => typeof v === 'string' && /^[\w-]{1,64}$/.test(v);
 const AUD_LESSON = AUD_OBJ({ id: AUD_KEY, class_id: AUD_NULL(AUD_KEY), date: AUD_TXT(10), start_time: AUD_TXT(5), end_time: AUD_TXT(5), modality: AUD_NULL(AUD_TXT(10)),
   instructor_id: AUD_NULL(AUD_KEY), created_by: AUD_NULL(AUD_KEY), created_at: AUD_NULL(AUD_TXT(30)),
   roll_called: AUD_NULL(AUD_ONE(0, 1)), student_ids: AUD_LIST(AUD_KEY, 5000), technique_ids: AUD_LIST(AUD_INT(1, 1e9), 1000) });
-const lessonForAudit = ({ title, notes, ...meta }) => meta;   // retira o texto livre da aula antes de auditar
+const lessonForAudit = ({ title, notes, academy_id, ...meta }) => meta;   // retira o texto livre da aula antes de auditar
 const AUD_GRAD = AUD_OBJ({ belt_since: AUD_NULL(AUD_TXT(10)), degree_since: AUD_NULL(AUD_TXT(10)), imported_classes_belt: AUD_NULL(AUD_INT(0, 1e6)), imported_classes_degree: AUD_NULL(AUD_INT(0, 1e6)) });
 const STUDENT_EDIT_FIELDS = ['name', 'nickname', 'birth_date', 'sex', 'phone', 'email', 'start_date', 'prior_months', 'weight_kg', 'goals', 'notes'];
 const CLASS_EDIT_FIELDS = ['name', 'weekday', 'start_time', 'end_time', 'level', 'modality', 'instructor_id', 'active', 'max_capacity'];
@@ -345,7 +769,8 @@ const DENY_ACTIONS = ['student_delete', 'student_graduation_fix', 'promotion_und
   'grad_admin', 'grad_correct', 'grad_evaluation_annul', 'notice_update', 'notice_delete',
   'event_cancel', 'event_reopen', 'event_category_delete', 'event_result_delete',
   'intelligence_view', 'intelligence_export',
-  'comm_provider_update', 'comm_automation_update', 'comm_automation_run', 'comm_campaign_cancel', 'comm_delivery_retry', 'fin_admin'];
+  'comm_provider_update', 'comm_automation_update', 'comm_automation_run', 'comm_campaign_cancel', 'comm_delivery_retry', 'fin_admin',
+  'invites_list', 'invites_create', 'invites_revoke', 'invites_reissue', 'subscription_manage'];
 const INTEL_REPORT_TYPES = ['operacional', 'retencao', 'frequencia', 'turmas', 'comercial', 'eventos', 'financeiro', 'radar'];
 const TARGET_ID = { staff: AUD_ID, student: AUD_ID, lesson: AUD_ID, promotion: AUD_ID, class: AUD_ID, technique: v => typeof v === 'string' && /^\d{1,10}$/.test(v),
   rules: v => v === null, settings: AUD_ONE('academy_name', 'risk_days'), export: AUD_ONE('alunos.csv', 'crm_relatorio.csv', 'inteligencia.csv', 'financeiro.csv') };
@@ -531,7 +956,10 @@ const AUDIT_EVENTS = {
   invite_revoked: { target: [null], outcomes: ['ok'], detail: { convite: AUD_ID } },
   invite_reissued: { target: [null], outcomes: ['ok'], detail: { anterior: AUD_ID, novo: AUD_ID } },
   invite_entry_consumed: { target: [null], outcomes: ['ok'], anon: true, detail: { convite: AUD_ID, perfil: AUD_ONE('admin', 'professor', 'student', 'guardian') } },
-  invite_recovery_consumed: { target: [null, 'staff'], outcomes: ['ok'], anon: true, detail: { convite: AUD_ID, perfil: AUD_ONE('admin', 'professor', 'student', 'guardian') } }
+  invite_recovery_consumed: { target: [null, 'staff'], outcomes: ['ok'], anon: true, detail: { convite: AUD_ID, perfil: AUD_ONE('admin', 'professor', 'student', 'guardian') } },
+  // ----- SaaS Multi-Academia e Assinatura (migração 017). Sem dados pessoais: só plano, ciclo, dias de teste e modo do gateway. -----
+  academy_registered: { target: ['staff'], outcomes: ['ok'], detail: { plano: AUD_ONE(...SAAS_PLAN_CODES), dias_teste: AUD_INT(1, 30) } },
+  subscription_checkout_intent: { target: [null], outcomes: ['ok'], detail: { plano: AUD_ONE(...SAAS_PLAN_CODES), ciclo: AUD_ONE(...SAAS_BILLING_CYCLES), modo: AUD_ONE('demo', 'live') } }
 };
 // Valores da linha, já conferidos. target = [tipo, id] ou null. targetSql: id do alvo calculado no banco (técnica recém-criada).
 function auditValues(event, { actor = null, target = null, outcome = 'ok', detail = null } = {}, targetSql = false) {
@@ -678,30 +1106,37 @@ async function newPortalSession(db, accountId) {
   return { token, th: await sha256(token), exp, cookie: portalCookie(token, PORTAL_IDLE_DAYS * 86400) };
 }
 // Conta da sessão do portal (ou null). Inatividade de 14 dias, renovação quando faltam menos de 7, teto de 60 dias desde o login.
-async function currentPortal(req, db, ctx = {}) {
+async function currentPortal(req, db, ctx = {}, scopedTables = null) {
+  const hasAcad = !!scopedTables;
+  const raw = db._raw || db;
   const token = cookieOf(req, PORTAL_COOKIE);
   if (!token || !/^[0-9a-f]{64}$/.test(token)) return null;
   const th = await sha256(token);
-  const row = await first(db, `SELECT a.id, a.kind, a.name, a.active, p.expires_at, p.created_at FROM portal_sessions p JOIN portal_accounts a ON a.id = p.account_id
+  const cols = hasAcad ? 'a.id, a.kind, a.name, a.active, a.academy_id, p.expires_at, p.created_at' : 'a.id, a.kind, a.name, a.active, p.expires_at, p.created_at';
+  const row = await first(raw, `SELECT ${cols} FROM portal_sessions p JOIN portal_accounts a ON a.id = p.account_id
     WHERE p.token_hash = ? AND p.expires_at > ${nowIsoSql} AND a.active = 1`, th);
   if (!row) return null;
+  const academyId = row.academy_id || DEFAULT_ACADEMY_ID;
+  const scoped = hasAcad ? tenantDb(raw, academyId, scopedTables) : raw;
   const now = Date.now(), cap = Date.parse(row.created_at) + PORTAL_MAX_DAYS * 864e5;
-  if (now >= cap) { await run(db, 'DELETE FROM portal_sessions WHERE token_hash = ?', th); return null; }
-  const elig = await portalEligibility(db, row);
+  if (now >= cap) { await run(raw, 'DELETE FROM portal_sessions WHERE token_hash = ?', th); return null; }
+  const elig = await portalEligibility(scoped, row);
   if (!elig.ok) return null;
   if (Date.parse(row.expires_at) - now < PORTAL_RENEW_DAYS * 864e5) {
     const exp = Math.min(now + PORTAL_IDLE_DAYS * 864e5, cap);
-    await run(db, 'UPDATE portal_sessions SET expires_at = ?, last_seen_at = ? WHERE token_hash = ?', new Date(exp).toISOString(), new Date(now).toISOString(), th);
+    await run(raw, 'UPDATE portal_sessions SET expires_at = ?, last_seen_at = ? WHERE token_hash = ?', new Date(exp).toISOString(), new Date(now).toISOString(), th);
     ctx.cookie = portalCookie(token, Math.floor((exp - now) / 1000));
   }
-  return { id: row.id, kind: row.kind, name: row.name, th, students: elig.students };
+  return { id: row.id, kind: row.kind, name: row.name, academy_id: academyId, th, students: elig.students };
 }
 const portalJson = (data, status, cookie) => json(data, status, cookie ? { 'set-cookie': cookie } : {});
 
 // Rotas do portal com sessão PRÓPRIA. As rotas da equipe que administram o portal (/api/portal/accounts/…, /api/portal/links/…)
 // NÃO passam por aqui: seguem o fluxo normal da equipe. Qualquer outro /api/portal/* desconhecido = 404, nunca cai na equipe.
 const isPortalSelfPath = p => p.startsWith('/api/portal/') && !p.startsWith('/api/portal/accounts/') && !p.startsWith('/api/portal/links/');
-async function portalRoute(req, db, path, method, body, ctx) {
+async function portalRoute(req, rawDb, path, method, body, ctx, scopedTables = null) {
+  const hasAcad = !!scopedTables;
+  let db = rawDb;
   const net = networkOf(req.headers.get('cf-connecting-ip'));
   let m;
 
@@ -710,45 +1145,46 @@ async function portalRoute(req, db, path, method, body, ctx) {
     const b = await body();
     const email = String(b.email || '').trim().toLowerCase().slice(0, 120), code = normalizeResetCode(b.code);
     const pairKey = 'portal:ativ:email:' + email + '|ip:' + net, ipKey = 'portal:ativ:ip:' + net;
-    if (await rateLimited(db, [[pairKey, LOGIN_LIMITS.pair], [ipKey, LOGIN_LIMITS.ip]])) throw new HttpError(429, PORTAL_LOCKED);
+    if (await rateLimited(rawDb, [[pairKey, LOGIN_LIMITS.pair], [ipKey, LOGIN_LIMITS.ip]])) throw new HttpError(429, PORTAL_LOCKED);
     const pw = checkPassword(b.password, { email });   // política antes: não gasta tentativa nem revela nada
     if (b.password_confirm !== undefined && b.password_confirm !== pw) bad('As senhas não conferem.');
-    const acc = await first(db, 'SELECT * FROM portal_accounts WHERE email = ?', email);
-    const inv = acc ? await first(db, 'SELECT * FROM portal_invites WHERE account_id = ? AND used_at IS NULL AND revoked_at IS NULL', acc.id) : null;
+    const acc = await first(rawDb, 'SELECT * FROM portal_accounts WHERE email = ?', email);
+    const accDb = (hasAcad && acc && acc.academy_id) ? tenantDb(rawDb, acc.academy_id) : rawDb;
+    const inv = acc ? await first(accDb, 'SELECT * FROM portal_invites WHERE account_id = ? AND used_at IS NULL AND revoked_at IS NULL', acc.id) : null;
     const given = await portalInviteHash(code);
     const live = !!inv && Date.parse(inv.expires_at) > Date.now() && inv.attempts < PORTAL_INVITE_MAX_ATTEMPTS;
     if (!(live && code.length >= 26 && safeEqual(given, inv.code_hash))) {
       // Erro: contadores por (e-mail, rede) e por rede; e o convite pendente daquele e-mail perde uma tentativa (na 5ª é revogado).
-      const c = await first(db, "SELECT (SELECT count(*) FROM login_attempts WHERE key = ? AND at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-15 minutes')) p, (SELECT count(*) FROM login_attempts WHERE key = ? AND at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-15 minutes')) i", pairKey, ipKey);
+      const c = await first(rawDb, "SELECT (SELECT count(*) FROM login_attempts WHERE key = ? AND at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-15 minutes')) p, (SELECT count(*) FROM login_attempts WHERE key = ? AND at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-15 minutes')) i", pairKey, ipKey);
       const burns = !!inv && inv.attempts + 1 >= PORTAL_INVITE_MAX_ATTEMPTS;
       const reached = [...(c.p + 1 === LOGIN_LIMITS.pair ? ['par'] : []), ...(c.i + 1 === LOGIN_LIMITS.ip ? ['rede'] : []), ...(burns ? ['convite'] : [])];
-      await db.batch([
-        db.prepare('INSERT INTO login_attempts (key) VALUES (?)').bind(pairKey), db.prepare('INSERT INTO login_attempts (key) VALUES (?)').bind(ipKey),
-        db.prepare("DELETE FROM login_attempts WHERE at < strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 hour')"),
-        ...(inv ? [db.prepare(`UPDATE portal_invites SET attempts = attempts + 1, revoked_at = CASE WHEN attempts + 1 >= ? THEN ${nowIsoSql} ELSE revoked_at END
+      await accDb.batch([
+        accDb.prepare('INSERT INTO login_attempts (key) VALUES (?)').bind(pairKey), accDb.prepare('INSERT INTO login_attempts (key) VALUES (?)').bind(ipKey),
+        accDb.prepare("DELETE FROM login_attempts WHERE at < strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 hour')"),
+        ...(inv ? [accDb.prepare(`UPDATE portal_invites SET attempts = attempts + 1, revoked_at = CASE WHEN attempts + 1 >= ? THEN ${nowIsoSql} ELSE revoked_at END
           WHERE id = ? AND used_at IS NULL AND revoked_at IS NULL`).bind(PORTAL_INVITE_MAX_ATTEMPTS, inv.id)] : []),
-        ...(reached.length ? [audit(db, 'portal_activation_failed', { outcome: 'limit', detail: { limites: reached, rede: net, conta: inv ? acc.id : null } })] : [])
+        ...(reached.length ? [audit(accDb, 'portal_activation_failed', { outcome: 'limit', detail: { limites: reached, rede: net, conta: inv ? acc.id : null } })] : [])
       ]);
       throw new HttpError(400, PORTAL_INVITE_BAD);
     }
-    const elig = await portalEligibility(db, acc);
-    if (!elig.ok) { await portalDenied(db, acc, 'ativacao', elig.motivo); throw new HttpError(403, PORTAL_BLOCKED); }
+    const elig = await portalEligibility(accDb, acc);
+    if (!elig.ok) { await portalDenied(accDb, acc, 'ativacao', elig.motivo); throw new HttpError(403, PORTAL_BLOCKED); }
     if (pw.trim().toLowerCase() === String(acc.name).trim().toLowerCase()) bad('A senha não pode ser igual ao nome.');
     const recovery = !!acc.pass_hash;
     const { hash, salt } = await hashPassword(pw);
-    const s = await newPortalSession(db, acc.id);
+    const s = await newPortalSession(accDb, acc.id);
     const nowIso = new Date().toISOString();
     // Atômico: cada comando só age se ESTE convite ainda está pendente, válido e com este hash; o consumo é o ÚLTIMO comando.
     // Duas ativações simultâneas: a segunda encontra o convite usado e nada muda (nem senha, nem sessão, nem auditoria).
     const pending = `EXISTS (SELECT 1 FROM portal_invites WHERE id = ? AND code_hash = ? AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ? AND attempts < ?)`;
     const P = [inv.id, given, nowIso, PORTAL_INVITE_MAX_ATTEMPTS];
-    const res = await db.batch([
-      db.prepare(`UPDATE portal_accounts SET pass_hash = ?, pass_salt = ?, activated_at = coalesce(activated_at, ${nowIsoSql}) WHERE id = ? AND active = 1 AND ${pending}`).bind(hash, salt, acc.id, ...P),
-      db.prepare(`DELETE FROM portal_sessions WHERE account_id = ? AND ${pending}`).bind(acc.id, ...P),
-      db.prepare(`INSERT INTO portal_sessions (token_hash, account_id, expires_at) SELECT ?, ?, ? WHERE ${pending}`).bind(s.th, acc.id, s.exp, ...P),
-      db.prepare(`DELETE FROM login_attempts WHERE key = ? AND ${pending}`).bind(pairKey, ...P),
-      audit(db, 'portal_activated', { detail: { conta: acc.id, tipo: acc.kind, recuperacao: recovery, rede: net } }, { where: pending, params: P }),
-      db.prepare(`UPDATE portal_invites SET used_at = ${nowIsoSql} WHERE id = ? AND code_hash = ? AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ? AND attempts < ?`).bind(...P)
+    const res = await accDb.batch([
+      accDb.prepare(`UPDATE portal_accounts SET pass_hash = ?, pass_salt = ?, activated_at = coalesce(activated_at, ${nowIsoSql}) WHERE id = ? AND active = 1 AND ${pending}`).bind(hash, salt, acc.id, ...P),
+      accDb.prepare(`DELETE FROM portal_sessions WHERE account_id = ? AND ${pending}`).bind(acc.id, ...P),
+      accDb.prepare(`INSERT INTO portal_sessions (token_hash, account_id, expires_at) SELECT ?, ?, ? WHERE ${pending}`).bind(s.th, acc.id, s.exp, ...P),
+      accDb.prepare(`DELETE FROM login_attempts WHERE key = ? AND ${pending}`).bind(pairKey, ...P),
+      audit(accDb, 'portal_activated', { detail: { conta: acc.id, tipo: acc.kind, recuperacao: recovery, rede: net } }, { where: pending, params: P }),
+      accDb.prepare(`UPDATE portal_invites SET used_at = ${nowIsoSql} WHERE id = ? AND code_hash = ? AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ? AND attempts < ?`).bind(...P)
     ]);
     if (res?.[5]?.meta?.changes !== 1) throw new HttpError(400, PORTAL_INVITE_BAD);
     return portalJson({ ok: true }, 200, s.cookie);
@@ -759,32 +1195,33 @@ async function portalRoute(req, db, path, method, body, ctx) {
     const b = await body();
     const email = String(b.email || '').trim().toLowerCase().slice(0, 120), pw = String(b.password || '');
     const pairKey = 'portal:email:' + email + '|ip:' + net, ipKey = 'portal:ip:' + net;
-    if (await rateLimited(db, [[pairKey, LOGIN_LIMITS.pair], [ipKey, LOGIN_LIMITS.ip]])) throw new HttpError(429, PORTAL_LOCKED);
-    const acct = await portalAccountFailures(db, email);
+    if (await rateLimited(rawDb, [[pairKey, LOGIN_LIMITS.pair], [ipKey, LOGIN_LIMITS.ip]])) throw new HttpError(429, PORTAL_LOCKED);
+    const acct = await portalAccountFailures(rawDb, email);
     if (acct >= LOGIN_LIMITS.account) throw new HttpError(429, PORTAL_LOCKED);
-    const a = await first(db, 'SELECT * FROM portal_accounts WHERE email = ? AND active = 1 AND pass_hash IS NOT NULL', email);
+    const a = await first(rawDb, 'SELECT * FROM portal_accounts WHERE email = ? AND active = 1 AND pass_hash IS NOT NULL', email);
+    const accDb = (hasAcad && a && a.academy_id) ? tenantDb(rawDb, a.academy_id) : rawDb;
     // Sempre calcula o hash (sal real ou fantasma): a resposta e o tempo não revelam se o e-mail existe ou se a conta foi ativada.
     const computed = (await hashPassword(pw, a ? a.pass_salt : GHOST_SALT)).hash;
     if (!(a && safeEqual(computed, a.pass_hash))) {
-      const counts = await first(db, "SELECT (SELECT count(*) FROM login_attempts WHERE key = ? AND at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-15 minutes')) p, (SELECT count(*) FROM login_attempts WHERE key = ? AND at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-15 minutes')) i", pairKey, ipKey);
+      const counts = await first(rawDb, "SELECT (SELECT count(*) FROM login_attempts WHERE key = ? AND at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-15 minutes')) p, (SELECT count(*) FROM login_attempts WHERE key = ? AND at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-15 minutes')) i", pairKey, ipKey);
       const reached = [...(counts.p + 1 === LOGIN_LIMITS.pair ? ['par'] : []), ...(counts.i + 1 === LOGIN_LIMITS.ip ? ['rede'] : []), ...(acct + 1 === LOGIN_LIMITS.account ? ['conta'] : [])];
-      await db.batch([
-        db.prepare('INSERT INTO login_attempts (key) VALUES (?)').bind(pairKey), db.prepare('INSERT INTO login_attempts (key) VALUES (?)').bind(ipKey),
-        db.prepare("DELETE FROM login_attempts WHERE at < strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 hour')"),
-        ...(reached.length ? [audit(db, 'portal_login_failed', { outcome: 'limit', detail: { limites: reached, rede: net, conta_existe: !!a } })] : [])
+      await accDb.batch([
+        accDb.prepare('INSERT INTO login_attempts (key) VALUES (?)').bind(pairKey), accDb.prepare('INSERT INTO login_attempts (key) VALUES (?)').bind(ipKey),
+        accDb.prepare("DELETE FROM login_attempts WHERE at < strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 hour')"),
+        ...(reached.length ? [audit(accDb, 'portal_login_failed', { outcome: 'limit', detail: { limites: reached, rede: net, conta_existe: !!a } })] : [])
       ]);
       throw new HttpError(401, PORTAL_LOGIN_BAD);
     }
-    const elig = await portalEligibility(db, a);
-    if (!elig.ok) { await portalDenied(db, a, 'login', elig.motivo); throw new HttpError(403, PORTAL_BLOCKED); }
-    const s = await newPortalSession(db, a.id);
-    await db.batch([
-      db.prepare('INSERT INTO portal_sessions (token_hash, account_id, expires_at) VALUES (?, ?, ?)').bind(s.th, a.id, s.exp),
-      db.prepare(`DELETE FROM portal_sessions WHERE expires_at < ${nowIsoSql}`),
-      db.prepare('DELETE FROM portal_sessions WHERE account_id = ? AND token_hash NOT IN (SELECT token_hash FROM portal_sessions WHERE account_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?)').bind(a.id, a.id, PORTAL_MAX_SESSIONS),
-      db.prepare('DELETE FROM login_attempts WHERE key = ?').bind(pairKey),
-      db.prepare(`UPDATE portal_accounts SET last_login_at = ${nowIsoSql} WHERE id = ?`).bind(a.id),
-      audit(db, 'portal_login_ok', { detail: { conta: a.id, rede: net } })
+    const elig = await portalEligibility(accDb, a);
+    if (!elig.ok) { await portalDenied(accDb, a, 'login', elig.motivo); throw new HttpError(403, PORTAL_BLOCKED); }
+    const s = await newPortalSession(accDb, a.id);
+    await accDb.batch([
+      accDb.prepare('INSERT INTO portal_sessions (token_hash, account_id, expires_at) VALUES (?, ?, ?)').bind(s.th, a.id, s.exp),
+      accDb.prepare(`DELETE FROM portal_sessions WHERE expires_at < ${nowIsoSql}`),
+      accDb.prepare('DELETE FROM portal_sessions WHERE account_id = ? AND token_hash NOT IN (SELECT token_hash FROM portal_sessions WHERE account_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?)').bind(a.id, a.id, PORTAL_MAX_SESSIONS),
+      accDb.prepare('DELETE FROM login_attempts WHERE key = ?').bind(pairKey),
+      accDb.prepare(`UPDATE portal_accounts SET last_login_at = ${nowIsoSql} WHERE id = ?`).bind(a.id),
+      audit(accDb, 'portal_login_ok', { detail: { conta: a.id, rede: net } })
     ]);
     return portalJson({ ok: true }, 200, s.cookie);
   }
@@ -792,13 +1229,14 @@ async function portalRoute(req, db, path, method, body, ctx) {
   // ----- sair (só esta sessão). Sempre limpa o cookie, com ou sem sessão válida. -----
   if (path === '/api/portal/logout' && method === 'POST') {
     const t = cookieOf(req, PORTAL_COOKIE);
-    if (t && /^[0-9a-f]{64}$/.test(t)) await run(db, 'DELETE FROM portal_sessions WHERE token_hash = ?', await sha256(t));
+    if (t && /^[0-9a-f]{64}$/.test(t)) await run(rawDb, 'DELETE FROM portal_sessions WHERE token_hash = ?', await sha256(t));
     return portalJson({ ok: true }, 200, portalCookie('', 0));
   }
 
-  // ----- daqui em diante: só conta do portal com sessão válida e acesso liberado -----
-  const me = await currentPortal(req, db, ctx);
+  // ----- daqui em diante: só conta do portal com sessão válida e acesso liberado (isolada por academy_id) -----
+  const me = await currentPortal(req, rawDb, ctx, scopedTables);
   if (!me) throw new HttpError(401, 'Sessão expirada. Entre novamente.');
+  db = hasAcad ? tenantDb(rawDb, me.academy_id, scopedTables) : rawDb;
 
   if (path === '/api/portal/me' && method === 'GET') {
     // Projeção fechada: nome e tipo da conta; dos alunos, só id e nome. Nada de e-mail, contato, observações ou dados de equipe.
@@ -3461,7 +3899,7 @@ async function finRoute({ db, me, path, method, url, body, admin }) {
     const note = str(b.note, { max: 200, field: 'Observação' }), id = uuid();
     const run = () => db.batch([
       db.prepare(`INSERT INTO fin_payments (id, charge_id, student_id, amount_cents, method, paid_at, note, receipt_no, request_id, staff_id)
-        SELECT ?, c.id, c.student_id, ?, ?, ?, ?, (SELECT coalesce(max(receipt_no), 0) + 1 FROM fin_payments), ?, ? FROM fin_charges c
+        SELECT ?, c.id, c.student_id, ?, ?, ?, ?, (SELECT coalesce(max(receipt_no), 0) + 1 FROM /*global*/ fin_payments), ?, ? FROM fin_charges c
         WHERE c.id = ? AND c.cancelled_at IS NULL AND c.paid_cents + ? <= ${FIN_TOTAL}`).bind(id, amount, meth, paidAt, note, rid, me.id, c.id, amount),
       finHist(db, 'pagamento', id, c.student_id, 'registrado', { cobranca: c.id, valor: amount, forma: meth, data: paidAt }, me.id, 'EXISTS (SELECT 1 FROM fin_payments WHERE id = ?)', [id]),
       audit(db, 'fin_payment_saved', { actor: me.id, target: ['student', c.student_id], detail: { pagamento: id, cobranca: c.id, acao: 'registrado' } },
@@ -6818,8 +7256,11 @@ function buildInviteLink(url, kind, targetRole, token) {
 }
 
 async function route(req, env, url, ctx) {
-  const db = env.DB;
-  if (!db) throw new HttpError(500, 'Banco de dados não configurado (binding DB).');
+  const rawDb = env.DB;
+  if (!rawDb) throw new HttpError(500, 'Banco de dados não configurado (binding DB).');
+  let db = rawDb;
+  const scopedTables = await getScopedTables(rawDb);
+  const hasAcad = !!scopedTables;
   const method = req.method, path = url.pathname.replace(/\/+$/, '');
   // Corpo limitado ANTES de ler tudo (Content-Length) e depois de ler (corpo sem Content-Length / chunked): 413.
   const body = async () => {
@@ -6837,25 +7278,89 @@ async function route(req, env, url, ctx) {
 
   if (path === '/api/health') return json({ ok: true });
 
+  // ---------- Onboarding SaaS self-service: criar nova academia + 1º Admin + Trial de 7 dias ----------
+  if (path === '/api/public/academies/register' && method === 'POST') {
+    if (!hasAcad) throw new HttpError(501, 'Cadastro multi-academia ainda não disponível neste banco.');
+    const net = networkOf(req.headers.get('cf-connecting-ip'));
+    const ipKey = 'register:ip:' + net;
+    if (await rateLimited(rawDb, [[ipKey, 20]])) throw new HttpError(429, 'Muitas tentativas de cadastro. Aguarde 15 minutos e tente de novo.');
+    const b = await body();
+    const academyName = str(b.academy_name, { min: 2, max: 80, field: 'Nome da academia', required: true });
+    const primaryModality = str(b.primary_modality || 'Jiu-Jitsu', { min: 2, max: 60, field: 'Modalidade principal', required: true });
+    const name = str(b.name, { min: 2, max: 80, field: 'Nome do responsável', required: true });
+    const email = checkEmail(b.email);
+    const pw = checkPassword(b.password, { email, name });
+    const belt = oneOf(b.belt, BELTS, 'Faixa', null);
+
+    const exists = await first(rawDb, 'SELECT id FROM staff WHERE lower(email) = lower(?)', email);
+    if (exists) throw new HttpError(409, 'Já existe uma conta cadastrada com este e-mail.');
+
+    const academyId = uuid();
+    const staffId = uuid();
+    let slug = slugifyAcademy(academyName);
+    if (await first(rawDb, 'SELECT id FROM academies WHERE lower(slug) = lower(?)', slug)) {
+      slug = `${slug.slice(0, 68)}-${academyId.slice(0, 6)}`;
+    }
+    const { hash, salt } = await hashPassword(pw);
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const trialEndsAt = new Date(nowMs + TRIAL_DAYS * 864e5).toISOString();
+    const token = hex(crypto.getRandomValues(new Uint8Array(32)));
+    const sessExp = new Date(nowMs + SESSION_DAYS * 864e5).toISOString();
+    const scopedNew = tenantDb(rawDb, academyId);
+
+    try {
+      await rawDb.batch([
+        rawDb.prepare(`INSERT INTO academies (id, name, slug, primary_modality, plan_code, subscription_status, billing_cycle, trial_ends_at, created_at, updated_at)
+          VALUES (?, ?, ?, ?, 'pro', 'trialing', 'monthly', ?, ?, ?)`).bind(academyId, academyName, slug, primaryModality, trialEndsAt, nowIso, nowIso),
+        rawDb.prepare(`INSERT INTO academy_settings (academy_id, key, value, updated_at) VALUES (?, 'academy_name', ?, ?)`).bind(academyId, academyName, nowIso),
+        rawDb.prepare(`INSERT INTO staff (id, name, email, pass_hash, pass_salt, role, belt, active, academy_id)
+          VALUES (?, ?, ?, ?, ?, 'admin', ?, 1, ?)`).bind(staffId, name, email, hash, salt, belt, academyId),
+        rawDb.prepare('INSERT INTO auth_sessions (token_hash, staff_id, expires_at) VALUES (?, ?, ?)').bind(await sha256(token), staffId, sessExp),
+        rawDb.prepare("DELETE FROM auth_sessions WHERE expires_at < strftime('%Y-%m-%dT%H:%M:%fZ', 'now')"),
+        rawDb.prepare('INSERT INTO login_attempts (key) VALUES (?)').bind(ipKey),
+        audit(scopedNew, 'academy_registered', { actor: staffId, target: ['staff', staffId], detail: { plano: 'pro', dias_teste: TRIAL_DAYS } })._rawStmt
+      ]);
+    } catch (e) {
+      if (/UNIQUE constraint failed: staff\.email/i.test(String(e?.message || e))) throw new HttpError(409, 'Já existe uma conta cadastrada com este e-mail.');
+      throw e;
+    }
+
+    const staffRow = { id: staffId, pass_hash: hash };
+    const h = new Headers({ 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
+    h.append('set-cookie', sessionCookie(token, SESSION_DAYS * 86400));
+    h.append('set-cookie', await deviceCookie(staffRow));
+    const acadOut = academyTrialMetrics({
+      id: academyId, name: academyName, slug, primary_modality: primaryModality,
+      plan_code: 'pro', subscription_status: 'trialing', billing_cycle: 'monthly',
+      trial_ends_at: trialEndsAt, created_at: nowIso
+    }, nowMs);
+    return new Response(JSON.stringify({
+      ok: true,
+      academy: acadOut,
+      me: { id: staffId, name, email, role: 'admin', belt, academy_id: academyId }
+    }), { status: 201, headers: h });
+  }
+
   // ---------- Rotas públicas de validação e consumo de convite/recuperação (72h, uso único) ----------
   if (path === '/api/invites/public/check' && method === 'GET') {
-    if (!(await hasAccessInvites(db))) throw new HttpError(501, 'Módulo de convites ainda não disponível.');
+    if (!(await hasAccessInvites(rawDb))) throw new HttpError(501, 'Módulo de convites ainda não disponível.');
     const token = String(url.searchParams.get('token') || '').trim();
     if (token.length < 32) return json({ valid: false, status: 'invalido' }, 404);
     const th = await inviteHashToken(token);
-    const row = await first(db, 'SELECT id, kind, target_role, email, name, expires_at, used_at, revoked_at FROM access_invites WHERE token_hash = ?', th);
+    const row = await first(rawDb, 'SELECT id, kind, target_role, email, name, expires_at, used_at, revoked_at FROM access_invites WHERE token_hash = ?', th);
     if (!row) return json({ valid: false, status: 'invalido' }, 404);
     const status = inviteStatusOf(row);
     return json({ valid: status === 'pendente', status, kind: row.kind, target_role: row.target_role, email: row.email, name: row.name, expires_at: row.expires_at }, status === 'pendente' ? 200 : 410);
   }
 
   if (path === '/api/invites/public/consume' && method === 'POST') {
-    if (!(await hasAccessInvites(db))) throw new HttpError(501, 'Módulo de convites ainda não disponível.');
+    if (!(await hasAccessInvites(rawDb))) throw new HttpError(501, 'Módulo de convites ainda não disponível.');
     const b = await body();
     const token = String(b.token || '').trim();
     if (token.length < 32) throw new HttpError(400, 'Token de convite inválido.');
     const th = await inviteHashToken(token);
-    const row = await first(db, 'SELECT * FROM access_invites WHERE token_hash = ?', th);
+    const row = await first(rawDb, 'SELECT * FROM access_invites WHERE token_hash = ?', th);
     if (!row) throw new HttpError(404, 'Convite não encontrado.');
     const st = inviteStatusOf(row);
     if (st === 'utilizado') throw new HttpError(410, 'Este link já foi utilizado (uso único).');
@@ -6866,57 +7371,62 @@ async function route(req, env, url, ctx) {
     const pw = checkPassword(b.password, { email: row.email, name });
     const { hash, salt } = await hashPassword(pw);
     const nowIso = new Date().toISOString();
+    const invAcademyId = (hasAcad && row.academy_id) ? row.academy_id : DEFAULT_ACADEMY_ID;
+    const invDb = hasAcad ? tenantDb(rawDb, invAcademyId) : rawDb;
 
     // Marca como utilizado atomicamente (uso único + expiração estrita no banco)
-    const claim = await run(db, 'UPDATE access_invites SET used_at = ? WHERE id = ? AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?', nowIso, row.id, nowIso);
+    const claim = await run(rawDb, 'UPDATE access_invites SET used_at = ? WHERE id = ? AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?', nowIso, row.id, nowIso);
     if (claim?.meta?.changes !== 1) throw new HttpError(410, 'Este link não está mais disponível para uso.');
 
     if (row.kind === 'entry') {
       if (row.target_role === 'admin' || row.target_role === 'professor') {
-        const existsStaff = await first(db, 'SELECT id FROM staff WHERE lower(email) = lower(?)', row.email);
+        const existsStaff = await first(rawDb, 'SELECT id FROM staff WHERE lower(email) = lower(?)', row.email);
         if (existsStaff) throw new HttpError(409, 'Já existe uma conta da equipe com este e-mail.');
         const sid = uuid();
-        await db.batch([
-          db.prepare('INSERT INTO staff (id, name, email, pass_hash, pass_salt, role, active) VALUES (?, ?, ?, ?, ?, ?, 1)').bind(sid, name, row.email.toLowerCase(), hash, salt, row.target_role),
-          audit(db, 'invite_entry_consumed', { detail: { convite: row.id, perfil: row.target_role } })
+        await invDb.batch([
+          invDb.prepare('INSERT INTO staff (id, name, email, pass_hash, pass_salt, role, active) VALUES (?, ?, ?, ?, ?, ?, 1)').bind(sid, name, row.email.toLowerCase(), hash, salt, row.target_role),
+          audit(invDb, 'invite_entry_consumed', { detail: { convite: row.id, perfil: row.target_role } })
         ]);
         return json({ ok: true, kind: 'entry', target_role: row.target_role, account_id: sid });
       } else {
-        let acc = await first(db, 'SELECT id FROM portal_accounts WHERE lower(email) = lower(?)', row.email);
-        const accId = acc ? acc.id : uuid();
+        const accGlobal = await first(rawDb, 'SELECT id, academy_id FROM portal_accounts WHERE lower(email) = lower(?)', row.email);
+        if (accGlobal && hasAcad && accGlobal.academy_id && accGlobal.academy_id !== invAcademyId) {
+          throw new HttpError(409, 'Já existe uma conta do portal com este e-mail em outra academia.');
+        }
+        const accId = accGlobal ? accGlobal.id : uuid();
         const stmts = [];
-        if (!acc) {
-          stmts.push(db.prepare('INSERT INTO portal_accounts (id, email, name, kind, pass_hash, pass_salt, active) VALUES (?, ?, ?, ?, ?, ?, 1)').bind(accId, row.email.toLowerCase(), name, row.target_role, hash, salt));
+        if (!accGlobal) {
+          stmts.push(invDb.prepare('INSERT INTO portal_accounts (id, email, name, kind, pass_hash, pass_salt, active) VALUES (?, ?, ?, ?, ?, ?, 1)').bind(accId, row.email.toLowerCase(), name, row.target_role, hash, salt));
         } else {
-          stmts.push(db.prepare('UPDATE portal_accounts SET pass_hash = ?, pass_salt = ?, active = 1 WHERE id = ?').bind(hash, salt, accId));
+          stmts.push(invDb.prepare('UPDATE portal_accounts SET pass_hash = ?, pass_salt = ?, active = 1 WHERE id = ?').bind(hash, salt, accId));
         }
         if (row.student_id) {
-          stmts.push(db.prepare('INSERT OR IGNORE INTO portal_links (id, account_id, student_id, relation) VALUES (?, ?, ?, ?)').bind(uuid(), accId, row.student_id, row.target_role === 'guardian' ? 'guardian' : 'self'));
+          stmts.push(invDb.prepare('INSERT OR IGNORE INTO portal_links (id, account_id, student_id, relation) VALUES (?, ?, ?, ?)').bind(uuid(), accId, row.student_id, row.target_role === 'guardian' ? 'guardian' : 'self'));
         }
-        stmts.push(audit(db, 'invite_entry_consumed', { detail: { convite: row.id, perfil: row.target_role } }));
-        await db.batch(stmts);
+        stmts.push(audit(invDb, 'invite_entry_consumed', { detail: { convite: row.id, perfil: row.target_role } }));
+        await invDb.batch(stmts);
         return json({ ok: true, kind: 'entry', target_role: row.target_role, account_id: accId });
       }
     } else {
       if (row.target_role === 'admin' || row.target_role === 'professor') {
         const stf = row.staff_id
-          ? await first(db, 'SELECT id FROM staff WHERE id = ?', row.staff_id)
-          : await first(db, 'SELECT id FROM staff WHERE lower(email) = lower(?)', row.email);
+          ? await first(invDb, 'SELECT id FROM staff WHERE id = ?', row.staff_id)
+          : await first(invDb, 'SELECT id FROM staff WHERE lower(email) = lower(?)', row.email);
         if (!stf) throw new HttpError(404, 'Conta da equipe não encontrada para recuperação.');
-        await db.batch([
-          db.prepare('UPDATE staff SET pass_hash = ?, pass_salt = ? WHERE id = ?').bind(hash, salt, stf.id),
-          audit(db, 'invite_recovery_consumed', { target: ['staff', stf.id], detail: { convite: row.id, perfil: row.target_role } })
+        await invDb.batch([
+          invDb.prepare('UPDATE staff SET pass_hash = ?, pass_salt = ? WHERE id = ?').bind(hash, salt, stf.id),
+          audit(invDb, 'invite_recovery_consumed', { target: ['staff', stf.id], detail: { convite: row.id, perfil: row.target_role } })
         ]);
         return json({ ok: true, kind: 'recovery', target_role: row.target_role, account_id: stf.id });
       } else {
         const acc = row.portal_account_id
-          ? await first(db, 'SELECT id FROM portal_accounts WHERE id = ?', row.portal_account_id)
-          : await first(db, 'SELECT id FROM portal_accounts WHERE lower(email) = lower(?)', row.email);
+          ? await first(invDb, 'SELECT id FROM portal_accounts WHERE id = ?', row.portal_account_id)
+          : await first(invDb, 'SELECT id FROM portal_accounts WHERE lower(email) = lower(?)', row.email);
         if (!acc) throw new HttpError(404, 'Conta do portal não encontrada para recuperação.');
-        await db.batch([
-          db.prepare('UPDATE portal_accounts SET pass_hash = ?, pass_salt = ?, active = 1 WHERE id = ?').bind(hash, salt, acc.id),
-          db.prepare('DELETE FROM portal_sessions WHERE account_id = ?').bind(acc.id),
-          audit(db, 'invite_recovery_consumed', { detail: { convite: row.id, perfil: row.target_role } })
+        await invDb.batch([
+          invDb.prepare('UPDATE portal_accounts SET pass_hash = ?, pass_salt = ?, active = 1 WHERE id = ?').bind(hash, salt, acc.id),
+          invDb.prepare('DELETE FROM portal_sessions WHERE account_id = ?').bind(acc.id),
+          audit(invDb, 'invite_recovery_consumed', { detail: { convite: row.id, perfil: row.target_role } })
         ]);
         return json({ ok: true, kind: 'recovery', target_role: row.target_role, account_id: acc.id });
       }
@@ -6924,14 +7434,20 @@ async function route(req, env, url, ctx) {
   }
 
   if (path === '/api/status' && method === 'GET') {
-    const s = await getSettings(db);
-    const n = await first(db, 'SELECT count(*) n FROM staff');
+    const s = await getSettings(rawDb);
+    const n = await first(rawDb, 'SELECT count(*) n FROM staff');
     // O código de ativação é sempre exigido no primeiro acesso (nunca há setup sem código).
-    return json({ setup_needed: n.n === 0, setup_code_required: n.n === 0, academy_name: s.academy_name || null });
+    return json({
+      setup_needed: n.n === 0,
+      setup_code_required: n.n === 0,
+      academy_name: s.academy_name || null,
+      multi_academy: hasAcad,
+      self_service_registration: hasAcad
+    });
   }
 
   if (path === '/api/setup' && method === 'POST') {
-    const n = await first(db, 'SELECT count(*) n FROM staff');
+    const n = await first(rawDb, 'SELECT count(*) n FROM staff');
     if (n.n > 0) throw new HttpError(409, 'A academia já foi configurada.');
     const b = await body();
     if (!b || typeof b !== 'object' || Array.isArray(b)) bad('Corpo da requisição inválido.');
@@ -6939,7 +7455,7 @@ async function route(req, env, url, ctx) {
     // O código só é aceito no campo setup_code; o valor nunca é devolvido nem registrado.
     const code = typeof b.setup_code === 'string' ? normalizeResetCode(b.setup_code) : '';
     const given = await setupCodeHash(code);
-    const tok = await first(db, 'SELECT (SELECT value FROM settings WHERE key = ?) h, (SELECT value FROM settings WHERE key = ?) e', SETUP_HASH_KEY, SETUP_EXP_KEY);
+    const tok = await first(rawDb, 'SELECT (SELECT value FROM settings WHERE key = ?) h, (SELECT value FROM settings WHERE key = ?) e', SETUP_HASH_KEY, SETUP_EXP_KEY);
     const live = !!(tok && typeof tok.h === 'string' && /^[0-9a-f]{64}$/.test(tok.h) && tok.e && Date.parse(tok.e) > Date.now());
     if (!(code.length >= 26 && live && safeEqual(given, tok.h))) throw new HttpError(403, SETUP_DENIED);
     const academy = str(b.academy_name, { min: 2, max: 80, field: 'Nome da academia', required: true });
@@ -6948,31 +7464,26 @@ async function route(req, env, url, ctx) {
     const { hash, salt } = await hashPassword(pw);
     const belt = oneOf(b.belt, BELTS, 'Faixa', null);
     const id = uuid();
-    // Atomicidade: as verificações acima são só para responder cedo. A decisão vale DENTRO do batch (uma transação no D1):
-    // o administrador só é inserido se, naquele instante, não há ninguém na equipe E o hash do código ainda está lá e não
-    // venceu. Os demais comandos só agem se esse administrador existe. Duas requisições simultâneas: a segunda encontra a
-    // equipe já criada (ou o código já consumido) e não insere nada. Se qualquer comando falhar, nada é gravado (rollback):
-    // o código continua válido e não fica administrador sem academia.
     const nowIso = new Date().toISOString();
     const created = 'EXISTS (SELECT 1 FROM staff WHERE id = ?)';
-    const res = await db.batch([
-      db.prepare(`INSERT INTO staff (id, name, email, pass_hash, pass_salt, role, belt) SELECT ?, ?, ?, ?, ?, 'admin', ?
+    const res = await rawDb.batch([
+      rawDb.prepare(`INSERT INTO staff (id, name, email, pass_hash, pass_salt, role, belt) SELECT ?, ?, ?, ?, ?, 'admin', ?
         WHERE NOT EXISTS (SELECT 1 FROM staff)
           AND EXISTS (SELECT 1 FROM settings WHERE key = ? AND value = ?)
           AND EXISTS (SELECT 1 FROM settings WHERE key = ? AND value > ?)`).bind(id, name, email, hash, salt, belt, SETUP_HASH_KEY, given, SETUP_EXP_KEY, nowIso),
-      db.prepare(`INSERT INTO settings (key, value) SELECT 'academy_name', ? WHERE ${created} ON CONFLICT (key) DO UPDATE SET value = excluded.value`).bind(academy, id),
-      db.prepare(`INSERT INTO settings (key, value) SELECT 'setup_done', '1' WHERE ${created} ON CONFLICT (key) DO UPDATE SET value = '1'`).bind(id),
-      db.prepare(`DELETE FROM settings WHERE key IN ('setup_token', ?, ?) AND ${created}`).bind(SETUP_HASH_KEY, SETUP_EXP_KEY, id),
+      rawDb.prepare(`INSERT INTO settings (key, value) SELECT 'academy_name', ? WHERE ${created} ON CONFLICT (key) DO UPDATE SET value = excluded.value`).bind(academy, id),
+      rawDb.prepare(`INSERT INTO settings (key, value) SELECT 'setup_done', '1' WHERE ${created} ON CONFLICT (key) DO UPDATE SET value = '1'`).bind(id),
+      rawDb.prepare(`DELETE FROM settings WHERE key IN ('setup_token', ?, ?) AND ${created}`).bind(SETUP_HASH_KEY, SETUP_EXP_KEY, id),
+      ...(hasAcad ? [rawDb.prepare(`UPDATE academies SET name = ?, updated_at = ? WHERE id = ? AND ${created}`).bind(academy, nowIso, DEFAULT_ACADEMY_ID, id)] : []),
       // Instalação concluída e primeiro administrador: só se ESTE batch criou o administrador (mesma condição dos demais).
-      audit(db, 'setup_completed', { actor: id, target: ['staff', id], detail: { papel: 'admin' } }, { where: created, params: [id] })
+      audit(rawDb, 'setup_completed', { actor: id, target: ['staff', id], detail: { papel: 'admin' } }, { where: created, params: [id] })
     ]);
     if (res?.[0]?.meta?.changes !== 1) {
-      // Outra requisição concluiu antes (ou o código foi trocado/consumido/venceu entre a conferência e o batch).
-      const n2 = await first(db, 'SELECT count(*) n FROM staff');
+      const n2 = await first(rawDb, 'SELECT count(*) n FROM staff');
       if (n2.n > 0) throw new HttpError(409, 'A academia já foi configurada.');
       throw new HttpError(403, SETUP_DENIED);
     }
-    return json({ ok: true }, 201, { 'set-cookie': await createSession(db, id) });
+    return json({ ok: true }, 201, { 'set-cookie': await createSession(rawDb, id) });
   }
 
   if (path === '/api/login' && method === 'POST') {
@@ -7079,11 +7590,20 @@ async function route(req, env, url, ctx) {
   }
 
   // ---------- Portal do Aluno: sessão própria, nunca a da equipe ----------
-  if (isPortalSelfPath(path)) return portalRoute(req, db, path, method, body, ctx);
+  if (isPortalSelfPath(path)) return portalRoute(req, rawDb, path, method, body, ctx, scopedTables);
 
-  // ---------- daqui em diante: só equipe logada ----------
-  const me = await currentStaff(req, db, ctx);
-  if (!me) throw new HttpError(401, 'Sessão expirada. Entre novamente.');
+  // ---------- daqui em diante: só equipe logada (isolada por academy_id) ----------
+  const me = await currentStaff(req, rawDb, ctx, hasAcad);
+  if (!me) {
+    // Professor, Aluno e Família devem receber 403 em /api/admin/subscription*
+    if (path === '/api/admin/subscription' || path.startsWith('/api/admin/subscription/')) {
+      const portalMe = await currentPortal(req, rawDb, ctx, scopedTables);
+      if (portalMe) throw new HttpError(403, 'Apenas o administrador da academia pode gerenciar o plano e a assinatura.');
+    }
+    throw new HttpError(401, 'Sessão expirada. Entre novamente.');
+  }
+  const academyId = me.academy_id || DEFAULT_ACADEMY_ID;
+  db = hasAcad ? tenantDb(rawDb, academyId, scopedTables) : rawDb;
   // Matriz de acesso (ver README, "Perfis"). Professor faz o dia a dia; o que está marcado com admin() é só do administrador.
   // Editar ou excluir chamada e desfazer graduação: o professor só mexe no que ele mesmo registrou há menos de OWN_DAYS dias.
   // V6: cada negação abaixo deixa um action_denied (ação tentada + motivo + alvo, sem dados), com o limite de auditDenied. A regra
@@ -7105,7 +7625,12 @@ async function route(req, env, url, ctx) {
   };
   let m;
 
-  if (path === '/api/me' && method === 'GET') return json({ me, settings: await getSettings(db) });
+  if (path === '/api/me' && method === 'GET') {
+    const settings = await getSettings(db);
+    const acadRow = hasAcad ? await getAcademyRow(rawDb, academyId, settings.academy_name || null) : null;
+    const academy = acadRow ? academyTrialMetrics(acadRow) : null;
+    return json({ me, settings, ...(academy ? { academy: me.role === 'admin' ? academy : { id: academy.id, name: academy.name, primary_modality: academy.primary_modality } } : {}) });
+  }
   // V9: troca da própria senha. Limite de PW_CHANGE_MAX conferências da senha atual por conta em 15 min (vale de qualquer IP:
   // a chave é a conta). Cada tentativa RESERVA a vaga antes de calcular o hash, num único INSERT condicionado (atômico): mesmo
   // com requisições simultâneas, no máximo PW_CHANGE_MAX conferências acontecem na janela. Senha atual certa zera o contador.
@@ -7144,10 +7669,13 @@ async function route(req, env, url, ctx) {
     const C = await computeAll(db);
     const [staff, settings, cm] = await Promise.all([all(db, 'SELECT id, name, email, role, belt, active FROM staff ORDER BY name'), getSettings(db), classCountsMap(db)]);
     const classesOut = C.core.classes.map(c => attachClassMetrics(c, cm.counts, cm.enrolledIds));
+    const acadRow = hasAcad ? await getAcademyRow(rawDb, academyId, settings.academy_name || null) : null;
+    const academy = acadRow ? academyTrialMetrics(acadRow) : null;
     return json({
       me, settings, today: C.today, students: C.students, classes: classesOut, techniques: techniqueStats(C),
       rules: Object.values(C.core.rules), staff: me.role === 'admin' ? staff : staff.map(({ email, ...s }) => s),
-      retention: { risk_days: C.core.riskDays }, dashboard: await dashboard(db, C), labels: { skills: SKILL_LABELS, experience: EXPERIENCE, learning: LEARNING }
+      retention: { risk_days: C.core.riskDays }, dashboard: await dashboard(db, C), labels: { skills: SKILL_LABELS, experience: EXPERIENCE, learning: LEARNING },
+      ...(academy ? { academy: me.role === 'admin' ? academy : { id: academy.id, name: academy.name, primary_modality: academy.primary_modality } } : {})
     });
   }
 
@@ -7416,7 +7944,8 @@ async function route(req, env, url, ctx) {
       if (!(email.length >= 5 && email.length <= 120 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) bad('Informe um e-mail válido.');
       const name = b.kind === 'student' ? s.name : String(b.name ?? '').trim();
       if (name.length < 2 || name.length > 80) bad('Informe o nome do responsável (2 a 80 caracteres).');
-      const ex = await first(db, 'SELECT * FROM portal_accounts WHERE email = ?', email);
+      const ex = await first(rawDb, 'SELECT * FROM portal_accounts WHERE email = ?', email);
+      if (ex && hasAcad && ex.academy_id && ex.academy_id !== academyId) throw new HttpError(409, 'Este e-mail já é usado por outra conta do portal.');
       if (b.kind === 'student') {
         if (await first(db, "SELECT 1 x FROM portal_links WHERE student_id = ? AND relation = 'self' AND revoked_at IS NULL", s.id)) throw new HttpError(409, 'Este aluno já tem conta própria no portal. Para nova senha, reemita o convite dessa conta.');
         if (ex) throw new HttpError(409, 'Este e-mail já é usado por outra conta do portal.');
@@ -8098,10 +8627,12 @@ async function route(req, env, url, ctx) {
     const b = await body();
     const name = str(b.academy_name, { min: 2, max: 80, field: 'Nome da academia', required: true });
     // Evento só quando o valor muda de fato (condição avaliada no batch, antes da gravação). O nome em si não vai para a auditoria.
-    await db.batch([
+    const stmts = [
       audit(db, 'settings_updated', { actor: me.id, target: ['settings', 'academy_name'] }, { where: "NOT EXISTS (SELECT 1 FROM settings WHERE key = 'academy_name' AND value IS ?)", params: [name] }),
       db.prepare("INSERT INTO settings (key, value) VALUES ('academy_name', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").bind(name)
-    ]);
+    ];
+    if (hasAcad) stmts.push(rawDb.prepare("UPDATE academies SET name = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?").bind(name, academyId));
+    await db.batch(stmts);
     return json({ ok: true });
   }
   // Cadastro de membro da equipe. Administrador cadastra professor ou administrador; professor cadastra só professor (nunca
@@ -8114,7 +8645,7 @@ async function route(req, env, url, ctx) {
     if (role === 'admin') await admin('staff_create');
     const email = checkEmail(b.email);
     const name = str(b.name, { min: 2, max: 80, field: 'Nome', required: true }), belt = oneOf(b.belt, BELTS, 'Faixa', null);
-    if (await first(db, 'SELECT id FROM staff WHERE email = ?', email)) throw new HttpError(409, 'Já existe alguém da equipe com esse e-mail.');
+    if (await first(rawDb, 'SELECT id FROM staff WHERE email = ?', email)) throw new HttpError(409, 'Já existe alguém da equipe com esse e-mail.');
     const { hash, salt } = await hashPassword(checkPassword(b.password, { email, name }));
     const id = uuid();
     // Guarda no próprio INSERT (padrão V8 do PUT): quem cadastra ainda está ATIVO e com o MESMO papel lido no começo da
@@ -10088,6 +10619,54 @@ async function route(req, env, url, ctx) {
       return json(await commUpdateProvider(db, env, me, m[1], await body()));
     }
     throw new HttpError(404, 'Rota não encontrada.');
+  }
+
+  // ---------- Planos e Assinatura SaaS (migração 017 — exclusivo Admin; Professor/Aluno/Família recebem 403) ----------
+  if (path === '/api/admin/subscription' && method === 'GET') {
+    await admin('subscription_manage');
+    if (!hasAcad) throw new HttpError(501, 'Módulo de planos e assinatura ainda não disponível.');
+    return json(await buildSubscriptionPayload(rawDb, db, academyId, env));
+  }
+
+  if (path === '/api/admin/subscription/checkout' && method === 'POST') {
+    await admin('subscription_manage');
+    if (!hasAcad) throw new HttpError(501, 'Módulo de planos e assinatura ainda não disponível.');
+    const b = await body();
+    const planCode = oneOf(b.plan_code, SAAS_PLAN_CODES, 'Plano', null);
+    if (!planCode) bad('Escolha um plano válido (Essencial, Pro ou Master).');
+    const billingCycle = oneOf(b.billing_cycle, SAAS_BILLING_CYCLES, 'Ciclo de cobrança', 'monthly');
+    const plan = SAAS_PLANS.find(p => p.code === planCode);
+    const gw = billingGatewayStatus(env);
+    const nowIso = new Date().toISOString();
+
+    // Sem credenciais BILLING_*: nunca simular cobrança real — registra a intenção de plano e devolve estado claro de demonstração.
+    await rawDb.batch([
+      rawDb.prepare(`UPDATE academies
+        SET pending_plan_code = ?, pending_billing_cycle = ?, pending_requested_at = ?, updated_at = ?
+        WHERE id = ?`).bind(planCode, billingCycle, nowIso, nowIso, academyId),
+      audit(db, 'subscription_checkout_intent', { actor: me.id, detail: { plano: planCode, ciclo: billingCycle, modo: gw.mode } })._rawStmt
+    ]);
+
+    const sub = await buildSubscriptionPayload(rawDb, db, academyId, env);
+    const cycleLabel = billingCycle === 'yearly' ? 'anual' : 'mensal';
+    return json({
+      ok: true,
+      charged: false,
+      mode: gw.mode,
+      gateway_configured: gw.configured,
+      status_label: gw.status_label,
+      message: gw.configured
+        ? `Checkout preparado para o plano ${plan.name} (${cycleLabel}). Conclua no provedor ${gw.provider}.`
+        : `Intenção registrada para o plano ${plan.name} (${cycleLabel}). Gateway em modo demonstração / aguardando configuração (BILLING_*) — nenhuma cobrança real foi realizada.`,
+      intent: {
+        plan_code: planCode,
+        plan_name: plan.name,
+        billing_cycle: billingCycle,
+        amount_cents: billingCycle === 'yearly' ? plan.price_yearly_cents : plan.price_monthly_cents,
+        requested_at: nowIso
+      },
+      subscription: sub
+    });
   }
 
   // ---------- Gestão de Convites e Recuperação de Acesso (migração 016 — exclusivo Admin) ----------

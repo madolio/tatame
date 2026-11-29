@@ -48,6 +48,7 @@ const P = {
   phone: '<path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/>',
   send: '<path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/>',
   box: '<path d="m12 3 8 4.5v9L12 21l-8-4.5v-9L12 3z"/><path d="M12 12 4 7.5M12 12l8-4.5M12 12v9"/>',
+  card: '<rect x="2.5" y="5" width="19" height="14" rx="2.2"/><path d="M2.5 10h19M7 15h4"/>',
   more: '<rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/>'
 };
 const I = (n, s = 20) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[n] || ''}</svg>`;
@@ -126,7 +127,11 @@ const canUndo = (staffId, createdAt) => isAdmin() || (staffId === S.me.id && Dat
 
 async function refresh() {
   const st = await api('GET', '/api/state');
-  Object.assign(S, st, { loaded: true });
+  const acadInfo = st.academy || null;
+  delete st.academy;
+  Object.assign(S, st, { loaded: true, academyInfo: acadInfo });
+  if (st.settings && st.settings.academy_name) S.academy = st.settings.academy_name;
+  else if (acadInfo && acadInfo.name) S.academy = acadInfo.name;
 }
 
 // =====================================================================
@@ -141,8 +146,8 @@ async function refresh() {
 // =====================================================================
 const TABS_MAIN = [['painel', 'Painel', 'home', false], ['alunos', 'Alunos', 'users', false], ['checkin', 'Check-in', 'check', false], ['aulas', 'Agenda', 'calendar', false], ['diario', 'Diário', 'edit', false], ['tecnicas', 'Técnicas', 'book', true]];
 // Gestão (só no desktop; no celular entram pelo "Mais"). Financeiro e Inteligência são exclusivos do administrador (data-admin: o shell é desenhado antes de o perfil ser conhecido).
-const TABS_MGMT = [['diario-prof', 'Diário e radar', 'edit', true], ['estoque', 'Estoque', 'box', true], ['graduacao', 'Graduação', 'medal', true], ['comunicacao', 'Comunicação', 'send', true], ['financeiro', 'Financeiro', 'money', true, true], ['inteligencia', 'Inteligência', 'list', true, true], ['convites', 'Convites', 'users', true, true], ['ajustes', 'Ajustes', 'gear', true]];
-const MORE_ROUTES = ['diario-prof', 'tecnicas', 'estoque', 'produto', 'graduacao', 'grad-sistema', 'comunicacao', 'comunicado', 'financeiro', 'inteligencia', 'convites', 'ajustes'];
+const TABS_MGMT = [['diario-prof', 'Diário e radar', 'edit', true], ['estoque', 'Estoque', 'box', true], ['graduacao', 'Graduação', 'medal', true], ['comunicacao', 'Comunicação', 'send', true], ['financeiro', 'Financeiro', 'money', true, true], ['inteligencia', 'Inteligência', 'list', true, true], ['convites', 'Convites', 'users', true, true], ['assinatura', 'Assinatura', 'card', true, true], ['ajustes', 'Ajustes', 'gear', true]];
+const MORE_ROUTES = ['diario-prof', 'tecnicas', 'estoque', 'produto', 'graduacao', 'grad-sistema', 'comunicacao', 'comunicado', 'financeiro', 'inteligencia', 'convites', 'assinatura', 'ajustes'];
 const route = () => (location.hash.replace('#', '') || 'painel').split('/');
 // Alunos tem subabas (CRM, decisão D2 em docs/crm.md), cada uma com o próprio endereço: #alunos, #interessados e #acompanhamento.
 // A barra inferior do celular tem 6 itens (Painel, Alunos, Check-in, Agenda, Diário e Mais); o resto entra pelo "Mais".
@@ -201,6 +206,7 @@ function openMoreMenu() {
     ${isAdmin() ? item('#financeiro', 'money', 'Financeiro', 'Planos, mensalidades, pagamentos, inadimplência e caixa', r === 'financeiro') : ''}
     ${isAdmin() ? item('#inteligencia', 'list', 'Dashboard gerencial', 'Indicadores executivos, retenção e relatórios', r === 'inteligencia') : ''}
     ${isAdmin() ? item('#convites', 'users', 'Gestão de convites', 'Convites de entrada e recuperação de senha (72h)', r === 'convites') : ''}
+    ${isAdmin() ? item('#assinatura', 'card', 'Plano e Assinatura', 'Teste grátis, planos Tatame e status da assinatura', r === 'assinatura') : ''}
     ${item('#ajustes', 'gear', 'Ajustes', 'Critérios, equipe, conta e exportação', r === 'ajustes')}
     <button type="button" class="more-item danger" data-act="logout"><span class="more-ic">${I('logout', 19)}</span><span class="grow"><b>Sair</b><small>Encerrar sessão neste aparelho</small></span></button>
   </div>`);
@@ -215,7 +221,8 @@ function render() {
   const key = r + '/' + (id || '');
   main.classList.remove('enter');
   if (key !== lastRoute) { lastRoute = key; void main.offsetWidth; main.classList.add('enter'); }
-  main.innerHTML = v.html;
+  const trialBanner = (r !== 'assinatura' && typeof renderTrialBanner === 'function') ? renderTrialBanner() : '';
+  main.innerHTML = trialBanner + v.html;
   if (v.after) v.after(main);
 }
 const VIEWS = {};
@@ -1279,7 +1286,7 @@ const ACT = {
   'staff-edit': el => openStaff(el.dataset.id),
   logout: async () => {
     if (!(await confirmBox('Sair?', 'Você precisará da senha para entrar de novo.', 'Sair', false))) return;
-    await api('POST', '/api/logout').catch(() => {}); S.loaded = false; detail = null; lessonsCache = null; history.replaceState(null, '', location.pathname); renderLogin();
+    await api('POST', '/api/logout').catch(() => {}); S.loaded = false; S.academyInfo = null; detail = null; lessonsCache = null; history.replaceState(null, '', location.pathname); renderLogin();
   }
 };
 document.addEventListener('click', e => {
@@ -1300,6 +1307,7 @@ window.addEventListener('hashchange', () => {
   if (typeof igOnNav === 'function') igOnNav();
   if (typeof cmOnNav === 'function') cmOnNav();   // Comunicação e automações (web/comunicacao.js)
   finOnNav();   // FIN-01: financeiro do aluno volta do servidor (web/financeiro.js)
+  if (typeof subOnNav === 'function') subOnNav();   // Plano e Assinatura SaaS (web/assinatura.js)
   const [r, id] = route();
   // nextTab: quem abriu a ficha pediu uma aba (ex.: a inadimplência abre direto em Financeiro); senão, Graduação.
   if (r === 'aluno' && (!detail || detail.student.id !== id)) { S.ui.detailTab = S.ui.nextTab || 'geral'; S.ui.nextTab = null; detail = null; }
