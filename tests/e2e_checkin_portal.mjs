@@ -74,7 +74,7 @@ const F = await ctxOf(MOBILE), fp = F.page;
 await fp.goto(BASE + '/aluno/');
 await portalLogin(fp, 'familia@tatame.local');
 await fp.goto(BASE + '/aluno/#/checkin'); await fp.waitForSelector('#root .app');
-if (await fp.locator('#pick').count()) { const lu = await fp.$eval('#pick', s => [...s.options].find(o => /Luísa/.test(o.text)).value); await fp.selectOption('#pick', lu); }
+await fp.waitForSelector('.kid-bar [data-act=switch-kid]'); await fp.locator('.kid-bar [data-act=switch-kid]', { hasText: 'Luísa' }).click();
 await fp.waitForSelector('.ci-hero.is-open .ci-ask');
 assert((await fp.locator('.ci-ask').innerText()).includes('Luísa está nesta aula'), 'responsável: botão fala do filho escolhido');
 await F.ctx.setOffline(true);

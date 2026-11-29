@@ -366,39 +366,42 @@ await step('sessão da equipe não autentica o portal (e o portal não chama rot
   assert.ok(!requested.some(p => p.startsWith('/api/') && !p.startsWith('/api/portal/') && p !== '/api/status'), 'nenhuma rota da equipe chamada');
   await s.ctx.close();
 });
-await step('responsável: seletor só com os filhos vinculados; id adulterado no navegador é ignorado', async () => {
+// Troca de filho pela barra de filhos (Sprint 4): um botão por filho com vínculo ativo.
+const pickKid = (p, id) => p.click(`.kid-bar [data-act=switch-kid][data-id="${id}"]`);
+await step('responsável: barra só com os filhos vinculados; id adulterado no navegador é ignorado', async () => {
   await page.click('a[href="#/ativar"]'); await page.waitForSelector('#f-act'); await fillActivate(page, 'mae@x.test', maeInv.code);
-  await page.waitForSelector('#pick', { state: 'attached' });
-  const opts = await page.$$eval('#pick option', o => o.map(x => x.textContent).sort());
-  assert.deepEqual(opts, ['Lu Menor', 'Teo Menor']);
-  await page.selectOption('#pick', LU); await page.waitForFunction(() => document.querySelector('.who .nm').textContent === 'Lu Menor');
-  await page.evaluate(id => sessionStorage.setItem('tp-sid', id), BRUNO); await page.reload(); await page.waitForSelector('#pick', { state: 'attached' });
+  await page.waitForSelector('.kid-bar [data-act=switch-kid]');
+  const opts = await page.$$eval('.kid-bar [data-act=switch-kid]', b => b.map(x => [x.dataset.id, x.lastChild.textContent.trim()]));
+  assert.deepEqual(opts.map(o => o[0]).sort(), [LU, TEO].sort()); assert.deepEqual(opts.map(o => o[1]).sort(), ['Lu', 'Teo']);
+  await pickKid(page, LU); await page.waitForFunction(() => document.querySelector('.who .nm')?.textContent === 'Lu Menor');
+  await page.evaluate(id => sessionStorage.setItem('tp-sid', id), BRUNO); await page.reload(); await page.waitForSelector('.kid-bar [data-act=switch-kid]');
+  assert.equal(await page.locator(`.kid-bar [data-id="${BRUNO}"]`).count(), 0);
   assert.ok(['Lu Menor', 'Teo Menor'].includes(await page.textContent('.who .nm')), 'aluno fora dos vínculos não é escolhido');
   await shot(page, 'responsavel-390');
 });
 // ================= P8: Família =================
 const homeOf = async id => (await portalGet(`/api/portal/students/${id}`, await pidCookie())).json();
 await step('família: responsável com dois filhos vê a tela Família; cards com os dados de cada um, separados', async () => {
-  await page.click('.nav a[href="#/familia"]'); await page.waitForSelector('.kid h3');
-  assert.match(await page.textContent('main.view h1'), /Minha família/);
+  await page.click('.nav a[href="#/familia"]'); await page.waitForSelector('.fam-hub .kc-name');
+  assert.match(await page.textContent('main.view h1'), /Meus filhos/);
   assert.equal(await page.locator('.nav a').count(), 8, 'Família entra na navegação (com o Diário e o Check-in, 8 itens)');
-  assert.equal(await page.locator('.kid').count(), 2);
+  assert.equal(await page.locator('.fam-hub .kc').count(), 2);
   for (const id of [TEO, LU]) {
-    const d = await homeOf(id), card = page.locator('.kid:has([data-id="' + id + '"])');
-    assert.match(await card.locator('h3').textContent(), new RegExp(d.student.name));
-    assert.match(await card.locator('.kid-top .l-meta').textContent(), new RegExp(d.student.belt));
-    assert.equal(await card.locator('.kid-stats b').first().textContent(), String(d.attendance.last_30d));
+    const d = await homeOf(id), card = page.locator('.fam-hub .kc:has([data-id="' + id + '"])');
+    assert.equal(await card.locator('.kc-name').textContent(), d.student.name);
+    assert.match((await card.locator('.kc-belt').textContent()).toLowerCase(), new RegExp(d.student.belt));
+    assert.equal(await card.locator('.kc-facts dd b').first().textContent(), String(d.attendance.last_30d));
+    assert.equal(await card.locator('.kc-today').count(), 1, 'situação de hoje no cartão de cada filho');
+    assert.ok(!new RegExp(id === TEO ? 'Lu Menor' : 'Teo Menor').test(await card.textContent()), 'o cartão não mistura os irmãos');
   }
-  assert.equal(await page.locator('.fs b').first().textContent(), '2');
-  assert.match(await page.textContent('.notes'), /Lu não tem presença registrada nos últimos 30 dias/);
-  assert.ok(!/Teo não tem presença/.test(await page.textContent('.notes')), 'avisos não misturam os irmãos');
-  assert.ok(await page.locator('.fam-day').count() > 0, 'próximas aulas consolidadas');
+  assert.notEqual(await page.locator('.fam-hub .kc:has([data-id="' + TEO + '"]) .kc-facts dd b').first().textContent(),
+    await page.locator('.fam-hub .kc:has([data-id="' + LU + '"]) .kc-facts dd b').first().textContent(), 'presenças de cada filho, separadas');
   const t = await page.textContent('#view-body'); assert.ok(!/TEMA-INTERNO|MOTIVO-INTERNO|Ana Adulta|Bruno/.test(t), 'nada interno nem de outro aluno');
   assert.ok(await noHScroll(page)); await shot(page, 'p8-familia-390');
 });
 await step('família: só consulta os filhos da lista do servidor; outro aluno = 404', async () => {
   const seen = []; const on = r => { const m = new URL(r.url()).pathname.match(/^\/api\/portal\/students\/([^/]+)$/); if (m) seen.push(m[1]); };
-  page.on('request', on); await page.click('.nav a[href="#/inicio"]'); await page.click('.nav a[href="#/familia"]'); await page.waitForSelector('.kid h3'); page.off('request', on);
+  page.on('request', on); await page.click('.nav a[href="#/inicio"]'); await page.click('.nav a[href="#/familia"]'); await page.waitForSelector('.fam-hub .kc-name'); page.off('request', on);
   assert.ok(seen.length >= 2 && seen.every(id => [TEO, LU].includes(id)));
   assert.equal((await portalGet('/api/portal/students/' + ANA, await pidCookie())).status, 404);
 });
@@ -408,16 +411,17 @@ await step('família: "Abrir portal" seleciona o filho e abre o Início dele', a
   assert.equal(await page.textContent('.who .nm'), 'Lu Menor'); await shot(page, 'p8-abrir-filho');
   await page.click('.nav a[href="#/familia"]'); await page.click('[data-act=open-kid][data-id="' + TEO + '"]');
   await page.waitForFunction(() => document.querySelector('.hero-title')?.textContent === 'Faixa cinza · 1 grau');
-  await page.click('.nav a[href="#/familia"]'); await page.waitForSelector('.kid h3');
+  await page.click('.nav a[href="#/familia"]'); await page.waitForSelector('.fam-hub .kc-name');
 });
 await step('família: falha de um filho aparece só no card dele; tentar de novo recupera', async () => {
   await page.route('**/api/portal/students/' + TEO, r => r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"Erro interno. Tente de novo."}' }));
-  await page.click('.nav a[href="#/inicio"]'); await page.click('.nav a[href="#/familia"]'); await page.waitForSelector('.kid-err');
-  assert.equal(await page.locator('.kid-err').count(), 1); assert.match(await page.textContent('.kid-err'), /Teo Menor/);
-  assert.equal(await page.locator('.kid:not(.kid-err)').count(), 1); assert.match(await page.textContent('.notes'), /Não foi possível carregar os dados de Teo/);
+  await page.click('.nav a[href="#/inicio"]'); await page.click('.nav a[href="#/familia"]'); await page.waitForSelector('.kc-err');
+  assert.equal(await page.locator('.kc-err').count(), 1); assert.match(await page.textContent('.kc-err'), /Teo Menor/);
+  assert.equal(await page.locator('.fam-hub .kc:not(.kc-err)').count(), 1); assert.match(await page.textContent('.kc-err'), /Erro interno/);
+  assert.match(await page.textContent('.fam-hub .kc:not(.kc-err)'), /Lu Menor/, 'o outro filho continua visível');
   await shot(page, 'p8-familia-falha');
-  await page.unroute('**/api/portal/students/' + TEO); await page.click('.kid-err [data-act=retry]');
-  await page.waitForFunction(() => document.querySelectorAll('.kid').length === 2 && !document.querySelector('.kid-err'));
+  await page.unroute('**/api/portal/students/' + TEO); await page.click('.kc-err [data-act=retry]');
+  await page.waitForFunction(() => document.querySelectorAll('.fam-hub .kc').length === 2 && !document.querySelector('.kc-err'));
 });
 await step('família: resposta atrasada é descartada quando o responsável já saiu da tela', async () => {
   let release; const gate = new Promise(r => { release = r; });
@@ -425,50 +429,51 @@ await step('família: resposta atrasada é descartada quando o responsável já 
   await page.click('.nav a[href="#/inicio"]'); await page.click('.nav a[href="#/familia"]'); await page.waitForSelector('.skeleton');
   await page.click('.nav a[href="#/progresso"]'); await page.waitForSelector('.crits, .prog, .hint');
   release(); await page.waitForTimeout(400);
-  assert.equal(await page.locator('.kid').count(), 0, 'a Família não reaparece por cima do Progresso');
+  assert.equal(await page.locator('.fam-hub .kc').count(), 0, 'a Família não reaparece por cima do Progresso');
   assert.match(await page.textContent('main.view h1'), /Progresso/);
   await page.unroute('**/api/portal/students/' + LU);
 });
-await step('família: desktop com cards lado a lado e coluna de avisos e aulas', async () => {
+await step('família: desktop com os cartões dos filhos lado a lado', async () => {
   const X = await context({ width: 1280, height: 900 });
   await X.page.goto('https://tatame.test/aluno/'); await X.page.waitForSelector('#f-login');
-  await login(X.page, 'mae@x.test'); await X.page.waitForSelector('.kid h3');
-  const a = await X.page.locator('.kid').nth(0).boundingBox(), side = await X.page.locator('.fam-side').boundingBox();
-  assert.ok(side.x > a.x + a.width - 1, 'coluna lateral à direita dos cards');
+  await login(X.page, 'mae@x.test'); await X.page.waitForSelector('.fam-hub .kc-name');
+  const a = await X.page.locator('.fam-hub .kc').nth(0).boundingBox(), b = await X.page.locator('.fam-hub .kc').nth(1).boundingBox();
+  assert.ok(b.x > a.x + a.width - 1 && Math.abs(b.y - a.y) < 2, 'cartões lado a lado');
   assert.ok(await noHScroll(X.page)); await shot(X.page, 'p8-familia-desktop'); await X.ctx.close();
 });
-await step('família: responsável com um só filho não vê a tela Família', async () => {
+await step('família: responsável com um só filho vê "Meus filhos" com um cartão, sem barra de troca', async () => {
   const inv = await invite(BRUNO, { kind: 'guardian', email: 'pai@x.test', name: 'Pai Único' });
   const X = await context({ width: 390, height: 844 });
   await X.page.goto('https://tatame.test/aluno/#/ativar'); await X.page.waitForSelector('#f-act');
   await X.page.fill('#f-act [name=email]', 'pai@x.test'); await X.page.fill('#f-act [name=code]', inv.code);
   await X.page.fill('#f-act [name=password]', PW); await X.page.fill('#f-act [name=confirm]', PW); await X.page.click('#f-act button[type=submit]');
-  await X.page.waitForSelector('.hero'); assert.equal(await X.page.locator('.nav a[href="#/familia"]').count(), 0);
-  assert.equal(await X.page.locator('.nav a').count(), 7);   // cinco seções da P5 + Diário + Check-in
-  await X.page.evaluate(() => { location.hash = '#/familia'; }); await X.page.waitForFunction(() => location.hash === '#/inicio');
+  await X.page.waitForSelector('.fam-hub.is-one .kc-name'); assert.equal(await X.page.locator('.nav a[href="#/familia"]').count(), 1);
+  assert.equal(await X.page.locator('.nav a').count(), 8);   // Família + cinco seções da P5 + Diário + Check-in
+  assert.equal(await X.page.locator('.fam-hub .kc').count(), 1); assert.equal(await X.page.locator('.kid-bar').count(), 0, 'sem barra de troca com um filho');
+  await X.page.click('[data-act=open-kid]'); await X.page.waitForSelector('.hero');
   await X.ctx.close();
 });
 await step('responsável: trocar de aluno atualiza início e agenda com os dados do aluno escolhido', async () => {
-  await page.click('.nav a[href="#/inicio"]'); await page.waitForSelector('#pick', { state: 'attached' });
-  await page.selectOption('#pick', TEO); await page.waitForFunction(() => document.querySelector('.hero-title')?.textContent === 'Faixa cinza · 1 grau');
+  await page.click('.nav a[href="#/inicio"]'); await page.waitForSelector('.kid-bar [data-act=switch-kid]');
+  await pickKid(page, TEO); await page.waitForFunction(() => document.querySelector('.hero-title')?.textContent === 'Faixa cinza · 1 grau');
   assert.equal(await page.locator('.stat-n').nth(2).textContent(), '1');
-  await page.selectOption('#pick', LU); await page.waitForFunction(() => document.querySelector('.hero-title')?.textContent === 'Faixa branca');
+  await pickKid(page, LU); await page.waitForFunction(() => document.querySelector('.hero-title')?.textContent === 'Faixa branca');
   assert.equal(await page.locator('.stat-n').nth(2).textContent(), '0'); assert.match(await page.textContent('.stats'), /nenhuma ainda/);
   await page.click('.nav a[href="#/agenda"]'); await page.waitForSelector('.week .day'); await page.click('[data-act=week][data-d="-1"]');
   await page.waitForFunction(() => document.querySelector('.week-label')?.textContent.includes('Semana passada'));
   assert.equal(await page.locator('.slot.mine').count(), 0, 'Lu não esteve na aula da semana passada');
-  await page.selectOption('#pick', TEO); await page.waitForFunction(() => document.querySelectorAll('.slot.mine').length === 1);
+  await pickKid(page, TEO); await page.waitForFunction(() => document.querySelectorAll('.slot.mine').length === 1);
   await shot(page, 'p6-responsavel-agenda'); await page.click('[data-act=week][data-d="0"]'); await page.waitForSelector('.day.today');
 });
 await step('responsável: presença e progresso de cada filho; resposta atrasada do aluno anterior é descartada', async () => {
   await page.click('.nav a[href="#/presenca"]'); await page.waitForSelector('.cal');
-  await page.selectOption('#pick', TEO); await page.waitForFunction(() => document.querySelector('.who .nm').textContent === 'Teo Menor');
+  await pickKid(page, TEO); await page.waitForFunction(() => document.querySelector('.who .nm').textContent === 'Teo Menor');
   await page.waitForFunction(() => /1/.test(document.querySelectorAll('.stat-n')[3]?.textContent || ''));
   // Atraso só na resposta do Teo: troca para a Lu antes de ela chegar.
   let release; const gate = new Promise(r => { release = r; });
   await page.route(`**/api/portal/students/${TEO}/progress`, async r => { await gate; r.fallback(); });
   await page.click('.nav a[href="#/progresso"]');
-  await page.selectOption('#pick', LU); await page.waitForFunction(() => document.querySelector('.hero-title')?.textContent === 'Faixa branca');
+  await pickKid(page, LU); await page.waitForFunction(() => document.querySelector('.hero-title')?.textContent === 'Faixa branca');
   release(); await page.waitForTimeout(400);
   assert.equal(await page.textContent('.hero-title'), 'Faixa branca', 'a resposta atrasada do Teo não sobrescreve a tela da Lu');
   assert.equal(await page.locator('.promo').count(), 0); assert.match(await page.textContent('#view-body'), /Nenhuma graduação registrada/);
@@ -482,7 +487,7 @@ await step('responsável: presença e progresso de cada filho; resposta atrasada
 await step('vínculo revogado: o filho some do seletor na troca de tela', async () => {
   const link = raw.prepare("SELECT id FROM portal_links WHERE student_id = ? AND relation = 'guardian' AND revoked_at IS NULL").get(LU).id;
   await api('POST', `/api/portal/links/${link}/revoke`);
-  await page.click('.nav a[href="#/inicio"]'); await page.waitForFunction(() => !document.querySelector('#pick') && document.querySelector('.who .nm').textContent === 'Teo Menor');
+  await page.click('.nav a[href="#/inicio"]'); await page.waitForFunction(() => !document.querySelector('.kid-bar') && document.querySelector('.who .nm').textContent === 'Teo Menor');
 });
 
 const D = await context({ width: 1280, height: 800 });

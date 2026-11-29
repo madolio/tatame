@@ -250,18 +250,20 @@ await step('Responsividade extrema (320px): todas as telas principais sem rolage
 const F = await context({ width: 360, height: 780 }), fp = F.page;
 await step('Família (360px): atalhos diretos por filho abrem a área certa do filho escolhido sem misturar', async () => {
   await activate(fp, 'mae@x.test', maeCode);
-  await fp.waitForSelector('.kid-quick');
-  assert.equal(await fp.locator('.kid').count(), 2);
-  assert.ok(await fp.locator('.who-chip.is-picker').count() === 1, 'seletor do responsável destacado');
+  await fp.waitForSelector('.fam-hub .kc-links');
+  assert.equal(await fp.locator('.fam-hub .kc').count(), 2);
+  assert.equal(await fp.locator('.kid-bar [data-act=switch-kid]').count(), 2, 'barra de filhos do responsável');
   assert.ok(await noHScroll(fp), 'Família sem rolagem lateral em 360px');
   await fp.screenshot({ path: path.join(SHOTS, '05-familia-360.png'), fullPage: true });
-  // Abre Progresso direto do Teo Menor (faixa cinza)
-  await fp.click(`[data-act=open-kid-area][data-id="${TEO}"][data-area="progresso"]`);
+  // Abre a Agenda direto do Teo Menor; o Progresso continua sendo o dele (faixa cinza)
+  await fp.click(`[data-act=open-kid-area][data-id="${TEO}"][data-area="agenda"]`);
+  await fp.waitForFunction(() => location.hash === '#/agenda' && document.querySelector('.who .nm')?.textContent === 'Teo Menor');
+  await fp.click('.nav a[href="#/progresso"]');
   await fp.waitForFunction(() => location.hash === '#/progresso' && document.querySelector('.hero-title')?.textContent === 'Faixa cinza · 1 grau');
   assert.equal(await fp.textContent('.who .nm'), 'Teo Menor');
   // Volta à Família e abre Diário direto da Lu Menor (sem registros)
   await fp.click('.nav a[href="#/familia"]');
-  await fp.waitForSelector('.kid-quick');
+  await fp.waitForSelector('.fam-hub .kc-links');
   await fp.click(`[data-act=open-kid-area][data-id="${LU}"][data-area="diario"]`);
   await fp.waitForSelector('.j-empty');
   assert.equal(await fp.textContent('.who .nm'), 'Lu Menor');
@@ -270,7 +272,7 @@ await step('Família (360px): atalhos diretos por filho abrem a área certa do f
 
 await step('Família (320px e 1280px): layout limpo sem rolagem lateral', async () => {
   await fp.click('.nav a[href="#/familia"]');
-  await fp.waitForSelector('.kid-quick');
+  await fp.waitForSelector('.fam-hub .kc-links');
   await fp.setViewportSize({ width: 320, height: 680 });
   assert.ok(await noHScroll(fp), 'Família sem rolagem lateral em 320px');
   await fp.setViewportSize({ width: 1280, height: 860 });
