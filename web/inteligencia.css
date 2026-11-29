@@ -135,3 +135,155 @@ a.ig-kpi:hover, button.ig-kpi:hover { border-color: var(--accent-line); }
 @media (max-width: 350px) {
   .ig-kpis { grid-template-columns: 1fr; }
 }
+
+/* ---------- Radar da Academia / Ações Recomendadas (Sprint 5) ---------- */
+.ig-radar {
+  margin-bottom: 16px;
+  padding: 16px;
+  background: var(--tk-surface, #121214);
+  border: 1px solid var(--tk-border, rgba(255, 255, 255, .08));
+}
+.ig-radar-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+.ig-radar-h {
+  margin: 2px 0 0;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -.018em;
+  color: var(--tk-text, #F4F4F5);
+}
+.ig-radar-pills {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.ig-radar-pill {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--tk-surface-2, #18181B);
+  border: 1px solid var(--tk-border, rgba(255, 255, 255, .08));
+  text-decoration: none;
+  color: inherit;
+  min-width: 0;
+  transition: border-color .15s ease, background-color .15s ease;
+}
+.ig-radar-pill:hover {
+  border-color: var(--tk-border-strong, rgba(255, 255, 255, .16));
+  background: var(--tk-surface-3, #222226);
+}
+.ig-radar-pill.bad { border-color: rgba(229, 56, 59, .38); }
+.ig-radar-pill.warn { border-color: rgba(232, 180, 76, .34); }
+.ig-radar-pill.good { border-color: rgba(60, 192, 142, .3); }
+.ig-radar-pill-lbl {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--tk-text-sec, #94A3B8);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ig-radar-pill-val {
+  font-size: 20px;
+  font-weight: 800;
+  line-height: 1.15;
+  color: var(--tk-text, #F4F4F5);
+}
+.ig-radar-pill.bad .ig-radar-pill-val { color: var(--tk-red-fg, #FF7B7E); }
+.ig-radar-pill.warn .ig-radar-pill-val { color: var(--tk-warn-fg, #F5D88F); }
+.ig-radar-pill.good .ig-radar-pill-val { color: var(--tk-good-fg, #9BE8C9); }
+.ig-radar-pill-sub {
+  font-size: 11px;
+  color: var(--tk-text-muted, #64748B);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ig-radar-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.ig-radar-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px;
+  background: var(--tk-surface-2, #18181B);
+  min-width: 0;
+}
+.ig-radar-card.is-bad { border-color: rgba(229, 56, 59, .36); }
+.ig-radar-card.is-warn { border-color: rgba(232, 180, 76, .3); }
+.ig-radar-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ig-radar-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ig-radar-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--tk-text, #F4F4F5);
+}
+.ig-radar-detail {
+  margin: 0;
+  font-size: 12px;
+  color: var(--tk-text-sec, #94A3B8);
+  line-height: 1.4;
+}
+.ig-radar-items {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 4px;
+}
+.ig-radar-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: var(--tk-surface, #121214);
+  border: 1px solid var(--tk-border, rgba(255, 255, 255, .07));
+  text-decoration: none;
+  color: inherit;
+  min-width: 0;
+  transition: border-color .14s ease;
+}
+.ig-radar-item:hover { border-color: rgba(229, 56, 59, .42); }
+.ig-radar-item-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.ig-radar-item-main b {
+  font-size: 12.5px;
+  font-weight: 600;
+}
+@media (max-width: 820px) {
+  .ig-radar-pills { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ig-radar-grid { grid-template-columns: 1fr; }
+}
+@media (max-width: 420px) {
+  .ig-radar { padding: 12px; }
+  .ig-radar-pills { grid-template-columns: 1fr; }
+}

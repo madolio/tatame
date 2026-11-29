@@ -346,7 +346,7 @@ const DENY_ACTIONS = ['student_delete', 'student_graduation_fix', 'promotion_und
   'event_cancel', 'event_reopen', 'event_category_delete', 'event_result_delete',
   'intelligence_view', 'intelligence_export',
   'comm_provider_update', 'comm_automation_update', 'comm_automation_run', 'comm_campaign_cancel', 'comm_delivery_retry', 'fin_admin'];
-const INTEL_REPORT_TYPES = ['operacional', 'retencao', 'frequencia', 'turmas', 'comercial', 'eventos', 'financeiro'];
+const INTEL_REPORT_TYPES = ['operacional', 'retencao', 'frequencia', 'turmas', 'comercial', 'eventos', 'financeiro', 'radar'];
 const TARGET_ID = { staff: AUD_ID, student: AUD_ID, lesson: AUD_ID, promotion: AUD_ID, class: AUD_ID, technique: v => typeof v === 'string' && /^\d{1,10}$/.test(v),
   rules: v => v === null, settings: AUD_ONE('academy_name', 'risk_days'), export: AUD_ONE('alunos.csv', 'crm_relatorio.csv', 'inteligencia.csv', 'financeiro.csv') };
 const PROMO = { aluno: AUD_ID, tipo: AUD_ONE('grau', 'faixa'), de_faixa: AUD_ONE(...BELTS), de_graus: AUD_INT(0, 6), para_faixa: AUD_ONE(...BELTS), para_graus: AUD_INT(0, 6) };
@@ -3857,6 +3857,46 @@ async function buildIntelFinancial(db, f) {
   };
 }
 
+async function buildIntelStock(db) {
+  const hasTbl = await first(db, "SELECT 1 x FROM sqlite_master WHERE type = 'table' AND name = 'stock_variants'");
+  if (!hasTbl) {
+    return { available: false, active_products: 0, active_variants: 0, low_count: 0, zero_count: 0, alert_count: 0, critical_items: [] };
+  }
+  const live = 'v.active = 1 AND p.active = 1';
+  const [counts, critical] = await Promise.all([
+    first(db, `SELECT
+      (SELECT count(*) FROM stock_products WHERE active = 1) active_products,
+      (SELECT count(*) FROM stock_variants v JOIN stock_products p ON p.id = v.product_id WHERE ${live}) active_variants,
+      (SELECT count(*) FROM stock_variants v JOIN stock_products p ON p.id = v.product_id WHERE ${live} AND v.qty > 0 AND v.min_qty > 0 AND v.qty <= v.min_qty) low_count,
+      (SELECT count(*) FROM stock_variants v JOIN stock_products p ON p.id = v.product_id WHERE ${live} AND v.qty = 0) zero_count`),
+    all(db, `SELECT v.id, v.product_id, p.name product_name, v.name, v.size, v.color, v.qty, v.min_qty
+      FROM stock_variants v JOIN stock_products p ON p.id = v.product_id
+      WHERE ${live} AND (v.qty = 0 OR (v.min_qty > 0 AND v.qty <= v.min_qty))
+      ORDER BY v.qty ASC, p.name COLLATE NOCASE, v.name COLLATE NOCASE LIMIT 15`)
+  ]);
+  const lowCount = counts?.low_count || 0;
+  const zeroCount = counts?.zero_count || 0;
+  return {
+    available: true,
+    active_products: counts?.active_products || 0,
+    active_variants: counts?.active_variants || 0,
+    low_count: lowCount,
+    zero_count: zeroCount,
+    alert_count: lowCount + zeroCount,
+    critical_items: critical.map(v => ({
+      id: v.id,
+      product_id: v.product_id,
+      product_name: v.product_name,
+      name: v.name,
+      size: v.size || null,
+      color: v.color || null,
+      qty: v.qty,
+      min_qty: v.min_qty || 0,
+      status: v.qty === 0 ? 'zerado' : 'baixo'
+    }))
+  };
+}
+
 async function buildIntelligenceDashboard(db, q) {
   const f = await parseIntelFilters(db, q);
   const [hasEnr, hasEv, hasAgExt, settings] = await Promise.all([
@@ -3898,7 +3938,8 @@ async function buildIntelligenceDashboard(db, q) {
     crmLastIntByStu,
     crmOpenTasksByStu,
     crmUnattendedLeads,
-    financialData
+    financialData,
+    stockData
   ] = await Promise.all([
     all(db, 'SELECT id, name, nickname, belt, degrees, status, start_date, created_at FROM students ORDER BY name COLLATE NOCASE'),
     all(db, 'SELECT id, name, role, active FROM staff ORDER BY name COLLATE NOCASE'),
@@ -3928,7 +3969,8 @@ async function buildIntelligenceDashboard(db, q) {
       FROM crm_leads l JOIN crm_stages st ON st.id = l.stage_id LEFT JOIN staff sf ON sf.id = l.owner_id
       WHERE l.archived_at IS NULL AND l.status = 'aberto'
       ORDER BY l.created_at ASC LIMIT 200`),
-    buildIntelFinancial(db, f)
+    buildIntelFinancial(db, f),
+    buildIntelStock(db)
   ]);
 
   // Filtro opcional do escopo de alunos por turma/modalidade/professor quando selecionado
@@ -4491,6 +4533,117 @@ async function buildIntelligenceDashboard(db, q) {
       href: '#financeiro'
     });
   }
+  if (stockData.available && stockData.alert_count > 0) {
+    alerts.push({
+      severity: stockData.zero_count > 0 ? 'warn' : 'info',
+      title: `${stockData.alert_count} item${stockData.alert_count === 1 ? '' : 'ns'} de estoque abaixo do mínimo${stockData.zero_count > 0 ? ` (${stockData.zero_count} zerado${stockData.zero_count === 1 ? '' : 's'})` : ''}`,
+      detail: stockData.critical_items.slice(0, 2).map(v => `${v.product_name} (${v.name}: ${v.qty})`).join(', ') + '.',
+      target_tab: 'principal',
+      href: '#estoque/produtos'
+    });
+  }
+
+  // 10. Radar da Academia / Ações Recomendadas (cruzamento operacional de dados reais — somente leitura)
+  const radarActions = [];
+  if (watchlist.length > 0) {
+    radarActions.push({
+      id: 'retention_risk',
+      domain: 'retencao',
+      domain_label: 'Retenção',
+      severity: 'warn',
+      count: watchlist.length,
+      title: `${watchlist.length} aluno${watchlist.length === 1 ? '' : 's'} em alerta de evasão`,
+      detail: `Baseado exclusivamente em presenças oficiais confirmadas (risco ≥ ${riskDays} dias, queda ≥ 50% ou faltas seguidas).`,
+      cta_label: 'Abrir retenção',
+      href: '#acompanhamento/retencao',
+      target_tab: 'retencao',
+      items: watchlist.slice(0, 5).map(w => ({
+        id: w.id,
+        label: w.name,
+        meta: w.reasons.slice(0, 2).join(' · '),
+        badge: w.last_attendance ? `Últ. ${w.last_attendance.split('-').reverse().join('/')}` : 'Sem presença',
+        href: `#aluno/${w.id}`
+      }))
+    });
+  }
+  if (unattendedLeads.length > 0) {
+    radarActions.push({
+      id: 'crm_unattended',
+      domain: 'comercial',
+      domain_label: 'Comercial (CRM)',
+      severity: 'warn',
+      count: unattendedLeads.length,
+      title: `${unattendedLeads.length} lead${unattendedLeads.length === 1 ? '' : 's'} sem follow-up há 7+ dias`,
+      detail: 'Interessados em aberto sem interação recente nem tarefa agendada.',
+      cta_label: 'Abrir funil',
+      href: '#interessados',
+      target_tab: 'comercial',
+      items: unattendedLeads.slice(0, 5).map(l => ({
+        id: l.id,
+        label: l.name,
+        meta: `${l.stage_name}${l.owner_name ? ` · ${l.owner_name}` : ''}`,
+        badge: `${l.days_without_followup}d parado`,
+        href: `#interessado/${l.id}`
+      }))
+    });
+  }
+  if (stockData.available && stockData.alert_count > 0) {
+    radarActions.push({
+      id: 'stock_critical',
+      domain: 'estoque',
+      domain_label: 'Estoque',
+      severity: stockData.zero_count > 0 ? 'bad' : 'warn',
+      count: stockData.alert_count,
+      title: `${stockData.alert_count} item${stockData.alert_count === 1 ? '' : 'ns'} abaixo do estoque mínimo`,
+      detail: stockData.zero_count > 0
+        ? `${stockData.zero_count} sem estoque e ${stockData.low_count} no mínimo ou abaixo.`
+        : `${stockData.low_count} variação(ões) no mínimo ou abaixo.`,
+      cta_label: 'Repor estoque',
+      href: '#estoque/produtos',
+      target_tab: null,
+      items: stockData.critical_items.slice(0, 5).map(v => ({
+        id: v.id,
+        label: `${v.product_name} · ${v.name}`,
+        meta: v.min_qty ? `Mínimo: ${v.min_qty} un.` : 'Sem estoque',
+        badge: v.qty === 0 ? 'Zerado' : `${v.qty} un.`,
+        href: `#produto/${v.product_id}`
+      }))
+    });
+  }
+  if (financialData.available) {
+    const ovStu = financialData.delinquency.overdue_students || 0;
+    const ovCents = financialData.delinquency.overdue_cents || 0;
+    radarActions.push({
+      id: 'financial_health',
+      domain: 'financeiro',
+      domain_label: 'Financeiro',
+      severity: ovStu > 0 ? 'warn' : 'good',
+      count: ovStu,
+      title: ovStu > 0
+        ? `${ovStu} aluno${ovStu === 1 ? '' : 's'} com mensalidade vencida (${financialData.delinquency.delinquency_pct}%)`
+        : 'Financeiro em dia no período',
+      detail: `Recebido: R$ ${(financialData.current.received_cents / 100).toFixed(2).replace('.', ',')} · Resultado: R$ ${(financialData.current.result_cents / 100).toFixed(2).replace('.', ',')}${ovCents > 0 ? ` · Vencido: R$ ${(ovCents / 100).toFixed(2).replace('.', ',')}` : ''}.`,
+      cta_label: 'Ver financeiro',
+      href: '#financeiro',
+      target_tab: 'financeiro',
+      items: []
+    });
+  }
+  const radar = {
+    summary: {
+      retention_risk: watchlist.length,
+      unattended_leads: unattendedLeads.length,
+      stock_alerts: stockData.alert_count,
+      stock_zero: stockData.zero_count,
+      stock_low: stockData.low_count,
+      financial_available: !!financialData.available,
+      financial_overdue_students: financialData.available ? (financialData.delinquency.overdue_students || 0) : 0,
+      financial_overdue_cents: financialData.available ? (financialData.delinquency.overdue_cents || 0) : 0,
+      financial_received_cents: financialData.available ? (financialData.current.received_cents || 0) : 0,
+      financial_result_cents: financialData.available ? (financialData.current.result_cents || 0) : 0
+    },
+    actions: radarActions
+  };
 
   return {
     filters: f,
@@ -4621,7 +4774,9 @@ async function buildIntelligenceDashboard(db, q) {
       unattended_leads: unattendedLeads
     },
     financial: financialData,
-    events: eventsData
+    events: eventsData,
+    stock: stockData,
+    radar
   };
 }
 
@@ -4692,6 +4847,18 @@ async function exportIntelligenceCsv(db, me, q) {
     rows = data.financial.monthly_series.map(m => [
       m.month, brl(m.received_cents), brl(m.expected_cents), brl(m.expenses_cents), brl(m.result_cents)
     ]);
+  } else if (type === 'radar') {
+    head = ['Área', 'Prioridade', 'Quantidade', 'Ação Recomendada', 'Detalhe', 'Item / Referência'];
+    rows = [];
+    for (const act of data.radar.actions) {
+      if (act.items && act.items.length) {
+        for (const it of act.items) {
+          rows.push([act.domain_label, act.severity, act.count, act.title, `${it.label} (${it.badge}) — ${it.meta}`, it.href]);
+        }
+      } else {
+        rows.push([act.domain_label, act.severity, act.count, act.title, act.detail, act.href]);
+      }
+    }
   }
 
   const appliedFilters = ['periodo'];
@@ -5172,15 +5339,82 @@ async function commResolveRecipients(db, audienceType, seg) {
   return out;
 }
 
+function commSummarizeFamilies(recipients) {
+  const byGuard = new Map();
+  let guardianDeliveries = 0;
+  for (const r of recipients) {
+    if (r.recipient_kind !== 'guardian' || !r.portal_account_id) continue;
+    guardianDeliveries++;
+    let g = byGuard.get(r.portal_account_id);
+    if (!g) {
+      g = { account_id: r.portal_account_id, name: r.vars?.responsavel || r.display_name, children: [] };
+      byGuard.set(r.portal_account_id, g);
+    }
+    if (r.student_name && !g.children.includes(r.student_name)) g.children.push(r.student_name);
+  }
+  const multi = [...byGuard.values()].filter(g => g.children.length > 1);
+  return {
+    guardian_deliveries: guardianDeliveries,
+    unique_guardians: byGuard.size,
+    multi_child_count: multi.length,
+    multi_child_guardians: multi.slice(0, 10)
+  };
+}
+
+function commApplyFamilyPolicy(recipients, { isAutomation = false, title = '', body = '' } = {}) {
+  const perChild = isAutomation || /\{aluno\}/i.test(String(title || '')) || /\{aluno\}/i.test(String(body || ''));
+  if (perChild) return recipients;
+  // Aviso geral sem {aluno}: deduplica responsável com 2+ filhos no mesmo lote (1 envio consolidado identificando todos os filhos).
+  // Quando o lote alcança apenas 1 filho do responsável, mantém student_id vinculado (revogação bloqueia imediatamente).
+  const guardGroups = new Map();
+  for (const r of recipients) {
+    if (r.recipient_kind === 'guardian' && r.portal_account_id) {
+      if (!guardGroups.has(r.portal_account_id)) guardGroups.set(r.portal_account_id, []);
+      guardGroups.get(r.portal_account_id).push(r);
+    }
+  }
+  const emittedGuard = new Set();
+  const out = [];
+  for (const r of recipients) {
+    if (r.recipient_kind !== 'guardian' || !r.portal_account_id) {
+      out.push(r);
+      continue;
+    }
+    const grp = guardGroups.get(r.portal_account_id) || [r];
+    if (grp.length === 1) {
+      out.push(r);
+      continue;
+    }
+    if (emittedGuard.has(r.portal_account_id)) continue;
+    emittedGuard.add(r.portal_account_id);
+    const childNames = [...new Set(grp.map(x => x.student_name).filter(Boolean))];
+    const gName = r.vars?.responsavel || r.display_name;
+    out.push({
+      ...r,
+      target_key: `guard:${r.portal_account_id}`,
+      student_id: null,
+      display_name: `${gName} (resp. ${childNames.join(', ')})`,
+      student_name: childNames.join(', '),
+      vars: { ...r.vars, aluno: childNames.join(', '), responsavel: gName, destinatario: gName }
+    });
+  }
+  return out;
+}
+
 async function commSegmentPreview(db, env, b) {
   const audience_type = oneOf(b.audience_type, COMM_AUDIENCES, 'Público', 'students');
   const channels = commParseChannels(b.channels, ['internal']);
   const seg = commSanitizeSegment(b.segment);
-  const [recipients, provMap, finAvail] = await Promise.all([
+  const [rawRecipients, provMap, finAvail] = await Promise.all([
     commResolveRecipients(db, audience_type, seg),
     commGetProvidersMap(db, env),
     hasFinanceiro(db)
   ]);
+  const familySummary = commSummarizeFamilies(rawRecipients);
+  const hasTemplateInfo = typeof b.title === 'string' || typeof b.body === 'string';
+  const recipients = hasTemplateInfo
+    ? commApplyFamilyPolicy(rawRecipients, { isAutomation: false, title: b.title || '', body: b.body || '' })
+    : rawRecipients;
   const reach = {
     total: recipients.length,
     internal: recipients.filter(r => r.recipient_kind === 'staff' || r.has_portal || r.student_id).length,
@@ -5197,8 +5431,8 @@ async function commSegmentPreview(db, env, b) {
         channel: ch,
         code: 'provider_not_ready',
         message: ch === 'email'
-          ? 'Provedor de e-mail não está configurado/ativo. Envios por e-mail ficarão registrados como bloqueados (não simulados).'
-          : 'Provedor de WhatsApp não está configurado/ativo. Envios por WhatsApp ficarão registrados como bloqueados (não simulados).'
+          ? 'Canal externo não configurado (E-mail) — operando em modo interno/manual. Envios externos ficarão bloqueados (nunca simulados).'
+          : 'Canal externo não configurado (WhatsApp) — operando em modo interno/manual. Envios externos ficarão bloqueados (nunca simulados).'
       });
     }
   }
@@ -5208,10 +5442,12 @@ async function commSegmentPreview(db, env, b) {
     financial_available: finAvail,
     requires_mass_confirm: recipients.length > COMM_MASS_CONFIRM_THRESHOLD,
     reach,
+    family_summary: familySummary,
     channel_warnings: channelWarnings,
     sample: recipients.slice(0, 15).map(r => ({
       recipient_kind: r.recipient_kind,
       display_name: r.display_name,
+      student_name: r.student_name || null,
       has_portal: r.has_portal,
       has_email: !!r.email,
       has_whatsapp: !!r.phone_digits
@@ -5225,12 +5461,17 @@ async function commExecuteCampaignDeliveries(db, env, camp, recipients, actorId 
   const academyName = settings.academy_name || 'Academia';
   const channels = JSON.parse(camp.channels || '["internal"]');
   const nowIso = new Date().toISOString();
+  const effectiveRecipients = commApplyFamilyPolicy(recipients, {
+    isAutomation: !!camp.automation_id,
+    title: camp.title,
+    body: camp.body
+  });
 
   let sentCount = 0, failedCount = 0, blockedCount = 0, skippedDedupe = 0;
   const stmts = [];
   const crmLoggedStudents = new Set();
 
-  for (const r of recipients) {
+  for (const r of effectiveRecipients) {
     const titleRendered = commRenderTemplate(camp.title, { ...r.vars, academia: academyName }).slice(0, 140);
     const bodyRendered = commRenderTemplate(camp.body, { ...r.vars, academia: academyName }).slice(0, 4000);
     for (const ch of channels) {
@@ -5306,7 +5547,7 @@ async function commExecuteCampaignDeliveries(db, env, camp, recipients, actorId 
 
   await db.batch([
     db.prepare(`UPDATE comm_campaigns SET status = ?, total_recipients = ?, sent_count = ?, failed_count = ?, read_count = ?, executed_at = ?, updated_at = ? WHERE id = ?`)
-      .bind(finalStatus, recipients.length, agg.sent, agg.failed, agg.read_n, nowIso, nowIso, camp.id),
+      .bind(finalStatus, effectiveRecipients.length, agg.sent, agg.failed, agg.read_n, nowIso, nowIso, camp.id),
     audit(db, 'comm_campaign_dispatched', { actor: actorId, detail: { campanha: camp.id, enviados: agg.sent, falhas: agg.failed, bloqueados: blockedCount } })
   ]);
 

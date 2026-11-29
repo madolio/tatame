@@ -362,6 +362,7 @@ function crmStepsHtml(l) {
     ${open.length ? `<ol class="crm-steps">${open.map((s, i) => `<li class="${i < idx ? 'done' : i === idx ? 'on' : ''}"${i === idx ? ' aria-current="step"' : ''} title="${esc(s.name)}"><span>${esc(s.name)}</span></li>`).join('')}</ol>` : ''}
     <div class="crm-funil-acts">${next ? `<button class="btn" data-act="crm-move-to" data-id="${next.id}">${I('right', 15)} Avançar para ${esc(next.name)}</button>` : ''}
       <button class="btn ghost" data-act="crm-move-open" data-id="${l.id}">Mover para…</button>
+      <button class="btn ghost" data-act="crm-tk-new" data-type="lead" data-id="${l.id}">${I('plus', 15)} Tarefa rápida</button>
       <button class="btn danger" data-act="crm-lose-open">${I('x', 15)} Marcar como perdido</button>
       <button class="btn ghost crm-conv-btn" data-act="crm-convert">${I('check', 15)} Converter em aluno</button></div></section>`;
 }
@@ -394,7 +395,17 @@ VIEWS.interessado = id => {
   ].filter(Boolean);
   let note = '';
   if (l.archived) note = `<div class="crm-note"><div class="grow"><b>Arquivado</b><span>Fora da lista de interessados desde ${ld(crmDay(l.archived_at))}. Para editar, restaure.</span></div><button class="btn sm" data-act="crm-archive" data-v="0">${I('undo', 15)} Restaurar</button></div>`;
-  else if (l.status === 'convertido') note = `<div class="crm-note good"><div class="grow"><b>Convertido em aluno</b><span>${stu ? `<a href="#aluno/${stu.id}">${esc(stu.name)}</a> · ` : ''}${ld(crmDay(l.converted_at))}${l.converted_by ? ` por ${esc(l.converted_by.name)}` : ''}. Os dados agora ficam na ficha do aluno; o histórico comercial continua aqui.</span></div>${stu ? `<a class="btn sm" href="#aluno/${stu.id}">${I('right', 15)} Ficha do aluno</a>` : ''}</div>`;
+  else if (l.status === 'convertido') {
+    const canInv = typeof isAdmin === 'function' && isAdmin() && typeof window !== 'undefined' && window.TatameConvites && typeof window.TatameConvites.openQuickModal === 'function';
+    const opsBar = stu ? `<div class="tk-card crm-ops-bar" role="region" aria-label="Ações operacionais pós-conversão">
+      <div class="crm-ops-copy"><span class="tk-eyebrow">Operação pós-conversão</span><b>Onboarding rápido de ${esc(stu.name)}</b><span class="muted xs">Emita o convite do Portal (72h) ou agende o primeiro acompanhamento sem sair do CRM.</span></div>
+      <div class="crm-ops-acts">
+        ${canInv ? `<button type="button" class="tk-btn primary sm" data-act="crm-invite-stu" data-id="${stu.id}" data-email="${esc(stu.email || l.email || '')}">Emitir convite 72h</button>` : ''}
+        <button type="button" class="tk-btn secondary sm" data-act="crm-tk-quick-stu" data-id="${stu.id}">${I('plus', 14)} Tarefa rápida</button>
+      </div>
+    </div>` : '';
+    note = `<div class="crm-note good"><div class="grow"><b>Convertido em aluno</b><span>${stu ? `<a href="#aluno/${stu.id}">${esc(stu.name)}</a> · ` : ''}${ld(crmDay(l.converted_at))}${l.converted_by ? ` por ${esc(l.converted_by.name)}` : ''}. Os dados agora ficam na ficha do aluno; o histórico comercial continua aqui.</span></div>${stu ? `<a class="btn sm" href="#aluno/${stu.id}">${I('right', 15)} Ficha do aluno</a>` : ''}</div>${opsBar}`;
+  }
   else if (l.status === 'perdido') {
     const lo = l.lost || {};
     // Quando, quem e de qual etapa saiu: dá para reabrir (volta para uma etapa aberta; a perda fica no histórico).
@@ -1135,7 +1146,31 @@ function crmOrigSection(lead) {
 }
 
 Object.assign(ACT, {
-  'crm-convert': el => { const l = CRM.detail && CRM.detail.lead; if (l && crmCanConvert(l)) crmConvertSheet(l, el); }
+  'crm-convert': el => { const l = CRM.detail && CRM.detail.lead; if (l && crmCanConvert(l)) crmConvertSheet(l, el); },
+  'crm-invite-stu': el => {
+    if (typeof isAdmin !== 'function' || !isAdmin()) { toast('Apenas administradores podem emitir convites.', 'error'); return; }
+    if (!window.TatameConvites || typeof window.TatameConvites.openQuickModal !== 'function') { toast('Módulo de convites indisponível.', 'error'); return; }
+    const sid = el.dataset.id;
+    const st = (typeof stuById === 'function' ? stuById(sid) : null) || (CRM.detail && CRM.detail.student && CRM.detail.student.id === sid ? CRM.detail.student : null) || (RT.data && RT.data.items && RT.data.items.find(x => x.id === sid));
+    if (!st) { toast('Aluno não encontrado.', 'error'); return; }
+    window.TatameConvites.openQuickModal({
+      mode: 'entry',
+      targetRole: 'student',
+      studentId: st.id,
+      studentName: st.name,
+      email: el.dataset.email || st.email || ''
+    });
+  },
+  'crm-tk-quick-stu': el => {
+    const sid = el.dataset.id;
+    const st = (typeof stuById === 'function' ? stuById(sid) : null) || (CRM.detail && CRM.detail.student && CRM.detail.student.id === sid ? CRM.detail.student : null);
+    if (st) crmTkForm(null, { type: 'student', id: st.id, name: st.name }, el);
+  },
+  'crm-rt-task': el => {
+    const sid = el.dataset.id;
+    const st = (RT.data && RT.data.items && RT.data.items.find(x => x.id === sid)) || (typeof stuById === 'function' ? stuById(sid) : null);
+    if (st) crmTkForm(null, { type: 'student', id: st.id, name: st.name }, el);
+  }
 });
 
 // =====================================================================
@@ -1224,7 +1259,7 @@ function crmRtRow(r) {
     <a class="crm-rt-who" href="#aluno/${r.id}"><span class="avatar">${esc(initials(r.name))}</span><span class="grow"><b class="ellipsis">${esc(r.name)}</b><span class="muted xs ellipsis">${crmRtProf(r)}</span></span></a>
     ${days}
     <div class="crm-rt-meta">${meta}${r.open_tasks ? `<span class="crm-rt-tk${r.late_tasks ? ' late' : ''}">${I('check', 13)} ${r.open_tasks} tarefa${r.open_tasks === 1 ? '' : 's'}${r.late_tasks ? `, ${r.late_tasks} atrasada${r.late_tasks === 1 ? '' : 's'}` : ''}</span>` : ''}</div>
-    <div class="crm-rt-acts">${r.status !== 'ativo' && !back ? `<button class="btn ghost sm" data-act="crm-rt-reactivate" data-id="${r.id}">${I('undo', 15)} Reativar</button>` : ''}<button class="btn ghost sm" data-act="crm-rt-contact" data-id="${r.id}" aria-label="Registrar contato com ${esc(r.name)}">${I('phone', 15)} Registrar contato</button></div>
+    <div class="crm-rt-acts">${r.status !== 'ativo' && !back ? `<button class="btn ghost sm" data-act="crm-rt-reactivate" data-id="${r.id}">${I('undo', 15)} Reativar</button>` : ''}<button class="btn ghost sm" data-act="crm-rt-task" data-id="${r.id}" aria-label="Criar tarefa rápida para ${esc(r.name)}">${I('plus', 14)} Tarefa</button>${typeof isAdmin === 'function' && isAdmin() && window.TatameConvites ? `<button class="btn ghost sm" data-act="crm-invite-stu" data-id="${r.id}" aria-label="Emitir convite 72h para ${esc(r.name)}">Convite 72h</button>` : ''}<button class="btn ghost sm" data-act="crm-rt-contact" data-id="${r.id}" aria-label="Registrar contato com ${esc(r.name)}">${I('phone', 15)} Registrar contato</button></div>
   </div>`;
 }
 function crmRtResults() {
