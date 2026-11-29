@@ -1,90 +1,150 @@
-/* Portal do Aluno: Check-in. Usa os tokens e componentes de portal.css (card, hero, btn, pill, teacher, date-chip). Mobile primeiro, desde 360px. */
-.ci-hero { position: relative; overflow: hidden; padding: 20px; }
-.ci-hero-top { display: flex; gap: 14px; align-items: flex-start; }
-.ci-time { flex: none; display: flex; flex-direction: column; align-items: center; justify-content: center; width: 64px; height: 68px; border-radius: 12px;
-  background: var(--red-btn); color: #fff; line-height: 1.1; font-variant-numeric: tabular-nums; }
-.ci-time b { font-size: 20px; font-weight: 800; font-stretch: 80%; }
-.ci-time span { font-size: 12px; color: rgba(255,255,255,.8); font-weight: 600; }
+/* =====================================================================
+   TATAME — Portal do Aluno: Check-in (Design System SaaS Unificado)
+   Distinção visual inequívoca entre:
+     - Check-in disponível (vermelho #E5383B / #C8191F)
+     - Aguardando confirmação do professor (âmbar + borda TRACEJADA + pulso)
+     - Presença oficial confirmada (verde esmeralda + borda SÓLIDA + check ✓)
+   Mobile-first desde 360px até desktop 1280px.
+   ===================================================================== */
+.ci-hero { position: relative; overflow: hidden; padding: 18px; border-color: var(--line-2); }
+.ci-hero-top { display: flex; gap: 13px; align-items: flex-start; }
+.ci-time {
+  flex: none; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  width: 60px; height: 64px; border-radius: var(--r);
+  background: var(--red-btn); border: 1px solid rgba(255, 255, 255, .1);
+  color: #fff; line-height: 1.1; font-variant-numeric: tabular-nums;
+}
+.ci-time b { font-size: 18px; font-weight: 800; letter-spacing: -.02em; }
+.ci-time span { font-size: 11.5px; color: rgba(255, 255, 255, .85); font-weight: 600; }
 .ci-hero .grow { min-width: 0; flex: 1; }
-.ci-title { margin: 2px 0 4px !important; overflow-wrap: anywhere; }
-.ci-meta { color: var(--text-2); font-size: 13.5px; }
-.ci-teacher { margin-top: 14px; }
-.ci-action { margin-top: 16px; display: flex; flex-direction: column; gap: 10px; }
-.ci-ask { width: 100%; height: 56px; font-size: 16.5px; font-weight: 700; gap: 10px; }
-.ci-ask svg { width: 22px; height: 22px; }
-.ci-ask[disabled]:not(:has(.spin)) { background: var(--surface-2); color: var(--text-2); border: 1px solid var(--line-2); opacity: 1; cursor: default; }
+.ci-title { margin: 2px 0 4px !important; overflow-wrap: anywhere; font-size: 19px !important; }
+.ci-meta { color: var(--text-2); font-size: 13px; line-height: 1.4; }
+.ci-teacher { margin-top: 13px; }
+.ci-action { margin-top: 14px; display: flex; flex-direction: column; gap: 9px; }
+.ci-ask { width: 100%; height: 50px; font-size: 15px; font-weight: 700; gap: 9px; }
+.ci-ask svg { width: 20px; height: 20px; }
+.ci-ask[disabled]:not(:has(.spin)) {
+  background: var(--surface-2); color: var(--text-2); border: 1px solid var(--line-2);
+  opacity: 1; cursor: default;
+}
 .ci-how { text-align: center; }
-.ci-cancel { align-self: center; font-size: 14px; }
+.ci-cancel { align-self: center; font-size: 13px; }
 
-/* estados do destaque */
-.ci-status { display: flex; gap: 12px; align-items: flex-start; padding: 14px; border-radius: var(--r); border: 1px solid; }
+/* ---------- Estados do destaque: aguardando (tracejado/âmbar) vs oficial (sólido/verde) ---------- */
+.ci-status {
+  display: flex; gap: 12px; align-items: flex-start; padding: 13px 14px;
+  border-radius: var(--r); border: 1px solid var(--line-2);
+}
 .ci-status > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.ci-status b { font-size: 16px; font-weight: 800; font-stretch: 88%; }
-.ci-status span { font-size: 13.5px; color: var(--text-2); }
-.ci-status svg { flex: none; width: 26px; height: 26px; padding: 4px; border-radius: 50%; }
-.ci-status.good { background: rgba(60,192,142,.1); border-color: rgba(60,192,142,.38); } .ci-status.good svg { background: var(--good); color: #052016; }
-.ci-status.wait { background: rgba(232,180,76,.1); border-color: rgba(232,180,76,.38); }
-.ci-status.bad { background: var(--red-soft); border-color: rgba(229,56,59,.4); } .ci-status.bad svg { background: var(--red); color: #fff; }
-.ci-pulse { position: relative; flex: none; width: 26px; height: 26px; border-radius: 50%; background: var(--warn); }
+.ci-status b { font-size: 14.5px; font-weight: 800; letter-spacing: -.015em; }
+.ci-status span { font-size: 13px; color: var(--text-2); line-height: 1.45; }
+.ci-status svg { flex: none; width: 24px; height: 24px; padding: 4px; border-radius: 50%; }
+
+/* Presença oficial confirmada: borda sólida verde + check sólido */
+.ci-status.good {
+  background: var(--good-soft); border: 1px solid var(--good-line);
+  border-left: 3.5px solid var(--good);
+}
+.ci-status.good b { color: var(--good-fg); }
+.ci-status.good svg { background: var(--good); color: #052016; }
+
+/* Check-in aguardando confirmação: borda tracejada âmbar + indicador pulsante */
+.ci-status.wait {
+  background: var(--warn-soft); border: 1.5px dashed var(--warn-line);
+  border-left: 3.5px solid var(--warn);
+}
+.ci-status.wait b { color: var(--warn-fg); }
+
+/* Recusado / cancelado */
+.ci-status.bad {
+  background: var(--red-soft); border: 1px dashed var(--red-line);
+  border-left: 3.5px solid var(--red);
+}
+.ci-status.bad b { color: #FFB3B5; }
+.ci-status.bad svg { background: var(--red); color: #fff; }
+
+.ci-pulse { position: relative; flex: none; width: 24px; height: 24px; border-radius: 50%; background: var(--warn); }
 .ci-pulse::after { content: ''; position: absolute; inset: 0; border-radius: 50%; border: 2px solid var(--warn); animation: ciRing 1.8s var(--ease) infinite; }
-.ci-pulse::before { content: ''; position: absolute; left: 50%; top: 50%; width: 8px; height: 8px; margin: -4px 0 0 -4px; border-radius: 50%; background: #2a1d02; }
-@keyframes ciRing { from { transform: scale(1); opacity: .9; } to { transform: scale(1.9); opacity: 0; } }
-.ci-hero.is-confirmed { background: radial-gradient(120% 140% at 100% 0%, rgba(60,192,142,.16) 0%, rgba(60,192,142,0) 55%), var(--surface); }
-.ci-hero.is-confirmed .ci-time { background: #1d7a57; }
-.ci-hero.is-pending .ci-time { background: #8a6512; }
+.ci-pulse::before { content: ''; position: absolute; left: 50%; top: 50%; width: 7px; height: 7px; margin: -3.5px 0 0 -3.5px; border-radius: 50%; background: #2a1d02; }
+@keyframes ciRing { from { transform: scale(1); opacity: .9; } to { transform: scale(1.85); opacity: 0; } }
 
-/* aviso logo após a ação */
-.ci-flash { display: flex; gap: 12px; align-items: center; padding: 14px; margin-bottom: 12px; border-radius: var(--r-lg); background: rgba(60,192,142,.12);
-  border: 1px solid rgba(60,192,142,.4); animation: ciIn .4s var(--ease); }
+.ci-hero.is-confirmed {
+  border-color: var(--good-line);
+  background: radial-gradient(120% 140% at 100% 0%, rgba(60, 192, 142, .14) 0%, rgba(60, 192, 142, 0) 56%), var(--surface);
+}
+.ci-hero.is-confirmed .ci-time { background: #1d7a57; border-color: rgba(155, 232, 201, .28); }
+.ci-hero.is-pending {
+  border-style: dashed; border-color: var(--warn-line);
+  background: radial-gradient(120% 140% at 100% 0%, rgba(232, 180, 76, .12) 0%, rgba(232, 180, 76, 0) 56%), var(--surface);
+}
+.ci-hero.is-pending .ci-time { background: #8a6512; border-color: rgba(245, 216, 143, .3); }
+
+/* ---------- Aviso logo após a ação ---------- */
+.ci-flash {
+  display: flex; gap: 12px; align-items: center; padding: 13px 14px; margin-bottom: 12px;
+  border-radius: var(--r-lg); background: var(--good-soft);
+  border: 1px solid var(--good-line); animation: ciIn .32s var(--ease);
+}
 .ci-flash > div { display: flex; flex-direction: column; min-width: 0; }
-.ci-flash b { font-size: 16px; font-weight: 800; font-stretch: 88%; }
-.ci-flash span { font-size: 13.5px; color: var(--text-2); }
-.ci-burst { flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; background: var(--good); color: #052016; animation: ciPop .5s var(--ease); }
-.ci-burst svg { width: 22px; height: 22px; }
+.ci-flash b { font-size: 14.5px; font-weight: 800; color: var(--good-fg); }
+.ci-flash span { font-size: 13px; color: var(--text-2); }
+.ci-burst {
+  flex: none; display: grid; place-items: center; width: 36px; height: 36px;
+  border-radius: 50%; background: var(--good); color: #052016; animation: ciPop .4s var(--ease);
+}
+.ci-burst svg { width: 20px; height: 20px; }
 @keyframes ciIn { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
-@keyframes ciPop { 0% { transform: scale(.4); } 70% { transform: scale(1.12); } 100% { transform: scale(1); } }
+@keyframes ciPop { 0% { transform: scale(.5); } 70% { transform: scale(1.1); } 100% { transform: scale(1); } }
 
-/* listas */
-.ci-sec { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin: 22px 2px 10px; }
-.ci-sec h2 { margin: 0; font-size: 16px; font-weight: 800; font-stretch: 88%; }
+/* ---------- Listas de aulas e histórico ---------- */
+.ci-sec { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin: 18px 2px 9px; }
+.ci-sec h2 { margin: 0; font-size: 14.5px; font-weight: 700; letter-spacing: -.015em; }
 .ci-list, .ci-hist { padding: 4px 14px; }
-.ci-row, .ci-hrow { display: flex; align-items: center; gap: 12px; padding: 12px 0; min-height: 64px; }
+.ci-row, .ci-hrow { display: flex; align-items: center; gap: 11px; padding: 11px 0; min-height: 58px; min-width: 0; }
 .ci-row + .ci-row, .ci-hrow + .ci-hrow { border-top: 1px solid var(--line); }
 .ci-row .grow, .ci-hrow .grow { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-.ci-rtime { flex: none; width: 48px; display: flex; flex-direction: column; line-height: 1.15; font-variant-numeric: tabular-nums; }
-.ci-rtime b { font-size: 16px; font-weight: 800; font-stretch: 85%; }
-.ci-rtime span { font-size: 12px; color: var(--muted); }
-.ci-rname { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ci-rmeta { font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ci-row.is-ended, .ci-row.is-cancelled { opacity: .6; }
+.ci-rtime { flex: none; width: 46px; display: flex; flex-direction: column; line-height: 1.15; font-variant-numeric: tabular-nums; }
+.ci-rtime b { font-size: 14.5px; font-weight: 800; }
+.ci-rtime span { font-size: 11.5px; color: var(--text-2); }
+.ci-rname { font-size: 14px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ci-rmeta { font-size: 12px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ci-row.is-ended, .ci-row.is-cancelled { opacity: .58; }
 .ci-row.is-cancelled .ci-rname { text-decoration: line-through; text-decoration-color: var(--muted); }
-.ci-mini { flex: none; height: 38px; padding: 0 12px; font-size: 13.5px; gap: 6px; }
-.ci-mini svg { width: 17px; height: 17px; }
+.ci-mini { flex: none; height: 34px; padding: 0 11px; font-size: 12.5px; gap: 5px; }
+.ci-mini svg { width: 15px; height: 15px; }
 .ci-row .pill, .ci-hrow .pill { flex: none; }
-.ci-hrow .date-chip { width: 44px; height: 48px; }
-.ci-hrow .date-chip b { font-size: 17px; }
+.ci-hrow .date-chip { width: 42px; height: 44px; }
+.ci-hrow .date-chip b { font-size: 15.5px; }
 .ci-hrow .date-chip span { font-size: 9.5px; }
-.ci-empty { text-align: center; padding: 28px 20px; }
-.ci-empty .ico { display: inline-grid; place-items: center; width: 52px; height: 52px; border-radius: 50%; background: var(--surface-2); color: var(--text-2); margin-bottom: 10px; }
-.ci-empty .ico svg { width: 26px; height: 26px; }
-.ci-empty p { color: var(--text-2); margin: 0; font-size: 14px; }
-.ci-none { padding: 16px; }
+
+.ci-empty {
+  text-align: center; padding: 26px 18px;
+  border-style: dashed; border-color: var(--line-2); background: rgba(18, 18, 20, .7);
+}
+.ci-empty .ico {
+  display: inline-grid; place-items: center; width: 46px; height: 46px; border-radius: var(--r-lg);
+  background: var(--surface-2); border: 1px solid var(--line); color: var(--text-2); margin-bottom: 10px;
+}
+.ci-empty .ico svg { width: 22px; height: 22px; }
+.ci-empty p { color: var(--text-2); margin: 0; font-size: 13.5px; }
+.ci-none { padding: 15px; }
 
 @media (max-width: 380px) {
-  .ci-hero { padding: 16px; }
-  .ci-time { width: 56px; height: 62px; }
-  .ci-mini span, .ci-mini { font-size: 13px; }
+  .ci-hero { padding: 14px; }
+  .ci-time { width: 54px; height: 58px; }
+  .ci-mini span, .ci-mini { font-size: 12px; }
   .ci-list, .ci-hist { padding: 2px 12px; }
+  .ci-row, .ci-hrow { flex-wrap: wrap; row-gap: 6px; }
 }
 @media (min-width: 900px) {
-  .ci-hero { padding: 24px; }
-  .ci-ask { width: auto; min-width: 320px; align-self: flex-start; }
+  .ci-hero { padding: 20px 22px; }
+  .ci-ask { width: auto; min-width: 300px; align-self: flex-start; }
   .ci-how { text-align: left; }
   .ci-cancel { align-self: flex-start; }
 }
 @media (prefers-reduced-motion: reduce) { .ci-pulse::after, .ci-flash, .ci-burst { animation: none; } }
 
-/* Sem conexão (classe da PWA do portal, html.pa-net-off): o botão de pedido fica indisponível. Só informa: quem decide é o servidor. */
+/* Sem conexão (classe da PWA do portal, html.pa-net-off) */
 .ci-off { display: none; }
 html.pa-net-off .ci-ask:not([disabled]), html.pa-net-off .ci-mini, html.pa-net-off .ci-cancel { pointer-events: none; opacity: .5; }
 html.pa-net-off :is(.ci-ask, .ci-mini) .ci-on { display: none; }
