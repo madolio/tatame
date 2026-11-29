@@ -335,8 +335,8 @@
     progresso: { label: 'Progresso', title: () => 'Progresso', sub: () => 'Faixa, graus e o caminho até a próxima graduação.',
       render: progressView },
     perfil: { label: 'Perfil', title: () => 'Perfil', sub: () => 'Sua conta no portal.', render: profileView },
-    familia: { label: 'Família', title: () => 'Minha família', wide: true,
-      sub: c => `${c.me.students.length} alunos vinculados à sua conta. Tudo o que importa de cada um, em uma tela só.`, render: familyView }
+    familia: { label: 'Família', title: () => 'Meus filhos', wide: true,
+      sub: c => c.me.students.length > 1 ? `O dia de cada um, lado a lado. Toque em um nome para ver o portal dele.` : `O dia de ${firstName(c.me.students[0].name)}, em um só lugar.`, render: familyView }
   };
   VIEWS.diario = { label: 'Diário', title: () => routeArg() ? 'Diário da aula' : 'Diário de aulas',
     sub: c => routeArg() ? 'O que o professor registrou desta aula.' : c.me.students.length > 1 ? `Aulas em que ${esc(c.student.name.split(' ')[0])} esteve, com o que foi trabalhado.` : 'O que foi trabalhado nas aulas em que você esteve.',
@@ -348,7 +348,10 @@
   window.TatamePortal = Object.freeze({
     addView(key, view, icon, after) { if (VIEWS[key]) return; VIEWS[key] = view; ICON[key] = icon; NAV.splice(NAV.indexOf(after) + 1, 0, key); },
     addPage(key, view, parentNav) { if (VIEWS[key]) return; VIEWS[key] = view; if (parentNav) NAV_PARENT[key] = parentNav; },
-    isCurrent: (c, key) => route() === key && !stale(c)
+    isCurrent: (c, key) => route() === key && !stale(c),
+    // Família (Sprint 4): agrupar entregas iguais de irmãos e o selo com o nome do filho, para as telas de mensagens.
+    groupMessages: items => groupMessages(items),
+    kidTag: (me, kid) => kidTag(me, kid)
   });
 
   // ---------- Diário de aulas (Portal) ----------
@@ -428,80 +431,127 @@
       <p class="hint note">Registro publicado em ${dshort(e.published_at.slice(0, 10))} de ${e.published_at.slice(0, 4)}.</p>`;
   }
   // A tela Família só existe para contas com dois ou mais alunos liberados pelo servidor.
-  const hasFamily = me => !!me && me.students.length > 1;
+  // Hub "Meus filhos": todo responsável (mesmo com um filho só) e qualquer conta com mais de um aluno vinculado.
+  const hasFamily = me => !!me && (me.students.length > 1 || (me.account && me.account.kind === 'guardian'));
   const navFor = me => hasFamily(me) ? ['familia', ...NAV] : NAV;
+  // Barra de filhos (2 ou mais): "Família" leva ao hub; cada nome troca o contexto de QUALQUER tela sem recarregar.
+  function kidBar(r, student, many) {
+    if (!many) return '';
+    const onHub = r === 'familia';
+    return `<div class="kid-bar" role="group" aria-label="Escolher filho">
+      ${hasFamily(S.me) ? `<button type="button" class="kb-item kb-all${onHub ? ' on' : ''}" data-act="kid-hub" aria-pressed="${onHub}">Família</button>` : ''}
+      ${S.me.students.map(s => { const on = !onHub && s.id === student.id; return `<button type="button" class="kb-item${on ? ' on' : ''}" data-act="switch-kid" data-id="${esc(s.id)}" aria-pressed="${on}"><span class="kb-av" aria-hidden="true">${esc(initials(s.name))}</span>${esc(String(s.name).split(' ')[0])}</button>`; }).join('')}
+    </div>`;
+  }
+  // Trocar de filho: nada do anterior sobrevive (caches por aluno, busca e filtros do diário, dia escolhido na presença); os módulos
+  // (check-in, mensalidades, evolução) já conferem o aluno a cada desenho (P.isCurrent / CI.sid) e recebem o evento abaixo.
+  function switchKid(id, to) {
+    const changed = id !== S.sid;
+    S.sid = id; store.set('tp-sid', id);
+    if (changed) {
+      S.agCache = null; S.attCache = null; S.attDay = null; jCache = null; jQuery = ''; jOnlyGuide = false; jBlocks = 1; S.kidSwap = true;
+      document.dispatchEvent(new CustomEvent('tatame:kid-change', { detail: { id } }));
+    }
+    if (to && route() !== to) go(to); else render();
+  }
 
   // ---------- Família (P8): visão consolidada. Uma consulta GET /api/portal/students/:id por aluno da lista do servidor ----------
   // Cada aluno é pedido e exibido isolado (o Worker confere cada id). Falha de um não derruba os outros. Uma rodada que termina
   // depois de o responsável sair da tela (ou de outra rodada começar) é descartada.
+  // ---------- Meus filhos (Sprint 4 · Experiência da Família) ----------
+  // Hub do responsável: um cartão por filho com VÍNCULO ATIVO (a lista vem de /api/portal/me; o servidor recusa qualquer outro).
+  // Hoje: presença oficial (chamada) > check-in aguardando > check-in disponível > próxima aula. Mensalidade: só leitura.
   let famSeq = 0;
   const firstName = n => esc(String(n || '').split(' ')[0]);
+  const BRL = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
+  const brl = cents => BRL.format((cents || 0) / 100);
+  const dbr = s => s ? `${s.slice(8, 10)}/${s.slice(5, 7)}` : '';
+  function kidToday(d, ci) {
+    const slots = ci && Array.isArray(ci.slots) ? ci.slots : [];
+    const by = k => slots.find(s => (Array.isArray(k) ? k : [k]).includes(ciStateOf(s)));
+    const conf = by('confirmed'), pend = by('pending'), open = by(['open', 'rejected-open']);
+    if (conf) return { tone: 'ok', text: 'Presença oficial confirmada hoje', sub: `${conf.start_time}, ${conf.name}` };
+    if (pend) return { tone: 'wait', text: 'Check-in aguardando o professor', sub: `${pend.start_time}, ${pend.name}. Ainda não conta como presença.` };
+    if (open) return { tone: 'avail', text: 'Check-in disponível agora', sub: `${open.start_time}, ${open.name}` };
+    const n = d.next_lessons[0];
+    return n ? { tone: 'next', text: `Próxima aula: ${relDay(n.date, d.today).toLowerCase()}, ${n.start_time}`, sub: n.name }
+      : { tone: 'none', text: 'Nenhuma aula nas próximas duas semanas', sub: '' };
+  }
+  function kidFinance(fin) {
+    if (!fin || !fin.summary) return null;
+    const s = fin.summary;
+    if (s.overdue_cents > 0) return { bad: true, text: `${brl(s.overdue_cents)} vencido${s.overdue_count > 1 ? 's' : ''}` };
+    if (s.next_due) return { bad: false, text: `Em dia, vence em ${dbr(s.next_due.date)}` };
+    if (s.open_cents > 0) return { bad: false, text: `${brl(s.open_cents)} em aberto` };
+    return { bad: false, text: 'Nada em aberto' };
+  }
+  function kidCard(c, kid, d, ci, fin) {
+    const s = d.student, a = d.attendance, p = d.progress, nx = nextLabel(p.next), t = kidToday(d, ci), f = kidFinance(fin);
+    const links = [VIEWS.checkin && ['checkin', 'Check-in'], ['agenda', 'Agenda'], ['diario', 'Diário'], c.me.finance && VIEWS.mensalidades && ['mensalidades', 'Mensalidades']].filter(Boolean);
+    return `<article class="kc" aria-label="${esc(kid.name)}" style="--belt:${BELT[s.belt] || '#888'}">
+      ${beltBar(s.belt, s.degrees)}
+      <div class="kc-id"><h2 class="kc-name">${esc(kid.name)}</h2>
+        <p class="kc-belt">${esc(beltName(s.belt, s.degrees))}${s.status === 'trancado' ? ' <span class="pill warn">Matrícula trancada</span>' : ''}</p></div>
+      <div class="kc-today kc-${t.tone}"><span class="kc-dot" aria-hidden="true"></span><div class="grow"><b>${esc(t.text)}</b>${t.sub ? `<span>${esc(t.sub)}</span>` : ''}</div></div>
+      <dl class="kc-facts">
+        <div><dt>Presenças oficiais</dt><dd><b>${a.last_30d}</b> nos últimos 30 dias</dd></div>
+        ${nx ? `<div><dt>Próxima graduação</dt><dd><b>${p.pct}%</b> até ${esc(nx.replace(/ na faixa .*/, '').replace(/^([0-9]+º grau)$/, 'o $1'))}</dd></div>` : ''}
+        ${f ? `<div><dt>Mensalidade</dt><dd${f.bad ? ' class="kc-bad"' : ''}>${esc(f.text)}</dd></div>` : ''}
+      </dl>
+      <div class="kc-acts"><button type="button" class="btn ghost kc-open" data-act="open-kid" data-id="${esc(kid.id)}">Ver o portal de ${firstName(kid.name)}</button>
+        <div class="kc-links" role="group" aria-label="Atalhos de ${esc(kid.name)}">${links.map(([k, l]) => `<button type="button" class="kc-link" data-act="open-kid-area" data-id="${esc(kid.id)}" data-area="${k}">${l}</button>`).join('')}</div></div>
+    </article>`;
+  }
+  const kidCardErr = (kid, err) => `<article class="kc kc-err" aria-label="${esc(kid.name)}"><div class="kc-id"><h2 class="kc-name">${esc(kid.name)}</h2>
+      <p class="kc-belt">${esc(err && err.message || 'Não foi possível carregar os dados agora.')}</p></div>
+      <div class="kc-acts"><button class="btn ghost sm" data-act="retry">Tentar de novo</button></div></article>`;
+
+  // Mensagens da família. O servidor gera UMA entrega por (responsável, filho) e já identifica o filho; a mesma comunicação para
+  // dois irmãos chega como duas entregas iguais. Aqui elas viram UM item com o selo de cada filho (nada é duplicado na tela) e
+  // confirmar a leitura confirma todas as entregas do grupo. Textos diferentes (personalizados por filho) continuam separados.
+  function groupMessages(items) {
+    const map = new Map();
+    for (const m of items || []) {
+      const k = [m.title, m.body, m.category, (m.sent_at || '').slice(0, 10)].join('\u0000');
+      let g = map.get(k);
+      if (!g) { g = { key: k, ids: [], unreadIds: [], title: m.title, body: m.body, category: m.category, sent_at: m.sent_at, kids: [], general: false }; map.set(k, g); }
+      g.ids.push(m.id); if (!m.read) g.unreadIds.push(m.id);
+      if ((m.sent_at || '') > (g.sent_at || '')) g.sent_at = m.sent_at;
+      if (m.student_id) { if (!g.kids.some(x => x.id === m.student_id)) g.kids.push({ id: m.student_id, name: m.student_name || 'Aluno' }); }
+      else g.general = true;
+    }
+    return [...map.values()].map(g => ({ ...g, read: !g.unreadIds.length })).sort((a, b) => String(b.sent_at || '').localeCompare(String(a.sent_at || '')));
+  }
+  // Selo do filho: a cor é a da faixa dele (identidade do próprio aluno, nunca azul de interface).
+  const kidTag = (me, kid) => {
+    const s = me.students.find(x => x.id === kid.id);
+    return `<span class="kid-tag"><span class="kid-tag-av" aria-hidden="true">${esc(initials(kid.name))}</span>${firstName(s ? s.name : kid.name)}</span>`;
+  };
+
   async function familyView(c) {
     const seq = ++famSeq, kids = c.me.students;
-    const [res, nb] = await Promise.all([Promise.allSettled(kids.map(k => c.api('GET', `/api/portal/students/${encodeURIComponent(k.id)}`))), noticesBlock(c)]);
+    const per = kid => { const sid = encodeURIComponent(kid.id); return Promise.all([
+      c.api('GET', `/api/portal/students/${sid}`),
+      VIEWS.checkin ? soft(c.api('GET', `/api/portal/students/${sid}/checkin`)) : null,
+      c.me.finance ? soft(c.api('GET', `/api/portal/students/${sid}/finance`)) : null
+    ]); };
+    const [res, msgs, nb] = await Promise.all([Promise.allSettled(kids.map(per)), soft(c.api('GET', '/api/portal/messages')), noticesBlock(c)]);
     if (seq !== famSeq || route() !== 'familia') return null;
-    const ok = res.map((r, i) => ({ kid: kids[i], d: r.status === 'fulfilled' && r.value.student && r.value.student.id === kids[i].id ? r.value : null, err: r.status === 'rejected' ? r.reason : null }));
-    if (ok.some(x => x.err && x.err.status === 401)) return null;
-    const loaded = ok.filter(x => x.d), today = loaded[0] ? loaded[0].d.today : todaySP();
-    // Avisos: só fatos que a API já devolve (critérios cumpridos, matrícula trancada, nenhuma presença registrada em 30 dias).
-    const notes = [];
-    for (const { kid, d } of loaded) {
-      if (d.progress.ready) notes.push(['good', `${firstName(kid.name)} cumpriu os critérios para ${esc(nextLabel(d.progress.next) || 'a próxima graduação')}. A decisão é do professor.`]);
-      if (d.student.status === 'trancado') notes.push(['warn', `A matrícula de ${firstName(kid.name)} está trancada.`]);
-      if (d.attendance.last_30d === 0) notes.push(['info', `${firstName(kid.name)} não tem presença registrada nos últimos 30 dias${d.attendance.last ? ` (última: ${ago(d.attendance.last, today)})` : ''}.`]);
-    }
-    for (const { kid, err } of ok) if (err) notes.push(['bad', `Não foi possível carregar os dados de ${firstName(kid.name)}.`]);
-    // Próximas aulas: a grade é da academia (a API não liga aluno a turma), então cada aula aparece uma vez, sem atribuir a um filho.
-    const seen = new Map();
-    for (const { d } of loaded) for (const l of d.next_lessons) { const k = `${l.date}|${l.start_time}|${l.name}`; if (!seen.has(k)) seen.set(k, l); }
-    const upcoming = [...seen.values()].sort((a, b) => a.date.localeCompare(b.date) || a.start_time.localeCompare(b.start_time)).slice(0, 6);
-    const byDay = new Map(); for (const l of upcoming) { if (!byDay.has(l.date)) byDay.set(l.date, []); byDay.get(l.date).push(l); }
-    const sum = (f) => loaded.reduce((t, x) => t + f(x.d), 0);
-    const readyN = loaded.filter(x => x.d.progress.ready).length;
-
-    const card = ({ kid, d, err }) => {
-      if (!d) return `<article class="kid kid-err" aria-label="${esc(kid.name)}"><div class="kid-top"><span class="avatar">${esc(initials(kid.name))}</span><div class="grow"><h3>${esc(kid.name)}</h3><span class="l-meta">Dados indisponíveis agora</span></div></div>
-          <p class="hint">${esc(err && err.message || 'Não foi possível carregar.')}</p><button class="btn ghost sm" data-act="retry">Tentar de novo</button></article>`;
-      const s = d.student, a = d.attendance, p = d.progress, nx = nextLabel(p.next), next = d.next_lessons[0];
-      return `<article class="kid" style="--belt:${BELT[s.belt] || '#888'}" aria-label="${esc(kid.name)}">
-        <div class="kid-top"><span class="avatar kid-av">${esc(initials(kid.name))}</span>
-          <div class="grow"><h3>${esc(kid.name)}</h3><span class="l-meta">${esc(beltName(s.belt, s.degrees))}</span></div>
-          ${s.status === 'trancado' ? '<span class="pill warn">Trancada</span>' : p.ready ? '<span class="pill good">Pronto p/ graduar</span>' : ''}</div>
-        ${beltBar(s.belt, s.degrees)}
-        <div class="kid-stats">
-          <div><b>${a.last_30d}</b><span>aulas em 30 dias</span></div>
-          <div><b class="sm">${ago(a.last, today)}</b><span>última aula</span></div>
-          <div><b>${nx ? p.pct + '%' : '—'}</b><span>${nx ? 'até ' + esc(nx.replace(/ na faixa .*/, '')) : 'sem graduação prevista'}</span></div>
-        </div>
-        ${nx ? `<div class="bar thin" role="progressbar" aria-valuenow="${p.pct}" aria-valuemin="0" aria-valuemax="100" aria-label="Progresso de ${esc(kid.name)}"><i style="width:${Math.max(2, Math.min(100, p.pct))}%"></i></div>` : ''}
-        <div class="kid-next">${next ? `<span class="eyebrow">Próxima aula na academia</span><b>${relDay(next.date, today)}, ${esc(next.start_time)} · ${esc(next.name)}</b>` : '<span class="eyebrow">Próxima aula</span><b class="muted">Nenhuma nas próximas 2 semanas</b>'}</div>
-        ${d.instructors.length ? `<div class="l-meta">Professor: ${d.instructors.map(esc).join(', ')}</div>` : ''}
-        <button class="btn kid-open" data-act="open-kid" data-id="${esc(kid.id)}">Abrir portal de ${firstName(kid.name)} <span aria-hidden="true">→</span></button>
-        <div class="kid-quick" role="group" aria-label="Atalhos de ${esc(kid.name)}">
-          ${VIEWS.checkin ? `<button type="button" class="kq-btn" data-act="open-kid-area" data-id="${esc(kid.id)}" data-area="checkin">Check-in</button>` : ''}
-          <button type="button" class="kq-btn" data-act="open-kid-area" data-id="${esc(kid.id)}" data-area="agenda">Agenda</button>
-          <button type="button" class="kq-btn" data-act="open-kid-area" data-id="${esc(kid.id)}" data-area="diario">Diário</button>
-          <button type="button" class="kq-btn" data-act="open-kid-area" data-id="${esc(kid.id)}" data-area="progresso">Progresso</button>
-        </div>
-      </article>`;
-    };
-    return nb + `<section class="fam-summary">
-        <div class="fs"><b>${kids.length}</b><span>alunos vinculados</span></div>
-        <div class="fs"><b>${sum(d => d.attendance.last_30d)}</b><span>aulas da família em 30 dias</span></div>
-        <div class="fs"><b>${readyN}</b><span>com critérios cumpridos</span></div>
-      </section>
-      <div class="fam-grid">
-        <div class="kids">${ok.map(card).join('')}</div>
-        <aside class="fam-side">
-          <section class="card"><div class="sec-head"><h2>Avisos</h2></div>
-            ${notes.length ? `<ul class="notes">${notes.map(([k, t]) => `<li class="note-${k}">${t}</li>`).join('')}</ul>` : '<div class="empty">Tudo em dia. Nenhum aviso para a família.</div>'}</section>
-          <section class="card"><div class="sec-head"><h2>Próximas aulas</h2></div>
-            ${upcoming.length ? [...byDay.entries()].map(([day, arr]) => `<div class="fam-day"><div class="date-chip${day === today ? ' now' : ''}"><b>${dparts(day).day}</b><span>${WDS[dparts(day).wd]}</span></div>
-                <div class="grow">${arr.map(l => `<div class="fam-l"><b>${esc(l.start_time)}</b> ${esc(l.name)}<div class="l-meta">${relDay(day, today)}${lessonMeta(l) ? ' · ' + lessonMeta(l) : ''}</div></div>`).join('')}</div></div>`).join('')
-              : `<div class="fam-empty"><div class="ico">${ICON.agenda}</div><b>Nenhuma aula prevista</b><span>A academia não tem aulas nas próximas duas semanas.</span></div>`}
-            <p class="hint" style="margin-top:10px">A grade é a mesma para toda a academia. A presença de cada um aparece no portal individual.</p></section>
-        </aside>
-      </div>`;
+    if (res.some(r => r.status === 'rejected' && r.reason && r.reason.status === 401)) return null;
+    const cards = res.map((r, i) => {
+      const kid = kids[i];
+      return r.status === 'fulfilled' && r.value[0] && r.value[0].student && r.value[0].student.id === kid.id ? kidCard(c, kid, ...r.value) : kidCardErr(kid, r.reason);
+    }).join('');
+    const groups = msgs && Array.isArray(msgs.items) ? groupMessages(msgs.items) : [];
+    const unread = groups.filter(g => !g.read).length;
+    const msgList = groups.slice(0, 3).map(g => `<li class="fm-item${g.read ? '' : ' is-new'}">
+        <div class="fm-kids">${g.kids.map(k => kidTag(c.me, k)).join('')}${g.general ? '<span class="kid-tag kid-tag-all">Para você</span>' : ''}</div>
+        <b>${esc(g.title)}</b><span class="fm-when">${g.sent_at ? dshort(g.sent_at.slice(0, 10)) : ''}</span></li>`).join('');
+    const msgSec = msgs ? `<section class="card fam-msgs" aria-label="Recados da academia">
+        <div class="sec-head"><h2>Recados da academia</h2>${groups.length ? `<a class="link-btn" href="#/mensagens">${unread ? `${unread} novo${unread === 1 ? '' : 's'}` : 'Ver todos'}</a>` : ''}</div>
+        ${groups.length ? `<ul class="fm-list">${msgList}</ul>` : '<p class="fam-quiet">Quando a academia mandar um recado sobre um dos seus filhos, ele aparece aqui com o nome de quem ele trata.</p>'}
+      </section>` : '';
+    return `<div class="fam-hub${kids.length === 1 ? ' is-one' : ''}">${cards}</div>${msgSec}${nb}`;
   }
 
   // ---------- Presença (P7): um mês por consulta (a API aceita até 366 dias), até 24 meses para trás ----------
@@ -756,14 +806,13 @@
     const many = S.me.students.length > 1;
     root.innerHTML = `<div class="app">
       <header class="topbar"><div class="brand"><span class="mark" aria-hidden="true">T</span><div><b>Tatame</b><small>${esc(S.academy || 'Portal do Aluno')}</small></div></div>
-        <div class="who">${many ? `<label class="who-chip is-picker"><span class="avatar">${esc(initials(student.name))}</span><span class="nm">${esc(student.name)}</span><span class="caret" aria-hidden="true">▼</span>
-            <select id="pick" aria-label="Escolher aluno">${S.me.students.map(s => `<option value="${esc(s.id)}" ${s.id === student.id ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label>`
-          : `<div class="who-chip"><span class="avatar">${esc(initials(student.name))}</span><span class="nm">${esc(student.name)}</span></div>`}</div></header>
+        <div class="who">${(() => { const nm = r === 'familia' ? S.me.account.name : student.name; return `<div class="who-chip"><span class="avatar">${esc(initials(nm))}</span><span class="nm">${esc(nm)}</span></div>`; })()}</div></header>
       <nav class="nav${navFor(S.me).length > 6 ? ' many' : ''}" aria-label="Seções" style="grid-template-columns:repeat(${navFor(S.me).length},minmax(0,1fr))"><div class="side-brand brand"><span class="mark" aria-hidden="true">T</span><div><b>Tatame</b><small>${esc(S.academy || 'Portal do Aluno')}</small></div></div>
         ${navFor(S.me).map(k => `<a href="#/${k}" ${k === r || NAV_PARENT[r] === k ? 'aria-current="page"' : ''}>${ICON[k]}<span>${VIEWS[k].label}</span></a>`).join('')}</nav>
-      <main class="view${v.wide ? ' wide' : ''}" id="main"><div class="view-head"><h1>${v.title(ctx)}</h1><p>${v.sub(ctx)}</p></div>${noticeHtml()}<div id="view-body"><div class="skeleton"></div><div class="skeleton"></div></div></main></div>`;
+      <main class="view${v.wide ? ' wide' : ''}" id="main">${kidBar(r, student, many)}<div class="view-head"><h1>${v.title(ctx)}</h1><p>${v.sub(ctx)}</p></div>${noticeHtml()}<div id="view-body"><div class="skeleton"></div><div class="skeleton"></div></div></main></div>`;
     const pick = $('#pick');
-    if (pick) pick.onchange = () => { if (S.me.students.some(s => s.id === pick.value)) { S.sid = pick.value; store.set('tp-sid', S.sid); render(); } };
+    if (pick) pick.onchange = () => { if (S.me.students.some(s => s.id === pick.value)) switchKid(pick.value); };
+    if (S.kidSwap) { S.kidSwap = false; const vb = $('#view-body'); if (vb) vb.classList.add('kid-swap'); }
     Promise.resolve().then(() => v.render(ctx)).then(html => {
       const b = $('#view-body');
       if (b && html != null && route() === r && !stale(ctx)) {
@@ -815,8 +864,10 @@
       }
       return;
     }
-    if (act === 'open-kid') { const id = el.dataset.id; if (S.me && S.me.students.some(s => s.id === id)) { S.sid = id; store.set('tp-sid', id); go('inicio'); } return; }
-    if (act === 'open-kid-area') { const id = el.dataset.id, area = el.dataset.area; if (S.me && S.me.students.some(s => s.id === id) && VIEWS[area] && area !== 'familia') { S.sid = id; store.set('tp-sid', id); go(area); } return; }
+    if (act === 'open-kid') { const id = el.dataset.id; if (S.me && S.me.students.some(s => s.id === id)) switchKid(id, 'inicio'); return; }
+    if (act === 'switch-kid') { const id = el.dataset.id; if (S.me && S.me.students.some(s => s.id === id)) switchKid(id, route() === 'familia' ? 'inicio' : null); return; }
+    if (act === 'kid-hub') { if (hasFamily(S.me)) go('familia'); return; }
+    if (act === 'open-kid-area') { const id = el.dataset.id, area = el.dataset.area; if (S.me && S.me.students.some(s => s.id === id) && VIEWS[area] && area !== 'familia') switchKid(id, area); return; }
     if (act === 'month') { const d = +el.dataset.d, cur = monthOf(todaySP()); const next = d === 0 ? cur : monthAdd(S.month || cur, d), off = monthDiff(next, cur);
       if (off <= 0 && off >= -MONTH_SPAN) { S.month = next; S.attDay = null; render(); } return; }
     if (act === 'week') { const d = +el.dataset.d, base = mondayOf(todaySP()); const next = d === 0 ? base : addDays(S.week || base, 7 * d);

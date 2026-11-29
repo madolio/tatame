@@ -1,0 +1,102 @@
+/* =====================================================================
+   TATAME — Portal da Família (Sprint 4): hub "Meus filhos", barra de filhos, recados com o nome de cada filho.
+   Princípios (skill frontend-design): abrir pelo que é mais característico do assunto (a FAIXA de cada filho), ousadia em um
+   lugar só (nome + faixa), o resto quieto; rótulos em caixa normal; movimento só em resposta a uma ação (trocar de filho).
+   Identidade Tatame: #0A0A0B, grafite #121214/#18181B/#222226, vermelho #E5383B/#C8191F, Plus Jakarta Sans, secundário #94A3B8.
+   ===================================================================== */
+
+/* ---------- Barra de filhos (2 ou mais) ---------- */
+.kid-bar { display: flex; gap: 6px; margin: 0 0 18px; padding: 4px; border-radius: 999px; background: var(--surface); border: 1px solid var(--line);
+  width: fit-content; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+.kid-bar::-webkit-scrollbar { display: none; }
+.kb-item { flex: none; display: inline-flex; align-items: center; gap: 8px; height: 36px; padding: 0 14px 0 6px; border-radius: 999px; border: 0;
+  background: transparent; color: var(--text-2); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; transition: background .15s, color .15s; }
+.kb-item.kb-all { padding: 0 14px; }
+.kb-item:hover { color: var(--text); background: var(--surface-2); }
+.kb-item:focus-visible { outline: 2px solid var(--red); outline-offset: 2px; }
+.kb-item.on { background: var(--surface-3); color: var(--text); box-shadow: inset 0 0 0 1px var(--line-2); }
+.kb-av { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: var(--surface-2); color: var(--text-2);
+  font-size: 11px; font-weight: 800; letter-spacing: -.02em; }
+.kb-item.on .kb-av { background: var(--red-btn); color: #fff; }
+
+/* Troca de filho: um único movimento, curto, mostrando que o conteúdo mudou. */
+@keyframes kid-swap { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+#view-body.kid-swap > * { animation: kid-swap .22s cubic-bezier(.2, .8, .2, 1) both; }
+
+/* ---------- Hub "Meus filhos" ---------- */
+.fam-hub { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
+.fam-hub.is-one { grid-template-columns: minmax(0, 640px); }
+.kc { position: relative; display: flex; flex-direction: column; gap: 16px; min-width: 0; padding: 0 22px 20px; border-radius: 16px;
+  background: linear-gradient(180deg, var(--surface-2), var(--surface) 140px); border: 1px solid var(--line); overflow: hidden; }
+/* A faixa é a abertura do cartão: borda superior inteira, nas cores reais da graduação. */
+.kc > .belt { margin: 0 -22px; height: 14px; border-radius: 0; }
+.kc-id { display: flex; flex-direction: column; gap: 2px; margin-top: 4px; }
+.kc-name { margin: 0; font-size: clamp(24px, 6.4vw, 30px); line-height: 1.08; font-weight: 800; letter-spacing: -.03em; overflow-wrap: break-word; }
+.kc-belt { margin: 0; color: var(--text-2); font-size: 14px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+.kc-today { display: flex; gap: 12px; align-items: flex-start; padding: 12px 14px; border-radius: 12px; background: var(--bg); border: 1px solid var(--line); }
+.kc-today b { display: block; font-size: 15px; font-weight: 700; line-height: 1.3; }
+.kc-today span:not(.kc-dot) { display: block; margin-top: 2px; color: var(--text-2); font-size: 13px; line-height: 1.4; }
+.kc-dot { flex: none; width: 10px; height: 10px; margin-top: 5px; border-radius: 50%; background: var(--line-hover); }
+.kc-ok .kc-dot { background: var(--good); box-shadow: 0 0 0 4px var(--good-soft); }
+.kc-ok b { color: var(--good-fg); }
+.kc-wait .kc-dot { background: var(--warn, #E8B44C); box-shadow: 0 0 0 4px rgba(232, 180, 76, .14); }
+.kc-wait b { color: #F5D88F; }
+.kc-avail { border-color: var(--red-line); }
+.kc-avail .kc-dot { background: var(--red); box-shadow: 0 0 0 4px var(--red-soft); }
+
+.kc-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 12px 18px; margin: 0; }
+.kc-facts > div { min-width: 0; }
+.kc-facts dt { color: var(--text-2); font-size: 12.5px; margin-bottom: 2px; overflow-wrap: break-word; }
+.kc-facts dd { margin: 0; font-size: 14px; color: var(--text); }
+.kc-facts dd b { font-size: 18px; font-weight: 800; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.kc-facts dd.kc-bad { color: #FFB3B5; font-weight: 700; }
+
+.kc-acts { display: flex; flex-direction: column; gap: 10px; margin-top: auto; padding-top: 14px; border-top: 1px solid var(--line); }
+.kc-open { width: 100%; }
+.kc-links { display: flex; flex-wrap: wrap; gap: 2px 14px; }
+.kc-link { padding: 4px 0; border: 0; background: none; color: var(--text-2); font: inherit; font-size: 13.5px; font-weight: 600; cursor: pointer; text-decoration: underline;
+  text-decoration-color: transparent; text-underline-offset: 3px; transition: color .15s, text-decoration-color .15s; }
+.kc-link:hover { color: var(--text); text-decoration-color: var(--line-hover); }
+.kc-link:focus-visible { outline: 2px solid var(--red); outline-offset: 2px; border-radius: 4px; }
+.kc-err { padding-top: 20px; }
+
+/* ---------- Recados da academia (hub e caixa de mensagens) ---------- */
+.fam-msgs { margin-top: 16px; }
+.fm-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.fm-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; padding: 12px 0; border-top: 1px solid var(--line); }
+.fm-item:first-child { border-top: 0; padding-top: 2px; }
+.fm-item .fm-kids { grid-column: 1 / -1; }
+.fm-item b { font-size: 14.5px; font-weight: 700; overflow-wrap: anywhere; }
+.fm-item.is-new b::before { content: ''; display: inline-block; width: 7px; height: 7px; margin-right: 8px; border-radius: 50%; background: var(--red); vertical-align: 2px; }
+.fm-when { color: var(--text-2); font-size: 12.5px; white-space: nowrap; }
+.fm-kids { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+.kid-tag { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 10px 0 3px; border-radius: 999px; background: var(--surface-3);
+  border: 1px solid var(--line-2); color: var(--text); font-size: 12.5px; font-weight: 700; white-space: nowrap; }
+.kid-tag-av { display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--red-btn); color: #fff; font-size: 9.5px; font-weight: 800; }
+.kid-tag-all { padding: 0 10px; color: var(--text-2); }
+.fam-quiet { margin: 0; color: var(--text-2); font-size: 14px; line-height: 1.5; max-width: 60ch; }
+.fm-filter { margin: 4px 0 12px; }
+.fm-body { margin: 10px 0 0; font-size: 14px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); max-width: 72ch; }
+.fam-empty-msg { display: grid; gap: 4px; padding: 22px; }
+.fam-empty-msg b { font-size: 15px; }
+.fam-empty-msg p { margin: 0; color: var(--text-2); font-size: 14px; max-width: 56ch; }
+
+/* ---------- Celular ---------- */
+@media (max-width: 520px) {
+  .kid-bar { width: 100%; }
+  .kb-item { flex: 1 0 auto; justify-content: center; }
+  .fam-hub { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  .kc { padding: 0 16px 16px; gap: 14px; border-radius: 14px; }
+  .kc > .belt { margin: 0 -16px; }
+  .kc-facts { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #view-body.kid-swap > * { animation: none; }
+  .kb-item, .kc-link { transition: none; }
+}
+
+/* ---------- Rótulos em caixa normal em todo o Portal (sem CAIXA ALTA espaçada de modelo) ---------- */
+.home-ci-badge, .j-month, .pe-eyebrow, .pe-subhead h3, .pe-guidance strong, .pa-off-kicker { text-transform: none; letter-spacing: 0; }
+.home-ci-badge, .j-month, .pe-eyebrow { font-size: 12.5px; }
