@@ -55,11 +55,13 @@ function stkOvHtml() {
   const stat = (key, l, v, sub = '', cls = '', href = '') => `<${href ? `a href="${href}"` : 'div'} class="stat stk-k${cls}" data-k="${key}"><div class="stat-label">${l}</div><div class="stat-value">${v}</div>${sub ? `<div class="delta">${sub}</div>` : ''}</${href ? 'a' : 'div'}>`;
   if (!k.produtos && !d.recentes.length) return `<div class="card empty stk-empty"><b>Nenhum produto cadastrado</b>${isAdmin() ? 'Cadastre quimonos, faixas, camisetas e outros materiais com as variações (tamanhos, cores) e o saldo de cada uma.<div class="crm-empty-act"><button class="btn sm" data-act="stk-prod-new">' + I('plus', 15) + ' Novo produto</button></div>' : 'O administrador cadastra os produtos e as variações.'}</div>`;
   return `<div class="stats stk-stats">${stat('produtos', 'Produtos ativos', k.produtos, `${k.variacoes} variaç${k.variacoes === 1 ? 'ão' : 'ões'}`, '', '#estoque/produtos')}
-      ${stat('baixo', 'Estoque baixo', k.baixo, 'no mínimo ou abaixo', k.baixo ? ' warn' : '')}${stat('zerado', 'Sem estoque', k.zerado, 'variações zeradas', k.zerado ? ' bad' : '')}
+      <a href="#estoque/produtos" data-act="stk-filter-go" data-v="baixo" class="stat stk-k${k.baixo ? ' warn' : ''}" data-k="baixo"><div class="stat-label">Estoque baixo</div><div class="stat-value">${k.baixo}</div><div class="delta">no mínimo ou abaixo</div></a>
+      <a href="#estoque/produtos" data-act="stk-filter-go" data-v="zerado" class="stat stk-k${k.zerado ? ' bad' : ''}" data-k="zerado"><div class="stat-label">Sem estoque</div><div class="stat-value">${k.zerado}</div><div class="delta">variações zeradas</div></a>
       ${stat('fluxo', 'Últimos 30 dias', `<span class="stk-in">+${k.entradas.unidades}</span> <span class="stk-out">−${k.saidas.unidades}</span>`, `${k.entradas.movimentos} entrada${k.entradas.movimentos === 1 ? '' : 's'}, ${k.saidas.movimentos} saída${k.saidas.movimentos === 1 ? '' : 's'}`)}</div>
     <div class="stk-grid"><section><div class="section-title"><h2>Precisa de reposição</h2><a class="link" href="#estoque/produtos" data-act="stk-alert-list">Ver produtos</a></div>
-      ${d.alerta.length ? `<div class="list stk-alert">${d.alerta.map(v => `<a class="item stk-av" href="#produto/${v.product_id}"><span class="grow"><b class="ellipsis">${esc(v.product_name)}</b><span class="muted xs">${stkVarLabel(v)}${v.min_qty ? ` · mínimo ${v.min_qty}` : ''}</span></span>
-        <span class="stk-qty${v.status === 'zerado' ? ' bad' : ' warn'}"><b class="num">${v.qty}</b><span>em estoque</span></span></a>`).join('')}</div>` : '<div class="card empty tight">Nenhuma variação abaixo do mínimo ou zerada.</div>'}</section>
+      ${d.alerta.length ? `<div class="list stk-alert">${d.alerta.map(v => `<div class="stk-av-wrap ${v.status === 'zerado' ? 'is-zero' : 'is-low'}"><a class="item stk-av" href="#produto/${v.product_id}"><span class="grow"><b class="ellipsis">${esc(v.product_name)}</b><span class="muted xs">${stkVarLabel(v)}${v.min_qty ? ` · mínimo ${v.min_qty}` : ''}</span></span>
+        <span class="stk-qty${v.status === 'zerado' ? ' bad' : ' warn'}"><b class="num">${v.qty}</b><span>${v.status === 'zerado' ? 'zerado' : 'baixo'}</span></span></a>
+        <div class="stk-quick-acts"><button type="button" class="tk-btn secondary sm stk-qbtn-in" data-act="stk-quick-in" data-product="${v.product_id}" data-variant="${v.id}" aria-label="Entrada rápida de ${esc(v.product_name)}">+ Entrada</button>${v.qty > 0 ? `<button type="button" class="tk-btn ghost sm stk-qbtn-out" data-act="stk-quick-out" data-product="${v.product_id}" data-variant="${v.id}" aria-label="Saída rápida de ${esc(v.product_name)}">− Saída</button>` : ''}</div></div>`).join('')}</div>` : '<div class="card empty tight">Nenhuma variação abaixo do mínimo ou zerada.</div>'}</section>
     <section><div class="section-title"><h2>Últimas movimentações</h2><a class="link" href="#estoque/movimentacoes">Histórico</a></div>
       ${d.recentes.length ? `<div class="list stk-movs">${d.recentes.map(m => stkMovRow(m)).join('')}</div>` : '<div class="card empty tight">Nenhuma movimentação ainda.</div>'}</section></div>`;
 }
@@ -72,27 +74,50 @@ async function stkLoadProd() {
   try { const r = await api('GET', '/api/stock/products?' + p); if (seq !== STK.seq) return; STK.prod = r.items; STK.prodErr = ''; } catch (e) { if (seq !== STK.seq) return; if (e.status !== 401) STK.prodErr = e.message; }
   const b2 = $('#stk-prod'); if (b2) { b2.innerHTML = stkProdHtml(); b2.setAttribute('aria-busy', 'false'); }
 }
+function stkProdChips() {
+  const cur = STK.pf.stock || '';
+  const items = [
+    ['', 'Todos'],
+    ['alerta', 'Abaixo do mínimo'],
+    ['baixo', 'Estoque baixo'],
+    ['zerado', 'Zerados']
+  ];
+  return `<div class="chips stk-quick-chips" id="stk-quick-chips" role="group" aria-label="Filtro rápido de estoque">${items.map(([v, lbl]) => `<button type="button" class="chip${cur === v ? ' on' : ''}" data-act="stk-chip" data-v="${v}" aria-pressed="${cur === v}">${lbl}</button>`).join('')}</div>`;
+}
 function stkProdHtml() {
   if (STK.prodErr && !STK.prod) return stkErr(STK.prodErr, 'stk-prod-retry');
   if (!STK.prod) return stkSkel(4);
   const f = STK.pf, filtered = f.q.trim() || f.category || f.stock || f.status !== 'ativos';
   if (!STK.prod.length) return `<div class="card empty stk-empty"><b>${filtered ? 'Nenhum produto encontrado' : 'Nenhum produto cadastrado'}</b>${filtered ? 'Mude a busca ou os filtros.' : isAdmin() ? 'Use Novo produto para cadastrar o primeiro.' : 'O administrador cadastra os produtos.'}</div>`;
-  return `<div class="list stk-plist" id="stk-plist">${STK.prod.map(p => `<a class="item stk-p" href="#produto/${p.id}"><span class="grow"><b class="ellipsis">${esc(p.name)}</b>
+  return `<div class="list stk-plist" id="stk-plist">${STK.prod.map(p => `<div class="stk-p-wrap${p.zero ? ' is-zero' : p.low ? ' is-low' : ''}"><a class="item stk-p" href="#produto/${p.id}"><span class="grow"><b class="ellipsis">${esc(p.name)}</b>
       <span class="muted xs">${p.category ? esc(p.category.name) : 'Sem categoria'} · ${p.variants} variaç${p.variants === 1 ? 'ão' : 'ões'}</span></span>
       <span class="stk-p-tags">${p.active ? '' : '<span class="tag">Inativo</span>'}${p.zero ? `<span class="tag bad">${p.zero} sem estoque</span>` : ''}${p.low ? `<span class="tag warn">${p.low} baixo</span>` : ''}</span>
-      <span class="stk-qty"><b class="num">${p.total_qty}</b><span>unidades</span></span></a>`).join('')}</div>`;
+      <span class="stk-qty${p.zero ? ' bad' : p.low ? ' warn' : ''}"><b class="num">${p.total_qty}</b><span>unidades</span></span></a>
+      ${p.active ? `<div class="stk-quick-acts"><button type="button" class="tk-btn secondary sm stk-qbtn-in" data-act="stk-quick-in" data-product="${p.id}" aria-label="Registrar entrada de ${esc(p.name)}">+ Entrada</button>${p.total_qty > 0 ? `<button type="button" class="tk-btn ghost sm stk-qbtn-out" data-act="stk-quick-out" data-product="${p.id}" aria-label="Registrar saída de ${esc(p.name)}">− Saída</button>` : ''}</div>` : ''}</div>`).join('')}</div>`;
 }
 function stkProdTools() {
   const f = STK.pf, cats = STK.cats || [];
-  return `<div class="crm-toolbar stk-tools"><label class="search">${I('search', 15)}<input class="input" id="stk-q" maxlength="80" placeholder="Produto, variação ou código" value="${esc(f.q)}" aria-label="Buscar produto" autocomplete="off" enterkeyhint="search"></label>
+  return `<div class="crm-toolbar stk-tools">${stkProdChips()}<label class="search">${I('search', 15)}<input class="input" id="stk-q" maxlength="80" placeholder="Produto, variação ou código" value="${esc(f.q)}" aria-label="Buscar produto" autocomplete="off" enterkeyhint="search"></label>
     <div class="crm-filters"><select class="input" id="stk-f-cat" aria-label="Categoria">${crmOpt('', 'Todas as categorias', f.category)}${crmOpt('nenhuma', 'Sem categoria', f.category)}${cats.map(c => crmOpt(c.id, esc(c.name), f.category)).join('')}</select>
       <select class="input" id="stk-f-stock" aria-label="Estoque">${crmOpt('', 'Qualquer saldo', f.stock)}${crmOpt('alerta', 'Baixo ou zerado', f.stock)}${crmOpt('baixo', 'Estoque baixo', f.stock)}${crmOpt('zerado', 'Sem estoque', f.stock)}</select>
       <select class="input" id="stk-f-st" aria-label="Situação">${crmOpt('ativos', 'Ativos', f.status)}${crmOpt('inativos', 'Inativos', f.status)}${crmOpt('todos', 'Ativos e inativos', f.status)}</select>
       ${isAdmin() ? `<button class="btn ghost sm" data-act="stk-cats">${I('list', 15)} Categorias</button>` : ''}</div></div>`;
 }
+function stkSyncChips() {
+  const box = $('#stk-quick-chips');
+  if (!box) return;
+  $$('[data-act=stk-chip]', box).forEach(b => {
+    const on = (b.dataset.v || '') === (STK.pf.stock || '');
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', String(on));
+  });
+}
 function stkProdBind() {
   const q = $('#stk-q'); q.oninput = () => { STK.pf.q = q.value; clearTimeout(STK.qt); STK.qt = setTimeout(stkLoadProd, 300); };
-  for (const [id, k] of [['cat', 'category'], ['stock', 'stock'], ['st', 'status']]) { const s = $('#stk-f-' + id); s.onchange = () => { STK.pf[k] = s.value; stkLoadProd(); }; }
+  for (const [id, k] of [['cat', 'category'], ['stock', 'stock'], ['st', 'status']]) {
+    const s = $('#stk-f-' + id);
+    s.onchange = () => { STK.pf[k] = s.value; if (k === 'stock') stkSyncChips(); stkLoadProd(); };
+  }
 }
 
 // ---------- movimentações ----------
@@ -163,10 +188,10 @@ VIEWS.produto = id => {
     ${p.description ? `<p class="stk-desc">${esc(p.description)}</p>` : ''}
     <p class="muted xs">Cadastrado em ${stkWhen(p.created_at)}${p.created_by ? ` por ${esc(p.created_by)}` : ''} · atualizado em ${stkWhen(p.updated_at)}</p>
     <div class="section-title"><h2>Variações e saldo</h2><span class="muted xs">baixo = no mínimo ou abaixo</span></div>
-    <div class="stk-vars">${variants.map(v => `<div class="card stk-var${v.active ? '' : ' off'}" data-id="${v.id}"><div class="stk-var-h"><b>${esc(v.name)}</b>${v.active ? stkTag(v.status) : '<span class="tag">Inativa</span>'}</div>
+    <div class="stk-vars">${variants.map(v => `<div class="card stk-var${v.active ? (v.status === 'zerado' ? ' is-zero' : v.status === 'baixo' ? ' is-low' : '') : ' off'}" data-id="${v.id}"><div class="stk-var-h"><b>${esc(v.name)}</b>${v.active ? stkTag(v.status) : '<span class="tag">Inativa</span>'}</div>
         <div class="stk-var-q"><b class="num">${v.qty}</b><span>${v.min_qty ? `mínimo ${v.min_qty}` : 'sem mínimo'}</span></div>
         <div class="muted xs stk-var-d">${[v.size ? 'Tamanho ' + esc(v.size) : '', v.color ? 'Cor ' + esc(v.color) : '', v.sku ? 'Código ' + esc(v.sku) : ''].filter(Boolean).map(x => '<span>' + x + '</span>').join(' · ') || '&nbsp;'}</div>
-        <div class="stk-var-a">${v.active && p.active ? `<button class="btn ghost sm" data-act="stk-move" data-product="${p.id}" data-variant="${v.id}">Movimentar</button>` : ''}${adm ? `<button class="btn ghost sm" data-act="stk-var-edit" data-id="${v.id}">Editar</button>` : ''}</div></div>`).join('')}</div>
+        <div class="stk-var-a">${v.active && p.active ? `<button class="btn ghost sm" data-act="stk-move" data-product="${p.id}" data-variant="${v.id}">Movimentar</button><button class="tk-btn secondary sm stk-qbtn-in" data-act="stk-quick-in" data-product="${p.id}" data-variant="${v.id}" aria-label="Entrada de ${esc(v.name)}">+ Entrada</button>${v.qty > 0 ? `<button class="tk-btn ghost sm stk-qbtn-out" data-act="stk-quick-out" data-product="${p.id}" data-variant="${v.id}" aria-label="Saída de ${esc(v.name)}">− Saída</button>` : ''}` : ''}${adm ? `<button class="btn ghost sm" data-act="stk-var-edit" data-id="${v.id}">Editar</button>` : ''}</div></div>`).join('')}</div>
     <div class="section-title"><h2>Histórico</h2><span class="muted xs">nada é apagado; erros se corrigem com uma correção</span></div>
     ${h.items.length ? `<div class="list stk-movs-l">${h.items.map(m => stkMovRow(m, 'product')).join('')}</div>${h.next_offset != null ? `<a class="link" href="#estoque/movimentacoes" data-act="stk-hist-all" data-id="${p.id}">Ver todo o histórico</a>` : ''}` : '<div class="card empty tight">Nenhuma movimentação ainda.</div>'}` };
 };
@@ -378,7 +403,17 @@ const stkFindMov = id => [STK.ov && STK.ov.recentes, STK.mov && STK.mov.items, S
 
 Object.assign(ACT, {
   'stk-move': el => stkMoveSheet({ product: el.dataset.product || '', variant: el.dataset.variant || '' }, el),
+  'stk-quick-in': el => stkMoveSheet({ product: el.dataset.product || '', variant: el.dataset.variant || '', kind: 'compra' }, el),
+  'stk-quick-out': el => stkMoveSheet({ product: el.dataset.product || '', variant: el.dataset.variant || '', kind: 'entrega' }, el),
   'stk-deliver': el => stkMoveSheet({ student: el.dataset.id, kind: 'entrega' }, el),
+  'stk-chip': el => {
+    STK.pf.stock = el.dataset.v || '';
+    const sel = $('#stk-f-stock');
+    if (sel) sel.value = STK.pf.stock;
+    stkSyncChips();
+    stkLoadProd();
+  },
+  'stk-filter-go': el => { STK.pf.stock = el.dataset.v || ''; },
   'stk-prod-new': () => stkProdSheet(null),
   'stk-prod-edit': () => { if (STK.detail) stkProdSheet(STK.detail.product); },
   'stk-var-new': () => { if (STK.detail) stkVarSheet(STK.detail.product.id, null); },

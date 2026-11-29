@@ -154,6 +154,66 @@ function igRenderFilterBar(d) {
   </form>`;
 }
 
+function igRenderRadar(d) {
+  const radar = d.radar;
+  if (!radar) return '';
+  const s = radar.summary || {};
+  const actions = radar.actions || [];
+  const csvHref = `/api/intelligence/export.csv?${igBuildQuery(IG.filters, { type: 'radar' })}`;
+
+  const pill = (label, val, sub, cls, href, act = '') => `<a class="ig-radar-pill ${cls}" href="${href}"${act ? ` data-act="${act}"` : ''}>
+    <span class="ig-radar-pill-lbl">${label}</span>
+    <b class="ig-radar-pill-val num">${val}</b>
+    <span class="ig-radar-pill-sub">${sub}</span>
+  </a>`;
+
+  const pillsHtml = `<div class="ig-radar-pills">
+    ${pill('Retenção (chamada oficial)', n0(s.retention_risk || 0), s.retention_risk ? 'alunos em alerta' : 'sem alertas', s.retention_risk ? 'warn' : 'good', '#acompanhamento/retencao')}
+    ${pill('Leads sem follow-up', n0(s.unattended_leads || 0), '7+ dias em aberto', s.unattended_leads ? 'warn' : 'good', '#interessados')}
+    ${pill('Estoque crítico', n0(s.stock_alerts || 0), s.stock_zero ? `${s.stock_zero} zerado${s.stock_zero === 1 ? '' : 's'}` : 'abaixo do mínimo', s.stock_zero ? 'bad' : s.stock_alerts ? 'warn' : 'good', '#estoque/produtos', 'stk-alert-list')}
+    ${s.financial_available
+      ? pill('Inadimplência', n0(s.financial_overdue_students || 0), s.financial_overdue_cents ? igBrl(s.financial_overdue_cents) + ' vencidos' : 'em dia no período', s.financial_overdue_students ? 'warn' : 'good', '#financeiro')
+      : pill('Financeiro', '–', 'não integrado', '', '#inteligencia/financeiro')}
+  </div>`;
+
+  const sevBadge = sev => sev === 'bad'
+    ? '<span class="tk-badge revoked">Crítico</span>'
+    : sev === 'warn'
+      ? '<span class="tk-badge pending">Atenção</span>'
+      : '<span class="tk-badge active">Em dia</span>';
+
+  const cardsHtml = actions.length
+    ? `<div class="ig-radar-grid">${actions.map(a => `<article class="tk-card ig-radar-card ${a.severity === 'bad' ? 'is-bad' : a.severity === 'warn' ? 'is-warn' : 'is-good'}">
+        <div class="ig-radar-head">
+          <div class="ig-radar-meta">
+            <span class="tk-eyebrow">${esc(a.domain_label || a.domain)}</span>
+            ${sevBadge(a.severity)}
+          </div>
+          <a class="tk-btn secondary sm" href="${esc(a.href)}"${a.domain === 'estoque' ? ' data-act="stk-alert-list"' : ''}>${esc(a.cta_label)} →</a>
+        </div>
+        <h4 class="ig-radar-title">${esc(a.title)}</h4>
+        <p class="ig-radar-detail">${esc(a.detail)}</p>
+        ${a.items && a.items.length ? `<div class="ig-radar-items">${a.items.slice(0, 4).map(it => `<a class="ig-radar-item" href="${esc(it.href)}">
+          <span class="ig-radar-item-main"><b class="ellipsis">${esc(it.label)}</b><span class="muted xs ellipsis">${esc(it.meta)}</span></span>
+          <span class="tag ${a.severity === 'bad' ? 'bad' : 'warn'} num">${esc(it.badge)}</span>
+        </a>`).join('')}</div>` : ''}
+      </article>`).join('')}</div>`
+    : `<div class="tk-empty"><strong>Academia sem pendências críticas no radar</strong><p>Retenção, funil comercial, estoque e financeiro estão sob controle no período selecionado.</p></div>`;
+
+  return `<section class="tk-card ig-radar" aria-label="Radar da Academia e Ações Recomendadas">
+    <div class="ig-radar-top">
+      <div>
+        <div class="tk-eyebrow">Radar da Academia</div>
+        <h3 class="ig-radar-h">Ações Recomendadas</h3>
+        <p class="tk-sub" style="margin:2px 0 0">Cruzamento em tempo real de retenção (somente presenças oficiais), CRM, estoque mínimo e financeiro.</p>
+      </div>
+      <a class="tk-btn secondary sm" href="${csvHref}" download data-ig-csv="radar">${I('download', 14)} CSV Radar</a>
+    </div>
+    ${pillsHtml}
+    ${cardsHtml}
+  </section>`;
+}
+
 function igRenderVisao(d) {
   const p = d.principal, fin = d.financial, c = d.commercial.kpis;
   const alertsHtml = p.alerts.length ? `<div class="ig-alerts" aria-label="Alertas acionáveis">
@@ -214,6 +274,8 @@ function igRenderVisao(d) {
       </a>
       ${finCard}
     </div>
+
+    ${igRenderRadar(d)}
 
     <div class="ig-grid-2">
       <section class="card">
@@ -590,6 +652,7 @@ function igRenderRelatorios(d) {
   if (d.financial.available) {
     reports.push(['financeiro', 'Evolução Financeira Mensal', 'Série de 6 competências com receita recebida, receita prevista, despesas pagas e resultado líquido em reais.']);
   }
+  reports.push(['radar', 'Radar da Academia (Ações Recomendadas)', 'Cruzamento executivo de alunos em risco (presença oficial), leads sem follow-up, itens de estoque crítico e situação financeira.']);
 
   return `<div class="ig-note"><b>Exportação segura e auditada:</b> todos os arquivos CSV respeitam exatamente os filtros selecionados acima, utilizam separador <code>;</code> com BOM UTF-8 (pronto para Excel/Planilhas), aplicam proteção contra injeção de fórmulas e registram evento na trilha de auditoria (<code>intelligence_exported</code>).</div>
     <div class="ig-rpt-list">

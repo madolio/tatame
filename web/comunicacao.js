@@ -266,7 +266,9 @@ async function cmRefreshPreview() {
     const r = await api('POST', '/api/comm/segment-preview', {
       audience_type: p.audience_type,
       channels: p.channels,
-      segment: p.segment
+      segment: p.segment,
+      title: p.title,
+      body: p.body
     });
     if (seq !== CM.pvSeq) return;
     CM.preview = r;
@@ -360,6 +362,23 @@ function cmCampaignCard(c) {
   </article>`;
 }
 
+function cmExternalStatusBanner(provs = null) {
+  const list = provs || (CM.provs && CM.provs.providers) || (CM.ov && CM.ov.providers) || [];
+  const ext = list.filter(p => p.channel === 'email' || p.channel === 'whatsapp');
+  if (!ext.length) return '';
+  const notReady = ext.filter(p => !p.ready);
+  if (!notReady.length) return '';
+  const allMissing = notReady.length === ext.length;
+  const names = notReady.map(p => CM_CH[p.channel] || p.channel).join(' e ');
+  return `<div class="tk-card cm-ext-banner" role="status">
+    <div class="cm-ext-banner-head">
+      <span class="tk-badge pending">Modo interno/manual</span>
+      <b>${allMissing ? 'Canal externo não configurado — operando em modo interno/manual' : `Canal externo parcial (${esc(names)} não configurado)`}</b>
+    </div>
+    <p class="muted xs" style="margin:4px 0 0">As credenciais <code>COMM_*</code> para ${esc(names)} não estão configuradas no servidor. Nenhum envio externo é simulado; notificações internas no Portal do Aluno e na Caixa da Equipe continuam ativas.</p>
+  </div>`;
+}
+
 function cmRenderOverviewTab() {
   if (CM.ovErr) return `<div class="card empty"><b>Erro ao carregar central</b>${esc(CM.ovErr)}<div style="margin-top:12px"><button class="btn sm" data-act="cm-reload">Tentar de novo</button></div></div>`;
   if (!CM.ov) return '<div class="skeleton" style="height:96px"></div><div class="skeleton" style="height:180px"></div>';
@@ -382,12 +401,13 @@ function cmRenderOverviewTab() {
     <div class="cm-kpi ${k.unread_inbox ? 'warn' : ''}"><b>${k.unread_inbox}</b><span>Não lidas na sua caixa</span></div>
   </div>
 
-  <div class="card tight" style="margin-bottom:16px">
+  <div class="card tight" style="margin-bottom:12px">
     <div class="row between" style="gap:8px;flex-wrap:wrap">
       <div class="row" style="gap:6px;flex-wrap:wrap">${provBadges}</div>
       <button class="link" data-act="cm-tab" data-id="caixa">Configurar canais →</button>
     </div>
   </div>
+  ${cmExternalStatusBanner(ov.providers)}
 
   <div class="cm-grid-2">
     <div>
@@ -416,6 +436,16 @@ function cmRenderPreviewInner() {
   if (!pv) return '<p class="muted small" style="margin:0">Ajuste os filtros ao lado para calcular os destinatários.</p>';
   if (pv.error) return `<p class="small" style="color:var(--warn);margin:0">${esc(pv.error)}</p>`;
   const r = pv.reach;
+  const fam = pv.family_summary;
+  const usesChildVar = CM.compose && (/\{aluno\}/i.test(CM.compose.title || '') || /\{aluno\}/i.test(CM.compose.body || ''));
+  const famHtml = fam && fam.guardian_deliveries > 0 ? `<div class="cm-fam-box">
+    <div class="row between" style="gap:6px;flex-wrap:wrap"><b class="xs">Vínculos familiares ativos</b><span class="tag">${fam.unique_guardians} responsável${fam.unique_guardians === 1 ? '' : 'is'} único${fam.unique_guardians === 1 ? '' : 's'}</span></div>
+    <div class="muted xs" style="margin-top:4px">${fam.multi_child_count > 0
+      ? (usesChildVar
+        ? `${fam.multi_child_count} família${fam.multi_child_count === 1 ? '' : 's'} com 2+ filhos: usando <code>{aluno}</code>, cada filho recebe entrega individual identificada (${fam.guardian_deliveries} entregas).`
+        : `${fam.multi_child_count} família${fam.multi_child_count === 1 ? '' : 's'} com 2+ filhos: aviso geral deduplicado em 1 entrega por responsável, listando cada filho (${fam.multi_child_guardians.slice(0, 2).map(g => `${esc(g.name)}: ${g.children.map(esc).join(', ')}`).join('; ')}).`)
+      : 'Cada filho é identificado individualmente na entrega. Vínculos revogados são bloqueados automaticamente.'}</div>
+  </div>` : '';
   return `<div class="row between"><b class="small">Alcance estimado</b><span class="tag ${r.total ? 'accent' : ''}">${r.total} destinatário${r.total === 1 ? '' : 's'}</span></div>
     <div class="cm-reach-grid">
       <div class="cm-reach-item"><b>${r.internal}</b><span>Caixa interna Tatame</span></div>
@@ -423,6 +453,7 @@ function cmRenderPreviewInner() {
       <div class="cm-reach-item"><b>${r.email}</b><span>Com e-mail cadastrado</span></div>
       <div class="cm-reach-item"><b>${r.whatsapp}</b><span>Com telefone WhatsApp</span></div>
     </div>
+    ${famHtml}
     ${(pv.channel_warnings || []).map(w => `<div class="card tight" style="border-color:rgba(227,179,65,.45);margin-bottom:8px"><span class="xs" style="color:var(--warn)">${esc(w.message)}</span></div>`).join('')}
     ${pv.sample && pv.sample.length ? `<div class="muted xs" style="margin-top:6px"><b>Amostra:</b> ${pv.sample.slice(0, 6).map(s => esc(s.display_name)).join(', ')}${r.total > 6 ? ` e mais ${r.total - 6}` : ''}.</div>` : '<div class="muted xs">Nenhum destinatário corresponde aos filtros atuais.</div>'}
     ${pv.requires_mass_confirm ? `<label class="row small" style="gap:8px;margin-top:10px;color:var(--warn)"><input type="checkbox" id="cm-mass-chk" ${CM.compose.confirm_mass ? 'checked' : ''}> <span>Confirmo o disparo em lote para ${r.total} destinatários</span></label>` : ''}`;
@@ -443,7 +474,8 @@ function cmRenderComposeTab() {
   const stuPool = isInd ? (S.students || []).filter(st => !qLow || st.name.toLowerCase().includes(qLow) || c.segment.student_ids.has(st.id)).slice(0, 60) : [];
   const staffPool = isInd ? profs.filter(st => !qLow || st.name.toLowerCase().includes(qLow) || c.segment.staff_ids.has(st.id)) : [];
 
-  return `<div class="cm-compose-layout">
+  return `${cmExternalStatusBanner()}
+  <div class="cm-compose-layout">
     <form id="cm-form" class="card form-grid" novalidate>
       <label class="field"><span>Categoria</span>
         <select class="input" name="category">${Object.entries(CM_CAT).map(([k, l]) => `<option value="${k}" ${c.category === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
@@ -575,7 +607,10 @@ function cmBindCompose(main) {
   };
 
   f.addEventListener('input', e => {
+    const prevChildVar = /\{aluno\}/i.test(CM.compose.title || '') || /\{aluno\}/i.test(CM.compose.body || '');
     syncFields();
+    const nextChildVar = /\{aluno\}/i.test(CM.compose.title || '') || /\{aluno\}/i.test(CM.compose.body || '');
+    if (prevChildVar !== nextChildVar) cmSchedulePreview();
     if (e.target.id === 'cm-pick-q') {
       CM.compose.pickerQ = e.target.value;
       const pos = e.target.selectionStart;
@@ -711,7 +746,8 @@ function cmRenderAutomationsTab() {
   const rules = CM.autos.automations || [];
   const runs = CM.autos.runs || [];
 
-  return `<div class="row between" style="gap:8px;flex-wrap:wrap;margin-bottom:14px">
+  return `${cmExternalStatusBanner()}
+  <div class="row between" style="gap:8px;flex-wrap:wrap;margin-bottom:14px">
     <p class="muted small" style="margin:0">Regras idempotentes com janela de proteção contra envios repetidos.${adm ? '' : ' Apenas o administrador altera ou dispara regras.'}</p>
     ${adm ? `<div class="row" style="gap:8px;flex-wrap:wrap">
       <button class="btn ghost sm" data-act="cm-auto-dry">Simular (dry-run)</button>
@@ -786,6 +822,7 @@ function cmRenderInboxTab() {
 
     <div>
       <div class="section-title"><h2>Canais e Provedores</h2><span class="muted xs">sem simulação de envio</span></div>
+      ${cmExternalStatusBanner(provs)}
       <div class="cm-card-list">
         ${provs.map(p => `<div class="cm-card">
           <div class="cm-card-head">

@@ -81,3 +81,69 @@ a.stk-k { text-decoration: none; }
 .stk-cat-new { gap: 8px; margin-top: 14px; }
 .stk-mat-sec { margin-bottom: 18px; }
 .stk-mat-empty { margin-top: 6px; }
+
+/* ---------- Sprint 5: Filtros rápidos, destaque crítico e entrada/saída rápida ---------- */
+.stk-quick-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.stk-av-wrap,
+.stk-p-wrap {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border-radius: var(--r);
+  border: 1px solid transparent;
+  transition: border-color .15s ease, background-color .15s ease;
+}
+.stk-av-wrap > .stk-av,
+.stk-p-wrap > .stk-p {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 0;
+}
+.stk-av-wrap.is-zero,
+.stk-p-wrap.is-zero,
+.stk-var.is-zero {
+  border-color: rgba(229, 56, 59, .42);
+  background: rgba(229, 56, 59, .06);
+}
+.stk-av-wrap.is-low,
+.stk-p-wrap.is-low,
+.stk-var.is-low {
+  border-color: rgba(232, 180, 76, .36);
+  background: rgba(232, 180, 76, .05);
+}
+.stk-quick-acts {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-right: 10px;
+  flex: none;
+}
+.stk-qbtn-in {
+  color: var(--tk-good-fg, #9BE8C9);
+  border-color: rgba(60, 192, 142, .34);
+}
+.stk-qbtn-in:hover:not(:disabled) {
+  border-color: rgba(60, 192, 142, .56);
+}
+.stk-qbtn-out {
+  color: var(--tk-text-sec, #94A3B8);
+  border-color: var(--tk-border-strong, rgba(255, 255, 255, .14));
+}
+@media (max-width: 640px) {
+  .stk-av-wrap,
+  .stk-p-wrap {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0;
+  }
+  .stk-quick-acts {
+    padding: 0 10px 10px;
+    justify-content: flex-start;
+  }
+}

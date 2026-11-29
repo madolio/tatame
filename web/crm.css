@@ -365,3 +365,33 @@
 /* interessados parados */
 .crm-rp-stuck .crm-rp-p { display: flex; align-items: center; gap: 12px; }
 .crm-rp-stuck .grow { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+
+/* ---------- Sprint 5: Conexão CRM -> Operação ---------- */
+.crm-ops-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin: 0 0 16px;
+  padding: 13px 15px;
+  background: var(--tk-surface-2, #18181B);
+  border: 1px solid rgba(229, 56, 59, .32);
+}
+.crm-ops-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 240px;
+}
+.crm-ops-copy b {
+  font-size: 14px;
+  color: var(--tk-text, #F4F4F5);
+}
+.crm-ops-acts {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
