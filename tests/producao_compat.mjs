@@ -51,7 +51,10 @@ try {
   ok(!!SID && (await oc(adm, 'POST', '/api/lessons', { date: '2026-01-20', start_time: '19:00', end_time: '20:00', student_ids: [SID] })).status === 201, 'código de produção: aluno e chamada');
   const oldTables = new Set(raw.prepare("SELECT name FROM sqlite_schema WHERE type = 'table'").all().map(x => x.name));
   const CORE = ['students', 'staff', 'lessons', 'attendance', 'promotions', 'skills', 'skill_history', 'settings', 'rules', 'audit_log', 'auth_sessions'];
-  const snap = () => JSON.stringify(CORE.map(t => raw.prepare(`SELECT * FROM ${t} ORDER BY 1`).all()));
+  // Compara só as colunas que já existiam: migrações aditivas (ex.: a 017 acrescenta academy_id com DEFAULT) não alteram valores antigos.
+  const colsOf = t => raw.prepare(`SELECT name FROM pragma_table_info('${t}')`).all().map(c => c.name);
+  const OLD_COLS = Object.fromEntries(CORE.map(t => [t, colsOf(t)]));
+  const snap = () => JSON.stringify(CORE.map(t => raw.prepare(`SELECT ${OLD_COLS[t].map(c => `"${c}"`).join(', ')} FROM ${t} ORDER BY 1`).all()));
 
   console.log('-- (B) código integrado sobre o banco 000..003 (publicar antes de migrar) --');
   const nadm = (await nc('', 'POST', '/api/login', { email: 'a@x.test', password: 'cordafina-71' })).cookie;
@@ -67,6 +70,12 @@ try {
   for (const f of after3) { try { raw.exec(sql(f)); applied++; } catch (e) { console.log('   falhou:', f, e.message); break; } }
   ok(applied === after3.length, `aplicadas ${applied}/${after3.length} (${after3[0]}..${after3.at(-1)})`);
   ok(snap() === before, 'dados existentes intactos (alunos, equipe, aulas, presenças, graduações, técnicas, ajustes, auditoria, sessões)');
+  { const DEF = '00000000-0000-4000-8000-000000000001';
+    const withAcad = CORE.filter(t => colsOf(t).includes('academy_id') && !OLD_COLS[t].includes('academy_id'));
+    ok(withAcad.length > 0 && withAcad.every(t => raw.prepare(`SELECT COUNT(*) n FROM ${t} WHERE academy_id IS NOT '${DEF}'`).get().n === 0),
+      `017: linhas antigas vinculadas à academia padrão (${withAcad.join(', ')})`);
+    const ac = raw.prepare('SELECT subscription_status, trial_ends_at FROM academies WHERE id = ?').get(DEF);
+    ok(ac?.subscription_status === 'active' && ac.trial_ends_at === null, '017: academia padrão ativa e sem prazo de trial (produção não expira)'); }
   const trg = raw.prepare("SELECT name, tbl_name FROM sqlite_schema WHERE type = 'trigger'").all().filter(t => oldTables.has(t.tbl_name) && !t.name.startsWith('staff_keep_active_admin'));
   ok(trg.map(t => t.name).sort().join() === 'lessons_no_instructor_overlap_ins,lessons_no_instructor_overlap_upd', 'gatilhos novos em tabela antiga: só os de sobreposição de professor (aulas futuras) da 004');
   ok(raw.prepare('PRAGMA foreign_key_check').all().length === 0 && raw.prepare('PRAGMA quick_check').get().quick_check === 'ok', 'foreign_key_check e quick_check limpos');
