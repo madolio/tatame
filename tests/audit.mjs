@@ -74,10 +74,10 @@ const E = (event, actor, tt, tid, extra = {}) => ({ event, staff_id: null, actor
   const n0 = w.count();
   const cp = await w.call('POST', '/api/staff', { name: 'Prof Um', email: 'p1@x.test', password: 'pedra-lisa-42', role: 'professor', belt: 'roxa' }, { cookie: admin });
   const P = cp.body.id;
-  ok(cp.status === 201 && w.count() === n0 + 1 && is(w.shape(w.last()), E('staff_created', A1, 'staff', P, { detail: { papel: 'professor' } })), 'criação de professor: staff_created com ator (admin), alvo (a conta nova) e papel');
+  ok(cp.status === 201 && w.count() === n0 + 1 && is(w.shape(w.last()), E('staff_created', A1, 'staff', P, { detail: { papel: 'professor', ator_papel: 'admin' } })), 'criação de professor: staff_created com ator (admin), alvo (a conta nova), papel e papel do ator');
   const ca = await w.call('POST', '/api/staff', { name: 'Admin Dois', email: 'a2@x.test', password: 'kimono-azul-26', role: 'admin' }, { cookie: admin });
   const A2 = ca.body.id;
-  ok(ca.status === 201 && is(w.shape(w.last()), E('staff_created', A1, 'staff', A2, { detail: { papel: 'admin' } })), 'criação de ADMINISTRADOR: staff_created com papel "admin"');
+  ok(ca.status === 201 && is(w.shape(w.last()), E('staff_created', A1, 'staff', A2, { detail: { papel: 'admin', ator_papel: 'admin' } })), 'criação de ADMINISTRADOR: staff_created com papel "admin"');
   ok((await w.call('POST', '/api/staff', { name: 'Repetido', email: 'p1@x.test', password: 'pedra-lisa-43', role: 'professor' }, { cookie: admin })).status === 409 && w.ev('staff_created').length === 2, 'criação recusada (e-mail repetido): nenhum evento');
 
   let n = w.count();
@@ -143,13 +143,15 @@ const E = (event, actor, tt, tid, extra = {}) => ({ event, staff_id: null, actor
   ok((await w.call('DELETE', '/api/students/' + S, undefined, { cookie: prof })).status === 403 && is(w.shape(w.last()), E('action_denied', P, 'student', S, { outcome: 'denied', detail: { acao: 'student_delete', motivo: 'requer_admin' } })), 'professor tenta excluir aluno: 403 e action_denied');
   // 6.4-D (V12): aluno com histórico não é mais excluído (409, nada apagado, nenhum student_deleted); detalhes em tests/student_delete.mjs
   n = w.count();
-  ok((await w.call('DELETE', '/api/students/' + S, undefined, { cookie: admin })).status === 409 && w.count() === n && !w.ev('student_deleted').length && w.row('SELECT count(*) n FROM students WHERE id = ?', S).n === 1,
+  const pvS = await w.call('GET', `/api/students/${S}/delete-preview`, undefined, { cookie: admin });
+  ok((await w.call('DELETE', '/api/students/' + S, { preview_token: pvS.body.preview_token }, { cookie: admin })).status === 409 && w.count() === n && !w.ev('student_deleted').length && w.row('SELECT count(*) n FROM students WHERE id = ?', S).n === 1,
     'exclusão de aluno COM histórico (6.4-D): 409, cadastro mantido e nenhum student_deleted');
   ok(L && w.row('SELECT count(*) n FROM attendance WHERE lesson_id = ?', L).n === 1, 'presença preservada (sem cascata)');
   const S0 = (await w.call('POST', '/api/students', { name: 'Cadastro Por Engano', start_date: '2025-01-10' }, { cookie: admin })).body.student.id;
   n = w.count();
-  ok((await w.call('DELETE', '/api/students/' + S0, undefined, { cookie: admin })).status === 200 && w.count() === n + 1 && is(w.shape(w.last()), E('student_deleted', A1, 'student', S0, { detail: { presencas: 0, graduacoes: 0, avaliacoes: 0 } })),
-    'exclusão de aluno SEM histórico: um student_deleted no formato da 6.4-C (contagens 0), sem dados do aluno');
+  const pvS0 = await w.call('GET', `/api/students/${S0}/delete-preview`, undefined, { cookie: admin });
+  ok((await w.call('DELETE', '/api/students/' + S0, { preview_token: pvS0.body.preview_token }, { cookie: admin })).status === 200 && w.count() === n + 1 && is(w.shape(w.last()), E('student_deleted', A1, 'student', S0, { detail: { presencas: 0, graduacoes: 0, avaliacoes: 0, checkins: 0, interacoes: 0, tarefas_abertas: 0, tarefas_concluidas: 0, portal_vinculos: 0, portal_contas: 0, portal_sessoes: 0, portal_convites: 0, indicacoes: 0, professores: 0 } })),
+    'exclusão de aluno SEM histórico: um student_deleted com contagens reais da Política A+, sem dados do aluno');
   const dump = JSON.stringify(w.rows('SELECT * FROM audit_log'));
   ok(Object.values(PII).every(v => !dump.includes(v)) && !dump.includes('Outro Apelido') && !dump.includes('90000-0000') && !dump.includes('2000-05-05') && !dump.includes('Temporário'), 'nenhum nome, apelido, telefone, e-mail, nascimento, objetivo ou observação de aluno na auditoria'); }
 
@@ -290,6 +292,15 @@ const AFTER_KEYS = 'class_id,date,start_time,end_time,modality,instructor_id,rol
     '5 tentativas de exportar como professor: todas 403 e UM action_denied (limite por ator e ação em 15 min: a tabela não enche)');
   ok((await w.call('PUT', '/api/settings', { academy_name: 'Tentativa' }, { cookie: prof })).status === 403 && w.count() === n + 2 && is(w.shape(w.last()), E('action_denied', P, 'settings', 'academy_name', { outcome: 'denied', detail: { acao: 'settings_update', motivo: 'requer_admin' } })), 'outra ação negada: um action_denied próprio');
   ok((await w.call('POST', '/api/staff', { name: 'X', email: 'x@x.test', password: 'pedra-lisa-99', role: 'admin' }, { cookie: prof })).status === 403 && is(w.shape(w.last()), E('action_denied', P, null, null, { outcome: 'denied', detail: { acao: 'staff_create', motivo: 'requer_admin' } })), 'professor tenta criar administrador: action_denied sem alvo (a conta não existe)');
+  ok(w.row("SELECT count(*) n FROM staff WHERE email = 'x@x.test'").n === 0 && w.ev('staff_created').every(e => e.target_id !== null), 'professor tentando criar administrador: nenhuma conta e nenhum staff_created');
+  // Professor cadastra professor: o ator do evento é o professor, com ator_papel "professor" (sem e-mail ou nome no detail).
+  { const nc = w.count(), cp2 = await w.call('POST', '/api/staff', { name: 'Prof Novo', email: 'pn@x.test', password: 'pedra-lisa-55', role: 'professor' }, { cookie: prof });
+    ok(cp2.status === 201 && cp2.body.role === 'professor' && !('email' in cp2.body) && w.count() === nc + 1 && is(w.shape(w.last()), E('staff_created', P, 'staff', cp2.body.id, { detail: { papel: 'professor', ator_papel: 'professor' } })),
+      'professor cadastra professor: staff_created com ator = o professor, ator_papel "professor"; resposta sem e-mail');
+    const sp = await w.call('POST', '/api/staff', { name: 'Sem Papel', email: 'sp@x.test', password: 'pedra-lisa-56' }, { cookie: prof });
+    ok(sp.status === 201 && sp.body.role === 'professor' && w.last().detail === '{"papel":"professor","ator_papel":"professor"}', 'sem papel no pedido: professor');
+    const nb = w.count();
+    ok((await w.call('POST', '/api/staff', { name: 'Raiz', email: 'rz@x.test', password: 'pedra-lisa-57', role: 'root' }, { cookie: prof })).status === 400 && w.count() === nb, 'papel fora da lista: 400, nada gravado'); }
   w.DB.raw.exec("CREATE TRIGGER falha BEFORE INSERT ON audit_log WHEN NEW.event = 'action_denied' BEGIN SELECT RAISE(ABORT, 'falha simulada'); END;");
   const r403 = await w.call('DELETE', '/api/classes/' + crypto.randomUUID(), undefined, { cookie: prof });
   const C = (await w.call('POST', '/api/classes', { name: 'Turma', weekday: 1, start_time: '19:00', end_time: '20:00' }, { cookie: admin })).body.id;
@@ -319,9 +330,10 @@ const AFTER_KEYS = 'class_id,date,start_time,end_time,modality,instructor_id,rol
   ok((await w.call('POST', '/api/staff', { name: 'Prof X', email: 'px@x.test', password: 'pedra-lisa-77', role: 'admin' }, { cookie: admin })).status === 500 && w.count() === n, 'escrita principal falha: nenhum staff_created');
   w.DB.raw.exec('DROP TRIGGER falha');
   const S = (await w.call('POST', '/api/students', { name: 'Aluno Z', start_date: '2024-01-10' }, { cookie: admin })).body.student.id;
+  const pvZ = await w.call('GET', `/api/students/${S}/delete-preview`, undefined, { cookie: admin });
   w.DB.raw.exec("CREATE TRIGGER falha BEFORE DELETE ON students BEGIN SELECT RAISE(ABORT, 'falha simulada'); END;");
   n = w.count();
-  ok((await w.call('DELETE', '/api/students/' + S, undefined, { cookie: admin })).status === 500 && w.count() === n && w.row('SELECT count(*) n FROM students WHERE id = ?', S).n === 1, 'exclusão falha: nenhum student_deleted e o aluno continua');
+  ok((await w.call('DELETE', '/api/students/' + S, { preview_token: pvZ.body.preview_token }, { cookie: admin })).status === 500 && w.count() === n && w.row('SELECT count(*) n FROM students WHERE id = ?', S).n === 1, 'exclusão falha: nenhum student_deleted e o aluno continua');
   w.DB.raw.exec('DROP TRIGGER falha'); }
 
 // ================= compatibilidade com os eventos anteriores =================
@@ -380,6 +392,70 @@ const AFTER_KEYS = 'class_id,date,start_time,end_time,modality,instructor_id,rol
     && throws(() => V('lesson_deleted', { actor: id, target: ['lesson', id2], detail: { lesson_id: id2, before: { ...okSnap, [k]: null } } }), /before/)), 'catálogo recusa title e notes em lesson_updated (before e after) e lesson_deleted, mesmo vazios');
   ok(throws(() => V('students_exported', { actor: id, target: ['export', 'alunos.csv'], detail: { linhas: 1, baixado: true } }), /baixado/), 'students_exported só aceita linhas (nenhuma chave que afirme download)');
   ok(throws(() => V('action_denied', { actor: id, outcome: 'denied', detail: { acao: 'apagar_tudo', motivo: 'requer_admin' } }), /acao/), 'action_denied só com ações da lista');
+  // CRM (CRM-02): interessado sem tipo de alvo próprio (D1): alvo nulo, UUID em `lead`; nada de nome, telefone ou e-mail.
+  ok(eq(V('crm_lead_created', { actor: id, detail: { lead: id2, origem: 'site', duplicatas: 2 } }), ['crm_lead_created', null, `{"lead":"${id2}","origem":"site","duplicatas":2}`, id, null, null, 'ok']),
+    'crm_lead_created: alvo nulo e o interessado no detail');
+  ok(throws(() => V('crm_lead_created', { actor: id, target: ['student', id2], detail: { lead: id2, origem: 'site', duplicatas: 0 } }), /alvo/), 'crm_lead_created: alvo de aluno recusado');
+  ok(throws(() => V('crm_lead_created', { actor: id, detail: { lead: id2, origem: 'site', duplicatas: 0, nome: 'Fulano' } }), /nome/), 'crm_lead_created: nome recusado');
+  ok(throws(() => V('crm_lead_updated', { actor: id, detail: { lead: id2, campos: ['phone', 'telefone_novo'] } }), /campos/), 'crm_lead_updated: só nomes de campo conhecidos');
+  ok(throws(() => V('crm_lead_deleted', { detail: { lead: id2, interacoes: 0, tarefas: 0 } }), /ator/), 'crm_lead_deleted: exige ator');
+  ok(!throws(() => V('action_denied', { actor: id, outcome: 'denied', detail: { acao: 'crm_lead_delete', motivo: 'requer_admin' } }), /./), 'action_denied aceita crm_lead_delete');
+  // CRM-04: funil, perda e interações (ids e domínios fechados; nunca o texto da interação nem o detalhe da perda)
+  ok(!throws(() => V('crm_lead_stage_moved', { actor: id, detail: { lead: id2, de: id, para: id2, reaberto: false } }), /./), 'crm_lead_stage_moved: lead, de, para e reaberto');
+  ok(throws(() => V('crm_lead_stage_moved', { actor: id, detail: { lead: id2, de: 'Novo', para: id2, reaberto: false } }), /de/), 'crm_lead_stage_moved: etapa só por id');
+  ok(!throws(() => V('crm_lead_lost', { actor: id, detail: { lead: id2, motivo: 'horario', etapa: id } }), /./), 'crm_lead_lost: motivo da lista e etapa anterior');
+  ok(throws(() => V('crm_lead_lost', { actor: id, detail: { lead: id2, motivo: 'mudou de cidade', etapa: id } }), /motivo/), 'crm_lead_lost: motivo livre recusado');
+  ok(throws(() => V('crm_lead_lost', { actor: id, detail: { lead: id2, motivo: 'preco', etapa: id, detalhe: 'caro' } }), /detalhe/), 'crm_lead_lost: detalhe livre recusado');
+  ok(!throws(() => V('crm_interaction_created', { actor: id, detail: { lead: id2, interacao: id, tipo: 'aula_experimental', aula: true } }), /./), 'crm_interaction_created: tipo e se tem aula');
+  ok(throws(() => V('crm_interaction_created', { actor: id, detail: { lead: id2, interacao: id, tipo: 'sistema', aula: false } }), /tipo/), 'crm_interaction_created: "sistema" não é tipo registrado pela equipe');
+  ok(throws(() => V('crm_interaction_created', { actor: id, detail: { lead: id2, interacao: id, tipo: 'nota', aula: false, texto: 'oi' } }), /texto/), 'crm_interaction_created: texto recusado');
+  ok(throws(() => V('crm_interaction_updated', { actor: id, detail: { lead: id2, interacao: id, campos: ['body', 'staff_id'] } }), /campos/), 'crm_interaction_updated: só campos editáveis');
+  ok(throws(() => V('crm_interaction_deleted', { detail: { lead: id2, interacao: id, tipo: 'nota' } }), /ator/), 'crm_interaction_deleted: exige ator');
+  ok(!throws(() => V('action_denied', { actor: id, outcome: 'denied', detail: { acao: 'crm_interaction_update', motivo: 'autoria_ou_prazo' } }), /./)
+    && !throws(() => V('action_denied', { actor: id, outcome: 'denied', detail: { acao: 'crm_interaction_delete', motivo: 'autoria_ou_prazo' } }), /./), 'action_denied aceita a edição e a exclusão de interação');
+  // CRM-05: tarefas (ids, a ficha, o responsável e marcadores; nunca o título nem a descrição)
+  ok(!throws(() => V('crm_task_created', { actor: id, detail: { tarefa: id, lead: id2, responsavel: id, horario: true } }), /./)
+    && !throws(() => V('crm_task_created', { actor: id, detail: { tarefa: id, aluno: id2, responsavel: id, horario: false } }), /./), 'crm_task_created: tarefa, interessado ou aluno, responsável e horário');
+  ok(throws(() => V('crm_task_created', { actor: id, detail: { tarefa: id, lead: id2, responsavel: id, horario: false, titulo: 'Ligar' } }), /titulo/), 'crm_task_created: título recusado');
+  ok(throws(() => V('crm_task_created', { actor: id, detail: { tarefa: id, aluno: 'Henrique', responsavel: id, horario: false } }), /aluno/), 'crm_task_created: aluno só por id');
+  ok(!throws(() => V('crm_task_updated', { actor: id, detail: { tarefa: id, campos: ['due_date', 'assignee_id'] } }), /./)
+    && throws(() => V('crm_task_updated', { actor: id, detail: { tarefa: id, campos: ['done_at'] } }), /campos/), 'crm_task_updated: só campos editáveis');
+  ok(!throws(() => V('crm_task_done', { actor: id, detail: { tarefa: id, concluida: false } }), /./) && throws(() => V('crm_task_done', { actor: id, detail: { tarefa: id, concluida: 'sim' } }), /concluida/), 'crm_task_done: concluída ou reaberta (booleano)');
+  ok(throws(() => V('crm_task_deleted', { detail: { tarefa: id, concluida: true } }), /ator/), 'crm_task_deleted: exige ator');
+  // EST-01: catálogo, ajustes e correções (ids, campos e quantidades; nunca nomes ou observações)
+  ok(!throws(() => V('stock_adjusted', { actor: id, detail: { movimento: id, variacao: id2, motivo: 'correcao', quantidade: 3, corrige: id2 } }), /./)
+    && !throws(() => V('stock_product_created', { actor: id, detail: { produto: id, variacoes: 5, categoria: null } }), /./), 'stock_adjusted e stock_product_created: ids, motivo e quantidades');
+  ok(throws(() => V('stock_adjusted', { actor: id, detail: { movimento: id, variacao: id2, motivo: 'compra', quantidade: 1 } }), /motivo/)
+    && throws(() => V('stock_adjusted', { actor: id, detail: { movimento: id, variacao: id2, motivo: 'ajuste_saida', quantidade: 1, nota: 'contagem' } }), /nota/)
+    && throws(() => V('stock_product_updated', { actor: id, detail: { produto: id, campos: ['qty'] } }), /campos/), 'estoque: motivo fechado, sem texto livre, saldo não é campo editável');
+  // GRD-01: configuração, promoções, correções e avaliações (ids, etapas, resultado; nunca nomes, observações ou justificativas)
+  ok(!throws(() => V('grad_promoted', { actor: id, target: ['student', id2], detail: { sistema: id, trajetoria: id2, registro: id, etapas: 2, salto: true } }), /./)
+    && !throws(() => V('grad_corrected', { actor: id, target: ['student', id2], detail: { sistema: id, trajetoria: id2, registro: id, corrige: id2 } }), /./)
+    && !throws(() => V('grad_evaluation_saved', { actor: id, target: ['student', id2], detail: { sistema: id, avaliacao: id2, situacao: 'agendada', resultado: null, criterios: 0 } }), /./), 'grad_promoted, grad_corrected e grad_evaluation_saved: ids, etapas e resultado');
+  ok(throws(() => V('grad_promoted', { actor: id, target: ['student', id2], detail: { sistema: id, trajetoria: id2, registro: id, etapas: 1, salto: false, justificativa: 'banca' } }), /justificativa/)
+    && throws(() => V('grad_promoted', { actor: id, target: ['student', id2], detail: { sistema: id, trajetoria: id2, registro: id, etapas: 1, salto: 'sim' } }), /salto/)
+    && throws(() => V('grad_evaluation_saved', { actor: id, target: ['student', id2], detail: { sistema: id, avaliacao: id2, situacao: 'realizada', resultado: 'otimo', criterios: 1 } }), /resultado/)
+    && throws(() => V('grad_level_updated', { actor: id, detail: { sistema: id, faixa: id2, campos: ['position'] } }), /campos/)
+    && throws(() => V('grad_promoted', { actor: id, target: null, detail: { sistema: id, trajetoria: id2, registro: id, etapas: 1, salto: false } }), /alvo/), 'graduação: sem texto livre, domínios fechados, aluno como alvo');
+  // CRM-08: exportação do relatório (linhas e QUAIS filtros; nada de nomes ou valores)
+  ok(!throws(() => V('crm_report_exported', { actor: id, target: ['export', 'crm_relatorio.csv'], detail: { linhas: 120, todo_periodo: false, filtros: ['responsavel', 'etapa'] } }), /./), 'crm_report_exported: linhas e filtros');
+  ok(throws(() => V('crm_report_exported', { actor: id, target: ['export', 'crm_relatorio.csv'], detail: { linhas: 1, todo_periodo: true, filtros: ['Ana'] } }), /filtros/)
+    && throws(() => V('crm_report_exported', { actor: id, target: ['export', 'outro.csv'], detail: { linhas: 1 } }), /alvo/), 'crm_report_exported: filtros fechados e arquivo fixo');
+  // CRM-07: contato com aluno (resultado e tarefa de retorno por id) e limite de risco (de/para, só números)
+  ok(!throws(() => V('crm_interaction_created', { actor: id, detail: { aluno: id2, interacao: id, tipo: 'ligacao', aula: false, resultado: 'quer_voltar', tarefa: id } }), /./), 'crm_interaction_created: contato com aluno, resultado e tarefa');
+  ok(throws(() => V('crm_interaction_created', { actor: id, detail: { aluno: id2, interacao: id, tipo: 'ligacao', aula: false, resultado: 'voltou' } }), /resultado/)
+    && throws(() => V('crm_interaction_created', { actor: id, detail: { aluno: 'Henrique', interacao: id, tipo: 'ligacao', aula: false } }), /aluno/), 'crm_interaction_created: resultado fechado e aluno só por id');
+  ok(!throws(() => V('settings_updated', { actor: id, target: ['settings', 'risk_days'], detail: { de: 14, para: 21 } }), /./)
+    && throws(() => V('settings_updated', { actor: id, target: ['settings', 'risk_days'], detail: { de: 14, para: 400 } }), /para/)
+    && throws(() => V('settings_updated', { actor: id, target: ['settings', 'outra'] }), /alvo/), 'settings_updated: risk_days com de/para no intervalo; chave fechada');
+  // CRM-06: conversão (ids, modo, etapa de origem, se estava perdido; nenhum dado pessoal)
+  ok(!throws(() => V('crm_lead_converted', { actor: id, detail: { lead: id2, aluno: id, modo: 'novo', etapa: id, perdido: false } }), /./)
+    && !throws(() => V('crm_lead_converted', { actor: id, detail: { lead: id2, aluno: id, modo: 'vincular', etapa: id, perdido: true } }), /./), 'crm_lead_converted: lead, aluno, modo, etapa e perdido');
+  ok(throws(() => V('crm_lead_converted', { actor: id, detail: { lead: id2, aluno: 'Julia', modo: 'novo', etapa: id, perdido: false } }), /aluno/)
+    && throws(() => V('crm_lead_converted', { actor: id, detail: { lead: id2, aluno: id, modo: 'copiar', etapa: id, perdido: false } }), /modo/)
+    && throws(() => V('crm_lead_converted', { actor: id, detail: { lead: id2, aluno: id, modo: 'novo', etapa: id, perdido: false, nome: 'Julia' } }), /nome/), 'crm_lead_converted: aluno só por id, modo fechado, sem nome');
+  ok(throws(() => V('crm_lead_converted', { detail: { lead: id2, aluno: id, modo: 'novo', etapa: id, perdido: false } }), /ator/), 'crm_lead_converted: exige ator');
+  ok(['crm_task_update', 'crm_task_delete', 'crm_task_done'].every(acao => !throws(() => V('action_denied', { actor: id, outcome: 'denied', detail: { acao, motivo: 'autoria_ou_prazo' } }), /./)), 'action_denied aceita editar, excluir e concluir/reabrir tarefa');
   const used = [...readFileSync(WORKER, 'utf8').matchAll(/audit\(db, '([a-z_]+)'/g)].map(m => m[1]);
   ok(used.length >= 30 && used.every(e => e in H.__EVENTS), `todo evento gravado pelo Worker está no catálogo (${new Set(used).size} eventos distintos nas chamadas)`);
   ok(!/INSERT INTO audit_log/.test(readFileSync(WORKER, 'utf8').replace(/const cols = 'INSERT INTO audit_log[^']*'/, '')), 'nenhum INSERT em audit_log fora do helper'); }

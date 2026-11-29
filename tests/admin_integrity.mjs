@@ -57,7 +57,7 @@ const get = (w, id) => w.row('SELECT id, name, role, belt, active, pass_hash FRO
 
 // ================= integridade básica =================
 { const w = world(); const s = await boot(w, { second: false });
-  ok(w.DB.raw.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' ORDER BY name").all().map(t => t.name).join() === 'staff_keep_active_admin,staff_keep_active_admin_on_delete', 'banco dos testes tem as duas travas da migração 003 (UPDATE e DELETE): toda a 6.4-A roda com elas ativas');
+  ok(w.DB.raw.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' ORDER BY name").all().map(t => t.name).join() === 'agenda_exc_restore_no_overlap,crm_leads_conversion_final,crm_leads_converted_no_delete,fin_charges_cancelled_final,fin_charges_identity,fin_charges_no_delete,fin_expenses_cancelled_final,fin_expenses_no_delete,fin_history_no_delete,fin_history_no_update,fin_payments_apply,fin_payments_check,fin_payments_immutable,fin_payments_no_delete,fin_payments_reverse,grad_enrollments_level_ok,grad_enrollments_level_ok_upd,grad_evaluations_immutable,grad_evaluations_no_delete,grad_levels_degrees_in_use,grad_levels_system_fixed,grad_records_immutable,grad_records_level_ok,grad_records_no_delete,grad_scores_immutable,grad_scores_insert_ok,grad_scores_no_delete,lessons_no_instructor_overlap_ins,lessons_no_instructor_overlap_upd,portal_links_immutable,portal_links_kind_ins,portal_links_no_unrevoke,staff_keep_active_admin,staff_keep_active_admin_on_delete,stock_movements_immutable,stock_movements_no_delete', 'banco dos testes tem as duas travas da 003 (UPDATE e DELETE), as três da 004 (agenda), as três da 005 (vínculos do portal), as duas da 008 (conversão do CRM), as duas da 009 (histórico de estoque), as doze da 010 (graduação) e as doze da 014 (financeiro): toda a 6.4-A roda com elas ativas');
   let del = null; try { w.DB.raw.prepare('DELETE FROM staff WHERE id = ?').run(s.A1); } catch (e) { del = String(e.message); }
   ok(/ultimo_admin_ativo/.test(del || '') && w.admins() === 1 && get(w, s.A1).role === 'admin', 'SQL direto fora da API: excluir o único admin ativo é abortado, a conta continua');
   ok(w.DB.raw.prepare('DELETE FROM staff WHERE id = ?').run(s.PROF).changes === 1 && w.admins() === 1, 'SQL direto: excluir o professor continua permitido');
@@ -162,7 +162,15 @@ const get = (w, id) => w.row('SELECT id, name, role, belt, active, pass_hash FRO
 { const w = world(); const s = await boot(w);
   const c = await w.call('POST', '/api/staff', { name: 'Prof Dois', email: 'p2@x.test', password: 'pedra-lisa-42', role: 'professor' }, { cookie: s.a1 });
   ok(c.status === 201 && c.body.role === 'professor' && c.body.active === 1, 'criação de usuário');
-  ok((await w.call('POST', '/api/staff', { name: 'X Y', email: 'p3@x.test', password: 'pedra-lisa-42' }, { cookie: s.prof })).status === 403, 'professor não cria usuário');
+  // Regra de negócio: professor cadastra professor, nunca administrador; editar alguém da equipe continua só do administrador.
+  const pp = await w.call('POST', '/api/staff', { name: 'X Y', email: 'p3@x.test', password: 'pedra-lisa-42' }, { cookie: s.prof });
+  ok(pp.status === 201 && pp.body.role === 'professor' && get(w, pp.body.id).role === 'professor', 'professor cria professor (papel padrão)');
+  const nAdm = w.admins(), nStaff = w.row('SELECT count(*) n FROM staff').n;
+  const pa = await w.call('POST', '/api/staff', { name: 'Z W', email: 'p4@x.test', password: 'pedra-lisa-42', role: 'admin' }, { cookie: s.prof });
+  ok(pa.status === 403 && w.admins() === nAdm && w.row('SELECT count(*) n FROM staff').n === nStaff && !w.row("SELECT id FROM staff WHERE email = 'p4@x.test'"), 'professor NÃO cria administrador: 403 e nada gravado');
+  ok(w.row("SELECT count(*) n FROM audit_log WHERE event = 'action_denied' AND actor_id = ? AND outcome = 'denied' AND detail LIKE '%staff_create%' AND detail LIKE '%requer_admin%'", s.PROF).n >= 1, 'tentativa do professor de criar administrador fica na auditoria (action_denied)');
+  ok((await put(w, s.prof, pp.body.id, { name: 'X Y', role: 'admin' })).status === 403 && get(w, pp.body.id).role === 'professor', 'professor não promove ninguém (nem quem ele cadastrou)');
+  ok((await put(w, s.prof, pp.body.id, { name: 'X Y', active: 0 })).status === 403 && get(w, pp.body.id).active === 1, 'professor não desativa ninguém da equipe');
   const P2 = c.body.id;
   ok((await put(w, s.a1, P2, { name: 'Prof Dois', role: 'admin' })).status === 200 && get(w, P2).role === 'admin', 'promover a admin');
   ok((await put(w, s.a1, P2, { name: 'Prof Dois', role: 'professor' })).status === 200 && get(w, P2).role === 'professor', 'rebaixar a professor');

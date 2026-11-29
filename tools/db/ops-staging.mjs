@@ -84,14 +84,18 @@ export async function runScenarios({ call, q, out = () => {}, email, password, r
     check('C3', evs('staff_created', by(AID, X.id))[0]?.detail?.includes('"admin"') && !/@/.test(JSON.stringify(evs('staff_created'))), 'staff_created: papel no detalhe, sem e-mail');
     const d1 = await call('POST', '/api/staff', { name: 'Negado', email: `${tag.toLowerCase()}.n@staging-check.test`, password: pw(), role: 'admin' }, P.session);
     const d2 = await call('POST', '/api/staff', { name: 'Negado', email: `${tag.toLowerCase()}.m@staging-check.test`, password: pw(), role: 'admin' }, P.session);
-    check('C4', d1.status === 403 && d2.status === 403 && evs('action_denied', by(P.id)).length === 1, 'professor criando equipe: 403 duas vezes, um único action_denied (limite)');
+    check('C4', d1.status === 403 && d2.status === 403 && evs('action_denied', by(P.id)).length === 1, 'professor criando ADMINISTRADOR: 403 duas vezes, um único action_denied (limite; professor criar professor é permitido, D-002)');
 
     // ---------- D: exclusão de alunos ----------
     const mkStudent = async k => { const r = await call('POST', '/api/students', { name: `Aluno ${tag} ${k}` }, A); return r.status === 201 ? r.body.student.id : null; };
+    const delStudent = async id => {
+      const pv = await call('GET', `/api/students/${id}/delete-preview`, undefined, A);
+      return call('DELETE', '/api/students/' + id, pv.status === 200 ? { preview_token: pv.body.preview_token } : undefined, A);
+    };
     const snap = id => JSON.stringify([q(`SELECT * FROM students WHERE id = ${lit(id)}`), ...HIST.map(t => q(`SELECT * FROM ${t} WHERE student_id = ${lit(id)} ORDER BY rowid`))]);
     const S1 = await mkStudent('S1');
     check('D1a', S1 && evs('student_created', by(AID, S1)).length === 1, 'aluno criado com um student_created');
-    const r1 = await call('DELETE', '/api/students/' + S1, undefined, A);
+    const r1 = await delStudent(S1);
     const ev1 = evs('student_deleted', by(AID, S1));
     check('D1b', r1.status === 200 && n(`SELECT count(*) FROM students WHERE id = ${lit(S1)}`) === 0 && ev1.length === 1, 'aluno sem histórico: 200, removido, exatamente um student_deleted');
     check('D1c', ev1.length === 1 && /"presencas":0/.test(ev1[0].detail) && /"graduacoes":0/.test(ev1[0].detail) && /"avaliacoes":0/.test(ev1[0].detail), 'student_deleted com contagens zero');
@@ -110,7 +114,7 @@ export async function runScenarios({ call, q, out = () => {}, email, password, r
     check('D2b', pr.status === 201 && sk.status === 200, 'graduação de S3 e avaliação de S4 registradas');
     const before = { S2: snap(S2), S3: snap(S3), S4: snap(S4) }, total = () => ['students', ...HIST].map(t => n(`SELECT count(*) FROM ${t}`)).join();
     const t0 = total();
-    const del = await Promise.all([S2, S3, S4].map(s => call('DELETE', '/api/students/' + s, undefined, A)));
+    const del = await Promise.all([S2, S3, S4].map(delStudent));
     check('D3', del.every(r => r.status === 409 && /histórico/.test(r.body?.error || '')), 'alunos com presença, graduação ou avaliação: 409 com orientação de inativar');
     check('D4', snap(S2) === before.S2 && snap(S3) === before.S3 && snap(S4) === before.S4 && total() === t0, 'nada apagado: linhas idênticas nas 5 tabelas e totais iguais');
     check('D5', [S2, S3, S4].every(s => evs('student_deleted', ` AND target_id = ${lit(s)}`).length === 0), 'nenhum student_deleted nas recusas');

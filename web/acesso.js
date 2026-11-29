@@ -1,0 +1,516 @@
+/* TATAME — Experiência de acesso e primeiro acesso (redesign mobile-first).
+   Carregado depois de app.js. Usa os helpers e tokens de app.js ($, esc, api, belt, formObj, start, S, BELTS, cap).
+   Regras de segurança preservadas integralmente:
+   - Nenhum cadastro público irrestrito;
+   - Criação de academia via POST /api/setup apenas quando o servidor indica setup_needed = true (com setup_code);
+   - Ativação por convite do Portal via POST /api/portal/activate (redireciona para /aluno/);
+   - Recuperação de acesso da equipe via POST /api/reset;
+   - Login da equipe via POST /api/login. */
+'use strict';
+
+(function () {
+  const AX_IC = {
+    plus: '<path d="M12 5v14M5 12h14"/>',
+    ticket: '<path d="M4 8a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v2.2a1.8 1.8 0 0 0 0 3.6V16a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-2.2a1.8 1.8 0 0 0 0-3.6z"/><path d="M10 6v12"/>',
+    right: '<path d="m9 18 6-6-6-6"/>',
+    left: '<path d="m15 18-6-6 6-6"/>',
+    shield: '<path d="M12 3 5 6v6c0 5 3.4 8.3 7 9.5 3.6-1.2 7-4.5 7-9.5V6z"/><path d="m9.5 12.2 1.8 1.8 3.6-3.8"/>',
+    check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
+    alert: '<path d="M12 3 2 20h20zM12 10v4M12 17v.5"/>',
+    info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>',
+    users: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M18 14.5a6 6 0 0 1 3.5 5.5"/>',
+    medal: '<circle cx="12" cy="15" r="6"/><path d="M8.5 10 6 3h4l2 4 2-4h4l-2.5 7"/>',
+    calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
+    key: '<circle cx="8.5" cy="12" r="4.5"/><path d="M13 12h8M18 12v3M21 12v2"/>',
+    external: '<path d="M14 5h5v5M10 14 19 5M19 13v5a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h5"/>'
+  };
+  const axIco = (n, s = 18) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${AX_IC[n] || ''}</svg>`;
+
+  const AX = {
+    view: 'entry',       // 'entry' | 'setup' | 'create-info' | 'invite' | 'reset' | 'done'
+    inviteTab: 'portal', // 'portal' | 'staff'
+    notice: null,        // { kind: 'ok'|'info'|'warn'|'err', text }
+    done: null           // { title, text, ctaLabel, onCta }
+  };
+
+  function axShell(panelHtml, { heroTitle, heroLead, kicker } = {}) {
+    const acad = S.academy || 'Gestão de academias';
+    const title = heroTitle || 'Sua academia organizada <em>desde o primeiro treino.</em>';
+    const lead = heroLead || (S.setupNeeded ? 'Comece criando sua academia ou entre usando o convite enviado pela sua equipe.'
+      : 'Entre com a sua conta ou ative o convite enviado pela sua academia.');
+    const kick = kicker || (S.setupNeeded ? 'Primeiro acesso · Nova instalação' : acad);
+
+    $('#root').innerHTML = `<div class="ax-page"><div class="ax-shell">
+      <header class="ax-topbar">
+        <a class="ax-brand" href="#acesso" data-ax="home">
+          <span class="mark" aria-hidden="true">T</span>
+          <span class="ax-brand-text"><b>Tatame</b><span>${esc(S.academy || 'Gestão de academias')}</span></span>
+        </a>
+        <a class="ax-portal-link" href="/aluno/">Portal do Aluno ${axIco('external', 14)}</a>
+      </header>
+      <div class="ax-grid">
+        <section class="ax-hero" aria-label="Apresentação do Tatame">
+          <div class="ax-kicker"><span class="ax-kicker-dot" aria-hidden="true"></span>${esc(kick)}</div>
+          <h1>${title}</h1>
+          <p class="ax-lead">${lead}</p>
+          <div class="ax-pillars">
+            <div class="ax-pillar"><span class="ax-pillar-ic">${axIco('calendar', 18)}</span><div><b>Chamada, agenda e check-in</b><span>Controle diário das turmas e confirmação rápida de presença no tatame.</span></div></div>
+            <div class="ax-pillar"><span class="ax-pillar-ic">${axIco('medal', 18)}</span><div><b>Graduação e evolução técnica</b><span>Critérios claros por faixa, histórico imutável e acompanhamento individual.</span></div></div>
+            <div class="ax-pillar"><span class="ax-pillar-ic">${axIco('users', 18)}</span><div><b>Portal do aluno e CRM integrados</b><span>Comunicação com alunos, responsáveis e interessados sem planilhas soltas.</span></div></div>
+          </div>
+          <div class="ax-trust">${axIco('shield', 18)}<span>Dados isolados por academia · Acesso protegido por convite e permissão</span></div>
+        </section>
+        <section class="ax-panel" aria-live="polite">${panelHtml}</section>
+      </div>
+      <footer class="ax-foot">Tatame · Acesso controlado por academia. Não há cadastro público aberto.</footer>
+    </div></div>`;
+
+    bindAxCommon();
+  }
+
+  function pwInput(name, label, ac, { min = 8, hint = '', extra = '' } = {}) {
+    return `<label class="field"><span>${label}${hint ? `<small>${hint}</small>` : ''}</span>
+      <div class="ax-pw-wrap">
+        <input class="input" name="${name}" type="password" autocomplete="${ac}" minlength="${min}" required ${extra}>
+        <button type="button" class="ax-peek" data-ax-peek aria-label="Mostrar senha">Mostrar</button>
+      </div></label>`;
+  }
+
+  function alertHtml(id, kind, text) {
+    if (!text) return `<div class="ax-alert" id="${id}" role="alert"></div>`;
+    const ico = kind === 'ok' ? 'check' : kind === 'err' ? 'alert' : 'info';
+    return `<div class="ax-alert ${kind}" id="${id}" role="${kind === 'err' ? 'alert' : 'status'}">${axIco(ico, 17)}<span>${esc(text)}</span></div>`;
+  }
+
+  function setAlert(id, kind, text) {
+    const el = $('#' + id);
+    if (!el) return;
+    if (!text) { el.className = 'ax-alert'; el.innerHTML = ''; return; }
+    const ico = kind === 'ok' ? 'check' : kind === 'err' ? 'alert' : 'info';
+    el.className = `ax-alert ${kind}`;
+    el.setAttribute('role', kind === 'err' ? 'alert' : 'status');
+    el.innerHTML = `${axIco(ico, 17)}<span>${esc(text)}</span>`;
+  }
+
+  function bindPwRules(form, pwName, confirmName) {
+    const pw = form.elements[pwName], cf = confirmName ? form.elements[confirmName] : null;
+    const rLen = form.querySelector('[data-rule="len"]'), rMatch = form.querySelector('[data-rule="match"]');
+    const update = () => {
+      if (rLen && pw) rLen.classList.toggle('ok', pw.value.length >= 10);
+      if (rMatch && pw && cf) rMatch.classList.toggle('ok', pw.value.length >= 10 && pw.value === cf.value);
+    };
+    if (pw) pw.addEventListener('input', update);
+    if (cf) cf.addEventListener('input', update);
+    update();
+  }
+
+  function bindAxCommon() {
+    $$('[data-ax-peek]').forEach(btn => {
+      btn.onclick = () => {
+        const inp = btn.parentElement.querySelector('input');
+        const show = inp.type === 'password';
+        inp.type = show ? 'text' : 'password';
+        btn.textContent = show ? 'Ocultar' : 'Mostrar';
+        btn.setAttribute('aria-label', show ? 'Ocultar senha' : 'Mostrar senha');
+      };
+    });
+    $$('[data-ax]').forEach(el => {
+      el.onclick = e => {
+        e.preventDefault();
+        const act = el.dataset.ax;
+        if (act === 'home') return renderEntry();
+        if (act === 'path-create') return S.setupNeeded ? renderSetup() : renderCreateInfo();
+        if (act === 'path-invite') return renderInvite('portal');
+        if (act === 'invite-portal') return renderInvite('portal');
+        if (act === 'invite-staff') return renderInvite('staff');
+        if (act === 'reset') return renderResetView();
+      };
+    });
+  }
+
+  // ===================================================================
+  // 1. Entrada inicial: Dois caminhos claros + Login existente
+  // ===================================================================
+  function renderEntry(msg = '', kind = 'err') {
+    AX.view = 'entry';
+    const note = AX.notice; AX.notice = null;
+    const bannerText = msg || (note && note.text) || '';
+    const bannerKind = msg ? kind : (note ? note.kind : 'err');
+    const isSuccess = /Senha redefinida/i.test(bannerText);
+
+    // Instalação nova (setup_needed): criar a academia é o caminho principal. Instalação já configurada (produção): não existe
+    // criação de outra academia nem teste grátis (sem backend), então o caminho fica discreto e só explica; o destaque vai para
+    // o convite. Login e convite continuam iguais nos dois casos.
+    const fresh = !!S.setupNeeded;
+    const createPath = `
+        <button type="button" class="ax-path${fresh ? ' primary' : ''}" data-ax="path-create" id="ax-path-create">
+          <span class="ax-path-ic">${axIco(fresh ? 'plus' : 'info', 20)}</span>
+          <span class="ax-path-body">
+            <span class="ax-path-top"><b>${fresh ? 'Criar minha academia' : 'Outra academia?'}</b>${fresh ? '<span class="ax-badge good">Disponível agora</span>' : ''}</span>
+            <span>${fresh ? 'Configure sua academia e o primeiro acesso administrativo.' : `Este endereço atende só a ${esc(S.academy || 'academia configurada')}. Veja como funciona.`}</span>
+          </span>
+          <span class="ax-path-arr">${axIco('right', 18)}</span>
+        </button>`;
+    axShell(`
+      <div class="ax-paths" role="navigation" aria-label="Como começar no Tatame">
+        ${fresh ? createPath : ''}
+        <button type="button" class="ax-path${fresh ? '' : ' primary'}" data-ax="path-invite" id="ax-path-invite">
+          <span class="ax-path-ic">${axIco('ticket', 20)}</span>
+          <span class="ax-path-body">
+            <span class="ax-path-top"><b>Já tenho convite</b><span class="ax-badge">Primeiro acesso</span></span>
+            <span>Ative seu acesso com o código enviado pela sua academia.</span>
+          </span>
+          <span class="ax-path-arr">${axIco('right', 18)}</span>
+        </button>
+        ${fresh ? '' : createPath}
+      </div>
+
+      <div class="ax-divider">ou entre na sua conta</div>
+
+      ${alertHtml('auth-err', isSuccess ? 'ok' : bannerKind, bannerText)}
+
+      <form id="auth" class="stack ax-form" novalidate>
+        <label class="field"><span>E-mail</span>
+          <input class="input" name="email" type="email" autocomplete="email" inputmode="email" placeholder="voce@academia.com" required></label>
+        ${pwInput('password', 'Senha', 'current-password', { min: 8 })}
+        <button class="btn block ax-submit" type="submit">Entrar</button>
+      </form>
+
+      <div class="ax-sub-actions">
+        <button type="button" class="ax-link-btn" id="to-reset" data-ax="reset">${axIco('key', 15)} Tenho um código de recuperação</button>
+        <a class="ax-link-btn" href="/aluno/#/entrar">Sou aluno</a>
+      </div>
+    `);
+
+    $('#auth').onsubmit = async e => {
+      e.preventDefault();
+      const b = formObj(e.target);
+      setAlert('auth-err', 'err', '');
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(b.email).trim())) return setAlert('auth-err', 'err', 'Informe um e-mail válido.');
+      if (String(b.password).length < 8) return setAlert('auth-err', 'err', 'A senha precisa ter pelo menos 8 caracteres.');
+      const btn = e.target.querySelector('button[type=submit]');
+      btn.classList.add('loading'); btn.disabled = true;
+      try {
+        await api('POST', '/api/login', b);
+        await start();
+      } catch (ex) {
+        setAlert('auth-err', 'err', ex.message);
+      } finally {
+        btn.classList.remove('loading'); btn.disabled = false;
+      }
+    };
+  }
+
+  // ===================================================================
+  // 2. Caminho A — Criação da academia (quando setup_needed === true)
+  // ===================================================================
+  function renderSetup(msg = '') {
+    AX.view = 'setup';
+    axShell(`
+      <div class="ax-flow-head">
+        <button type="button" class="ax-back" data-ax="home">${axIco('left', 16)} Voltar</button>
+        <h2>Criar minha academia</h2>
+        <p>Configure o nome da academia e a conta do administrador responsável para iniciar o primeiro acesso.</p>
+      </div>
+
+      <div class="ax-steps" aria-label="Etapas do cadastro">
+        <div class="ax-step on"><i>1</i><span>Academia</span></div>
+        <div class="ax-step on"><i>2</i><span>Responsável</span></div>
+        <div class="ax-step"><i>3</i><span>Pronto</span></div>
+      </div>
+
+      ${alertHtml('auth-err', 'err', msg)}
+
+      <form id="auth" class="stack ax-form" novalidate>
+        <div class="ax-section stack">
+          <div class="ax-section-label"><em>1</em> Dados da academia</div>
+          ${S.setupCode ? `<label class="field"><span>Código de ativação <small>fornecido na implantação</small></span>
+            <input class="input ax-code" name="setup_code" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXXX-XXXXX-XXXXX-XXXXX-XXXXX-X" required autofocus></label>` : ''}
+          <label class="field"><span>Nome da academia</span>
+            <input class="input" name="academy_name" maxlength="80" placeholder="Ex.: Academia Tatame Central" required ${S.setupCode ? '' : 'autofocus'}></label>
+        </div>
+
+        <div class="ax-section stack">
+          <div class="ax-section-label"><em>2</em> Conta do responsável (administrador)</div>
+          <label class="field"><span>Seu nome completo</span>
+            <input class="input" name="name" autocomplete="name" maxlength="80" placeholder="Ex.: Prof. Carlos Silva" required></label>
+          <label class="field"><span>E-mail de acesso</span>
+            <input class="input" name="email" type="email" autocomplete="email" inputmode="email" placeholder="carlos@academia.com" required></label>
+          <label class="field"><span>Sua faixa <small>opcional</small></span>
+            <select class="input" name="belt"><option value="">Não informar agora</option>${BELTS.map(b => `<option value="${b}">${cap(b)}</option>`).join('')}</select></label>
+          <div>
+            ${pwInput('password', 'Crie uma senha', 'new-password', { min: 10, hint: 'mín. 10 caracteres' })}
+            <div class="ax-pw-rules"><span class="ax-pw-rule" data-rule="len">Pelo menos 10 caracteres</span></div>
+          </div>
+        </div>
+
+        <button class="btn block ax-submit" type="submit">Criar academia e entrar</button>
+      </form>
+    `, {
+      kicker: 'Caminho A · Primeiro acesso',
+      heroTitle: 'Configure sua academia <em>em poucos minutos.</em>',
+      heroLead: 'Você será o primeiro administrador e poderá cadastrar turmas, alunos, professores e convites do Portal.'
+    });
+
+    const form = $('#auth');
+    bindPwRules(form, 'password', null);
+    form.onsubmit = async e => {
+      e.preventDefault();
+      const b = formObj(e.target);
+      if (!b.belt) delete b.belt;
+      setAlert('auth-err', 'err', '');
+      if (S.setupCode && !String(b.setup_code || '').trim()) return setAlert('auth-err', 'err', 'Informe o código de ativação.');
+      if (String(b.academy_name || '').trim().length < 2) return setAlert('auth-err', 'err', 'Informe o nome da academia.');
+      if (String(b.name || '').trim().length < 2) return setAlert('auth-err', 'err', 'Informe seu nome.');
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(b.email || '').trim())) return setAlert('auth-err', 'err', 'Informe um e-mail válido.');
+      if (String(b.password || '').length < 10) return setAlert('auth-err', 'err', 'A senha precisa ter pelo menos 10 caracteres.');
+      const btn = e.target.querySelector('button[type=submit]');
+      btn.classList.add('loading'); btn.disabled = true;
+      try {
+        await api('POST', '/api/setup', b);
+        S.setupNeeded = false;
+        S.academy = String(b.academy_name).trim();
+        await start();
+      } catch (ex) {
+        setAlert('auth-err', 'err', ex.message);
+      } finally {
+        btn.classList.remove('loading'); btn.disabled = false;
+      }
+    };
+  }
+
+  // ===================================================================
+  // 2b. Caminho A quando esta instalação já tem academia ativa
+  // ===================================================================
+  function renderCreateInfo() {
+    AX.view = 'create-info';
+    axShell(`
+      <div class="ax-flow-head">
+        <button type="button" class="ax-back" data-ax="home">${axIco('left', 16)} Voltar</button>
+        <h2>Outra academia</h2>
+        <p>Esta instalação já pertence à academia <b>${esc(S.academy || 'configurada')}</b>.</p>
+      </div>
+
+      <div class="ax-alert info" role="status">${axIco('info', 17)}<span>Por segurança e isolamento de dados, cada instalação do Tatame atende uma única academia.</span></div>
+
+      <div class="ax-info-card">
+        <b>Como funciona</b>
+        <p>Não é possível criar outra academia por este endereço. Cada academia tem a sua própria instalação, preparada pela equipe do Tatame.</p>
+        <ul class="ax-checklist">
+          <li>${axIco('check', 15)}<span>Se você faz parte de <b>${esc(S.academy || 'uma academia')}</b>, entre com sua conta ou ative o convite que recebeu.</span></li>
+          <li>${axIco('check', 15)}<span>Quer o Tatame em outra academia? Fale com quem cuida desta instalação.</span></li>
+        </ul>
+      </div>
+
+      <div class="stack" style="margin-top:16px">
+        <button type="button" class="btn block ax-submit" data-ax="home">Entrar em ${esc(S.academy || 'minha conta')}</button>
+        <button type="button" class="btn ghost block ax-submit" data-ax="path-invite">Já tenho um convite</button>
+      </div>
+    `, {
+      kicker: 'Outra academia',
+      heroTitle: 'Isolamento total <em>por academia.</em>',
+      heroLead: 'Nenhum dado é misturado entre academias: cada uma tem a sua própria instalação.'
+    });
+  }
+
+  // ===================================================================
+  // 3. Caminho B — Já tenho convite (Portal do Aluno end-to-end + Equipe)
+  // ===================================================================
+  function renderInvite(tab = 'portal', msg = '') {
+    AX.view = 'invite';
+    AX.inviteTab = tab;
+    const isPortal = tab === 'portal';
+
+    axShell(`
+      <div class="ax-flow-head">
+        <button type="button" class="ax-back" data-ax="home">${axIco('left', 16)} Voltar</button>
+        <h2>Entrar com convite</h2>
+        <p>Escolha o tipo de convite que você recebeu da sua academia.</p>
+      </div>
+
+      <div class="ax-seg" role="tablist" aria-label="Tipo de convite">
+        <button type="button" role="tab" aria-selected="${isPortal}" class="${isPortal ? 'on' : ''}" data-ax="invite-portal">Aluno ou responsável</button>
+        <button type="button" role="tab" aria-selected="${!isPortal}" class="${!isPortal ? 'on' : ''}" data-ax="invite-staff">Professor / equipe</button>
+      </div>
+
+      ${isPortal ? `
+        ${alertHtml('inv-err', 'err', msg)}
+        <form id="ax-invite-form" class="stack ax-form" novalidate>
+          <label class="field"><span>E-mail cadastrado na academia</span>
+            <input class="input" name="email" type="email" autocomplete="username" inputmode="email" placeholder="seu@email.com" required autofocus></label>
+          <label class="field"><span>Código do convite <small>uso único · 72h</small></span>
+            <input class="input ax-code" name="code" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" maxlength="40" placeholder="XXXXX-XXXXX-XXXXX-XXXXX-XXXXX-X" required></label>
+          <div>
+            ${pwInput('password', 'Crie sua senha', 'new-password', { min: 10, hint: 'mín. 10 caracteres' })}
+          </div>
+          <div>
+            ${pwInput('password_confirm', 'Repita sua senha', 'new-password', { min: 10 })}
+            <div class="ax-pw-rules">
+              <span class="ax-pw-rule" data-rule="len">Pelo menos 10 caracteres</span>
+              <span class="ax-pw-rule" data-rule="match">As senhas conferem</span>
+            </div>
+          </div>
+          <button class="btn block ax-submit" type="submit">Validar convite e ativar acesso</button>
+        </form>
+        <p class="muted xs" style="margin:12px 0 0;line-height:1.5">Se o código estiver expirado ou já tiver sido usado, peça um novo convite à recepção ou ao professor. Cada novo código substitui o anterior.</p>
+      ` : `
+        <div class="ax-info-card">
+          <b>Acesso para professores e equipe</b>
+          <p>Atualmente, o cadastro de professores é feito pelo administrador ou por outro professor da academia, definindo seu e-mail e senha inicial — ainda não existe ativação de equipe por código de convite.</p>
+          <ul class="ax-checklist">
+            <li>${axIco('check', 15)}<span>Recebeu e-mail e senha inicial da academia? Use a tela de login e troque sua senha em <b>Ajustes</b>.</span></li>
+            <li>${axIco('check', 15)}<span>Recebeu um <b>código de recuperação</b> de 30 minutos? Use a recuperação de acesso abaixo.</span></li>
+          </ul>
+        </div>
+        <div class="stack" style="margin-top:16px">
+          <button type="button" class="btn block ax-submit" data-ax="home">Entrar com e-mail e senha</button>
+          <button type="button" class="btn ghost block ax-submit" data-ax="reset">Tenho um código de recuperação</button>
+        </div>
+      `}
+    `, {
+      kicker: 'Caminho B · Primeiro acesso por convite',
+      heroTitle: 'Ative seu acesso <em>com segurança.</em>',
+      heroLead: 'O convite conecta sua conta diretamente à academia correta, sem cadastro aberto.'
+    });
+
+    if (!isPortal) return;
+    const form = $('#ax-invite-form');
+    bindPwRules(form, 'password', 'password_confirm');
+    form.onsubmit = async e => {
+      e.preventDefault();
+      const b = formObj(e.target);
+      setAlert('inv-err', 'err', '');
+      const email = String(b.email || '').trim().toLowerCase();
+      const code = String(b.code || '').trim();
+      const password = String(b.password || '');
+      const confirm = String(b.password_confirm || '');
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return setAlert('inv-err', 'err', 'Informe o e-mail cadastrado na academia.');
+      if (!code) return setAlert('inv-err', 'err', 'Informe o código do convite.');
+      if (password.length < 10) return setAlert('inv-err', 'err', 'A senha precisa ter pelo menos 10 caracteres.');
+      if (password !== confirm) return setAlert('inv-err', 'err', 'As senhas não conferem.');
+
+      const btn = e.target.querySelector('button[type=submit]');
+      btn.classList.add('loading'); btn.disabled = true;
+      try {
+        const res = await fetch('/api/portal/activate', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'content-type': 'application/json', 'x-tatame': '1' },
+          body: JSON.stringify({ email, code, password, password_confirm: confirm })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          form.elements.password.value = '';
+          form.elements.password_confirm.value = '';
+          const msgErr = res.status === 400
+            ? (data.error || 'Convite inválido, expirado ou já utilizado. Peça um novo convite à academia.')
+            : res.status === 403
+              ? (data.error || 'O acesso ao portal não está disponível para esta conta. Fale com a academia.')
+              : (data.error || 'Não foi possível validar o convite. Tente novamente.');
+          setAlert('inv-err', 'err', msgErr);
+          return;
+        }
+        form.reset();
+        renderDone({
+          title: 'Acesso ativado!',
+          text: 'Seu convite foi validado e sua conta no Portal do Aluno está pronta. Clique abaixo para entrar na sua academia.',
+          ctaLabel: 'Abrir Portal do Aluno',
+          href: '/aluno/'
+        });
+      } catch {
+        setAlert('inv-err', 'err', 'Sem conexão com o servidor. Verifique sua internet e tente novamente.');
+      } finally {
+        btn.classList.remove('loading'); btn.disabled = false;
+      }
+    };
+  }
+
+  // ===================================================================
+  // 4. Confirmação e conclusão (estado de sucesso)
+  // ===================================================================
+  function renderDone({ title, text, ctaLabel, href }) {
+    AX.view = 'done';
+    axShell(`
+      <div class="ax-success">
+        <div class="ax-success-ic">${axIco('check', 26)}</div>
+        <h2>${esc(title)}</h2>
+        <p>${esc(text)}</p>
+        <a class="btn block ax-submit" href="${esc(href)}">${esc(ctaLabel)}</a>
+      </div>
+    `, {
+      kicker: 'Tudo pronto',
+      heroTitle: 'Bem-vindo ao <em>Tatame.</em>',
+      heroLead: 'Sua conta foi validada com segurança.'
+    });
+  }
+
+  // ===================================================================
+  // 5. Recuperação de senha da equipe (POST /api/reset)
+  // ===================================================================
+  function renderResetView(msg = '') {
+    AX.view = 'reset';
+    axShell(`
+      <div class="ax-flow-head">
+        <button type="button" class="ax-back" id="to-login" data-ax="home">${axIco('left', 16)} Voltar para o login</button>
+        <h2>Recuperar acesso</h2>
+        <p>Informe o e-mail da sua conta, o código de recuperação recebido (válido por 30 minutos) e crie uma nova senha.</p>
+      </div>
+
+      ${alertHtml('reset-err', 'err', msg)}
+
+      <form id="reset" class="stack ax-form" novalidate>
+        <label class="field"><span>E-mail da conta</span>
+          <input class="input" name="email" type="email" autocomplete="email" inputmode="email" required autofocus></label>
+        <label class="field"><span>Código de recuperação <small>uso único · 30 min</small></span>
+          <input class="input ax-code" name="code" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXXX-XXXXX-XXXXX-XXXXX-XXXXX-X" required></label>
+        <div>
+          ${pwInput('password', 'Nova senha', 'new-password', { min: 10, hint: 'mín. 10 caracteres' })}
+        </div>
+        <div>
+          ${pwInput('password_confirm', 'Repita a nova senha', 'new-password', { min: 10 })}
+          <div class="ax-pw-rules">
+            <span class="ax-pw-rule" data-rule="len">Pelo menos 10 caracteres</span>
+            <span class="ax-pw-rule" data-rule="match">As senhas conferem</span>
+          </div>
+        </div>
+        <button class="btn block ax-submit" type="submit">Redefinir senha</button>
+      </form>
+    `, {
+      kicker: 'Recuperação de acesso',
+      heroTitle: 'Volte ao tatame <em>com segurança.</em>',
+      heroLead: 'Ao redefinir a senha, todas as sessões anteriores desta conta são encerradas automaticamente.'
+    });
+
+    const form = $('#reset');
+    bindPwRules(form, 'password', 'password_confirm');
+    form.onsubmit = async e => {
+      e.preventDefault();
+      const b = formObj(e.target);
+      setAlert('reset-err', 'err', '');
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(b.email).trim())) return setAlert('reset-err', 'err', 'Informe um e-mail válido.');
+      if (!String(b.code).trim()) return setAlert('reset-err', 'err', 'Informe o código de recuperação.');
+      if (String(b.password).length < 10) return setAlert('reset-err', 'err', 'A senha precisa ter pelo menos 10 caracteres.');
+      if (b.password !== b.password_confirm) return setAlert('reset-err', 'err', 'As senhas não conferem.');
+      const btn = e.target.querySelector('button[type=submit]');
+      btn.classList.add('loading'); btn.disabled = true;
+      try {
+        await api('POST', '/api/reset', b);
+        renderEntry('Senha redefinida. Entre com a nova senha.', 'ok');
+      } catch (ex) {
+        setAlert('reset-err', 'err', ex.message);
+      } finally {
+        btn.classList.remove('loading'); btn.disabled = false;
+      }
+    };
+  }
+
+  // Sobrescreve os pontos de entrada de app.js mantendo compatibilidade total com init(), logout e 401.
+  window.renderLogin = function (msg = '', setup = false) {
+    S.setupNeeded = !!setup;
+    if (setup) return renderSetup(msg);
+    return renderEntry(msg, msg && /redefinida/i.test(msg) ? 'ok' : 'err');
+  };
+  window.renderReset = function (msg = '') {
+    return renderResetView(msg);
+  };
+})();

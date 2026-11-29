@@ -1,0 +1,58 @@
+/* Professor: "Minhas aulas hoje" e Modo Aula. Usa o UI Kit (.tk-card, .tk-table, .tk-badge, .tk-btn) e os tokens aprovados
+   (fundo #0A0A0B, grafite, vermelho #E5383B / #C8191F, Plus Jakarta Sans). Layout compacto; no celular a tabela vira linhas empilhadas. */
+.ma-home .section-title { margin-top: 0; }
+.ma-today .tk-table td { vertical-align: middle; }
+.ma-when { width: 76px; white-space: nowrap; }
+.ma-when b, .ma-time b { display: block; font-family: var(--display); font-size: 18px; font-weight: 800; letter-spacing: -.02em; line-height: 1.1; }
+.ma-what { min-width: 0; max-width: 0; width: 100%; }
+.ma-what b, .ma-what span { display: block; }
+.ma-st { white-space: nowrap; }
+.ma-st .tk-badge + .tk-badge { margin-left: 6px; }
+.ma-go { text-align: right; white-space: nowrap; }
+.ma-go .tk-btn { text-decoration: none; }
+.ma-empty { display: flex; flex-direction: column; gap: 4px; }
+
+.ma-head { margin-top: 10px; }
+.ma-head-main { display: flex; align-items: center; gap: 16px; }
+.ma-time { flex: none; }
+.ma-time b { font-size: 26px; }
+.ma-title { margin: 0; font-family: var(--display); font-size: 22px; font-weight: 800; letter-spacing: -.025em; line-height: 1.15; }
+.ma-head-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.ma-ext { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ma-slot { border-style: dashed; color: var(--muted); }
+.ma-rule { margin: 8px 0 0; }
+.ma-group { margin-top: 12px; }
+.ma-group .tk-card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.ma-none { margin: 4px 0 0; }
+.ma-table td { vertical-align: middle; }
+.ma-who { width: 44%; }
+.ma-stu { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.ma-stu .grow { display: flex; flex-direction: column; min-width: 0; }
+.ma-belt { flex: none; display: inline-flex; }
+
+@media (max-width: 640px) {
+  .ma-head-main { flex-wrap: wrap; gap: 10px; }
+  .ma-title { font-size: 19px; }
+  .ma-table, .ma-table tbody, .ma-today .tk-table, .ma-today .tk-table tbody { display: block; width: 100%; }
+  .ma-table tr, .ma-today .tk-table tr { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+  .ma-table tr:last-child, .ma-today .tk-table tr:last-child { border-bottom: 0; }
+  .ma-table td, .ma-today .tk-table td { display: block; padding: 0; border: 0; }
+  .ma-who { flex: 1 1 100%; width: auto; }
+  .ma-table .ma-act { flex: 1 1 100%; }
+  .ma-table .tk-actions { justify-content: flex-start; }
+  .ma-table .tk-actions .tk-btn { flex: 1 1 auto; }
+  .ma-what { max-width: none; width: auto; flex: 1 1 0; }
+  .ma-st { flex: 1 1 100%; white-space: normal; }
+  .ma-go { flex: 1 1 100%; text-align: left; }
+  .ma-go .tk-btn { width: 100%; justify-content: center; }
+}
+.ma-act { text-align: right; white-space: nowrap; }
+
+/* Celular: o ui-kit.css carrega depois, então as regras abaixo precisam de mais especificidade para tirar as divisórias internas da linha. */
+@media (max-width: 640px) {
+  .ma-table.tk-table td, .ma-today .tk-table.tk-table td { border: 0; padding: 0; }
+  .ma-table.tk-table tr, .ma-today .tk-table.tk-table tr { border-bottom: 1px solid var(--line); padding: 10px 12px; }
+  .ma-table.tk-table tr:last-child, .ma-today .tk-table.tk-table tr:last-child { border-bottom: 0; }
+  .ma-head-main .grow { flex: 1 1 calc(100% - 110px); min-width: 0; }
+  .ma-head-main > .tk-badge { margin-left: auto; }
+}

@@ -6,7 +6,8 @@ const require = createRequire(import.meta.url);
 // Navegador: TATAME_CHROME aponta para um Chrome/Chromium local (usa playwright-core); sem ele, usa o pacote playwright.
 const { chromium } = require(process.env.TATAME_CHROME ? 'playwright-core' : 'playwright');
 const launch = () => chromium.launch(process.env.TATAME_CHROME ? { executablePath: process.env.TATAME_CHROME } : {});
-const W = (await import('../web/_worker.js')).default;
+// Worker com a prévia de exclusão (P3-3): o local, ou o do backend de referência antes da integração (tests/worker_ref.mjs).
+const W = (await (await import('./worker_ref.mjs')).loadWorker()).W;
 const ROOT = fileURLToPath(new URL('..', import.meta.url)), WEB = path.join(ROOT, 'web'), SHOTS = path.join(os.tmpdir(), 'tatame-shots');
 fs.rmSync(SHOTS, { recursive: true, force: true }); fs.mkdirSync(SHOTS, { recursive: true });
 const DB = makeD1(); DB.load(path.join(ROOT, 'db/schema.sql')); DB.load(path.join(ROOT, 'db/seed_tecnicas.sql')); const SETUP = generateCode(); DB.raw.exec(buildSetupSql(SETUP));
@@ -23,7 +24,10 @@ const api = async (method, p, body) => {
 };
 
 const browser = await launch();
-const ctx = await browser.newContext({ viewport: { width: 400, height: 860 }, deviceScaleFactor: 2 });
+// Service worker bloqueado: as requisições feitas por ele não passam pelo ctx.route abaixo e iriam para o host
+// fictício tatame.test (falha intermitente na configuração inicial). O service worker é testado em tests/pwa_browser.mjs,
+// com servidor HTTP real.
+const ctx = await browser.newContext({ viewport: { width: 400, height: 860 }, deviceScaleFactor: 2, serviceWorkers: 'block' });
 const errors = [];
 await ctx.route('**/*', async route => {
   const req = route.request(), u = new URL(req.url());
@@ -37,7 +41,7 @@ await ctx.route('**/*', async route => {
 });
 const page = await ctx.newPage();
 page.on('pageerror', e => errors.push('pageerror: ' + e.message));
-page.on('console', m => { if (m.type() === 'error' && !/Content Security Policy|fonts|status of 40[019]/.test(m.text())) errors.push('console: ' + m.text()); });
+page.on('console', m => { if (m.type() === 'error' && !/Content Security Policy|fonts|status of 40[019]|Já existe uma chamada desta turma neste dia/.test(m.text())) errors.push('console: ' + m.text()); });
 const shot = n => page.screenshot({ path: `${SHOTS}/${n}.png`, fullPage: true });
 const clear = () => page.evaluate(() => document.querySelectorAll('.toast').forEach(t => t.remove()));
 const toastText = async () => (await page.locator('.toast').last().textContent({ timeout: 5000 })).trim();
@@ -62,7 +66,9 @@ await step('popular academia (grade, alunos, 12 semanas de aulas)', async () => 
   const wdToday = new Date(today + 'T12:00:00Z').getUTCDay();
   const classes = [];
   for (const [name, wd, st, en, level] of [['Fundamentos', 1, '19:00', '20:00', 'iniciante'], ['Avançada', 1, '20:00', '21:30', 'avancado'], ['Fundamentos', 3, '19:00', '20:00', 'iniciante'], ['Avançada', 3, '20:00', '21:30', 'avancado'], ['Todos os níveis', 5, '19:00', '20:30', 'todos'], ['Open mat', 6, '10:00', '12:00', 'todos'], ['Todos os níveis', wdToday, '07:00', '08:00', 'todos']])
-    classes.push(await api('POST', '/api/classes', { name, weekday: wd, start_time: st, end_time: en, level }));
+    // A grade fixa fica a 1, 3, 5 e 6 dias de HOJE (nunca hoje): a única aula do dia é a das 07:00, então "Fazer chamada" do Painel
+    // abre sempre ela, em qualquer dia da semana e horário (antes: numa segunda à noite abria a aula das 19:00 e o passo falhava).
+    classes.push(await api('POST', '/api/classes', { name, weekday: st === '07:00' ? wd : (wdToday + wd) % 7, start_time: st, end_time: en, level }));
   const people = [
     ['Ana Lima', 'branca', 4, 400, 120, '1997-04-10', 0.9], ['Bruno Costa', 'branca', 2, 150, 60, '2001-08-21', 0.8], ['Caio Mendes', 'branca', 0, 30, 30, '2003-01-02', 0.6],
     ['Daniela Rocha', 'azul', 3, 760, 190, '1995-11-30', 0.7], ['Eduardo Pires', 'azul', 1, 300, 200, '1992-06-15', 0.5], ['Fernanda Alves', 'roxa', 2, 500, 140, '1990-02-03', 0.85],
@@ -113,10 +119,12 @@ await step('chamada da aula de hoje', async () => {
   await clear(); await page.click('[data-act=lesson-save]'); assert.match(await toastText(), /Chamada salva/);
   await page.waitForSelector('text=3 presentes');
   // a mesma turma no mesmo dia não duplica
-  await page.click('.nav a[data-tab=aulas]'); await page.click('text=Nova chamada');
-  await page.selectOption('#ls-class', { index: 1 });
-  const opt = await page.$eval('#ls-class', s => s.options[s.selectedIndex].text);
-  if (/07:00/.test(opt)) { await page.click(`#att-list .att >> nth=0`); await clear(); await page.click('[data-act=lesson-save]'); assert.match(await toastText(), /Já existe uma chamada/); }
+  await page.click('.nav a[data-tab=aulas]'); await page.click('[data-act=aulas-tab][data-id=chamadas]'); await page.click('text=Nova chamada');
+  // A turma de hoje é a única das 07:00 (a grade fixa nunca cai hoje): seleciona por ela, não pela posição na lista.
+  const v07 = await page.$$eval('#ls-class option', os => os.filter(o => / 07:00 /.test(o.text)).map(o => o.value));
+  assert.equal(v07.length, 1, 'uma única turma das 07:00 (a de hoje)');
+  await page.selectOption('#ls-class', v07[0]);
+  await page.click(`#att-list .att >> nth=0`); await clear(); await page.click('[data-act=lesson-save]'); assert.match(await toastText(), /Já existe uma chamada/);
   await page.click('[data-act=lesson-close]');
   // D6: chamada feita sem presentes (marcador roll_called) — a caixa só aparece enquanto ninguém está marcado
   await page.click('text=Nova chamada'); await page.waitForSelector('#lesson-screen');
@@ -131,6 +139,8 @@ await step('ficha do aluno e avaliação de técnicas', async () => {
   await page.click('.nav a[data-tab=alunos]');
   await page.fill('#stu-q', 'bruno');
   await page.click('#stu-list >> text=Bruno Costa');
+  await page.waitForSelector('.f360');   // a ficha abre na Visão 360°
+  await page.click('.tabs [data-id=graduacao]');
   await page.waitForSelector('text=Próxima graduação');
   assert.match(await page.textContent('#main'), /3º grau/);
   await shot('04-aluno-graduacao');
@@ -156,6 +166,8 @@ await step('graduação: grau antes do critério exige confirmação; faixa com 
   // Ana: apta para azul
   await page.click('.nav a[data-tab=painel]');
   await page.click('#main >> text=Ana Lima');
+  await page.waitForSelector('.f360');   // a ficha abre na Visão 360°; os critérios ficam na aba Graduação
+  await page.click('[data-act=detail-tab][data-id=graduacao]');
   await page.waitForSelector('.card .tag.good');
   await shot('07-ana-apta');
   await page.click('[data-act=promote][data-kind=faixa]');
@@ -174,11 +186,11 @@ await step('horários, técnicas e ajustes', async () => {
   await page.fill('#cls [name=end_time]', '18:50'); await page.selectOption('#cls [name=level]', 'kids');
   await clear(); await page.click('#cls button:not([type=button])'); assert.match(await toastText(), /Horário salvo/);
   await shot('09-horarios');
-  await page.click('.nav a[data-tab=tecnicas]'); await page.waitForSelector('text=Currículo branca');
+  await page.click('.nav button.nav-more'); await page.click('#more-menu a[href="#tecnicas"]'); await page.waitForSelector('text=Currículo branca');
   await shot('10-tecnicas');
   await page.click('[data-act=tech-edit]:not([data-id])'); await page.fill('#tf [name=name]', 'Raspagem de balão'); await page.selectOption('#tf [name=category]', 'Raspagens');
   await clear(); await page.click('#tf button:not([type=button])'); assert.match(await toastText(), /Técnica salva/);
-  await page.click('.nav a[data-tab=ajustes]'); await page.waitForSelector('table.rules');
+  await page.click('.nav button.nav-more'); await page.click('#more-menu a[href="#ajustes"]'); await page.waitForSelector('table.rules');
   await page.fill('[name="branca.degree_months"]', '2');
   await clear(); await page.click('#rules button'); assert.match(await toastText(), /Critérios salvos/);
   await page.click('[data-act=staff-edit]:not([data-id])');
@@ -195,7 +207,9 @@ await step('aluno: excluir só sem histórico; com histórico, inativar sem perd
   const novo = (await api('POST', '/api/students', { name: 'Cadastro Engano', start_date: today })).student.id;
   await open(novo);
   assert.equal(await page.locator('[data-act=student-inactivate]').count(), 0, 'sem histórico: sem Inativar');
-  await page.click('[data-act=student-delete]'); await clear(); await page.click('#sheet [data-x=ok]');
+  // P3-3: prévia e nome redigitado (o fluxo completo está em tests/e2e_student_delete.mjs)
+  await page.click('[data-act=student-delete]'); await page.waitForSelector('#del-form');
+  await page.fill('#del-form [name=confirm_name]', 'Cadastro Engano'); await clear(); await page.click('#del-ok');
   assert.match(await toastText(), /Aluno excluído/);
   await page.waitForFunction(() => location.hash === '#alunos');   // a tela volta à lista depois de atualizar os dados
   assert.ok(!rowOf(novo) && DB.raw.prepare("SELECT count(*) n FROM audit_log WHERE event = 'student_deleted' AND target_id = ?").get(novo).n === 1, 'excluído no banco, com student_deleted');
@@ -220,8 +234,9 @@ await step('aluno: excluir só sem histórico; com histórico, inativar sem perd
   const corr = (await api('POST', '/api/students', { name: 'Corrida Tela', start_date: today })).student.id;
   await open(corr);
   DB.raw.prepare('INSERT INTO attendance (lesson_id, student_id) VALUES ((SELECT id FROM lessons LIMIT 1), ?)').run(corr);
-  await page.click('[data-act=student-delete]'); await page.click('#sheet [data-x=ok]');
-  await page.waitForSelector('#sheet:has-text("Exclusão não permitida")'); await clear(); await page.click('#sheet [data-x=ok]');
+  await page.click('[data-act=student-delete]'); await page.waitForSelector('#sheet:has-text("Exclusão não permitida")');   // a prévia já vê a presença
+  assert.match(await page.textContent('#del-blockers'), /Presenças registradas/);
+  await clear(); await page.click('#sheet [data-x=inactivate]');
   assert.match(await toastText(), /inativado/);
   assert.ok(rowOf(corr).status === 'inativo' && DB.raw.prepare('SELECT count(*) n FROM attendance WHERE student_id = ?').get(corr).n === 1, '409 na tela: nada apagado, aluno inativado');
   await shot('12-aluno-inativo');
@@ -239,16 +254,17 @@ await step('professor sem permissão de admin e logout', async () => {
   const dev = cks.find(c => c.name.startsWith('tatame_dev_'));
   assert.ok(dev && dev.path === '/api/login' && dev.httpOnly && dev.secure && dev.sameSite === 'Strict' && dev.expires * 1000 > Date.now() + 89 * 864e5, 'cookie de aparelho conhecido no navegador');
   assert.ok(!(await ctx.cookies('https://tatame.test/api/state')).some(c => c.name.startsWith('tatame_dev_')), 'cookie de aparelho não vai para outras rotas');
-  await page.click('.nav a[data-tab=ajustes]'); await page.waitForSelector('text=só o administrador edita');
+  await page.click('.nav button.nav-more'); await page.click('#more-menu a[href="#ajustes"]'); await page.waitForSelector('text=só o administrador edita');
   assert.equal(await page.locator('#acad').count(), 0);
-  assert.ok(await page.locator('[name="branca.degree_months"]').isDisabled());
+  assert.equal(await page.locator('#rules-ro table.rules-ro').count(), 1, 'professor vê tabela limpa de consulta de critérios');
+  assert.equal(await page.locator('#rules-ro input').count(), 0, 'sem inputs desabilitados nos critérios');
   assert.equal(await page.locator('a[href="/api/export/alunos.csv"]').count(), 0, 'professor não vê exportar CSV');
-  // técnicas: só consulta
-  await page.click('.nav a[data-tab=tecnicas]'); await page.waitForSelector('text=Currículo branca');
+  // técnicas: só consulta (folha própria, sem formulário travado)
+  await page.click('.nav button.nav-more'); await page.click('#more-menu a[href="#tecnicas"]'); await page.waitForSelector('text=Currículo branca');
   assert.equal(await page.locator('text=Nova técnica').count(), 0, 'professor não vê Nova técnica');
-  await page.click('.tlib >> nth=0'); await page.waitForSelector('#tf');
-  assert.ok(await page.locator('#tf [name=name]').isDisabled(), 'campos da técnica travados');
-  assert.equal(await page.locator('#tf button:not([type=button])').count(), 0, 'sem botão salvar');
+  await page.click('.tlib >> nth=0'); await page.waitForSelector('#tech-view');
+  assert.equal(await page.locator('#tf').count(), 0, 'professor não abre formulário de edição da técnica');
+  assert.equal(await page.locator('#tech-view input, #tech-view select, #tech-view textarea').count(), 0, 'consulta sem inputs travados');
   await page.click('[data-act=close-sheet]');
   // horário: sem excluir; aluno: datas de graduação travadas; mas o dia a dia continua
   await page.click('.nav a[data-tab=aulas]'); await page.click('[data-act=aulas-tab][data-id=horarios]'); await page.click('.cls >> nth=0'); await page.waitForSelector('#cls');
@@ -286,6 +302,118 @@ await step('recuperação de senha por código', async () => {
   await page.waitForSelector('#reset-err:has-text("já foi utilizado")');
   await page.click('#to-login'); await page.fill('[name=email]', 'rafael@exemplo.com'); await page.fill('[name=password]', 'rafael-nova-2026'); await page.click('button[type=submit]');
   await page.waitForSelector('#main h1:has-text("Academia Exemplo BJJ")');
+});
+
+await step('professor: Equipe sem e-mails e sem edição; cadastra professor, sem opção de administrador', async () => {
+  await page.click('.nav button.nav-more'); await page.click('#more-menu a[href="#ajustes"]'); await page.waitForSelector('#staff-ro');
+  const txt = await page.textContent('#staff-ro');
+  assert.ok(!/@/.test(txt), 'lista da equipe sem e-mails para o professor');
+  assert.equal(await page.locator('[data-act=staff-edit][data-id]').count(), 0, 'professor não abre a edição de ninguém');
+  await page.click('[data-act=staff-edit]:not([data-id])'); await page.waitForSelector('#sf');
+  assert.equal(await page.locator('#sf select[name=role]').count(), 0, 'sem escolha de função (nada de administrador)');
+  assert.equal(await page.locator('#sf [name=active]').count(), 0);
+  assert.match(await page.textContent('#sf'), /mín\. 10/);
+  await page.fill('#sf [name=name]', 'Zuleica Professora'); await page.fill('#sf [name=email]', 'zuleica@exemplo.com'); await page.fill('#sf [name=password]', 'zuleica-2026');
+  await clear(); await page.click('#sf button'); assert.match(await toastText(), /Acesso salvo/);
+  const z = DB.raw.prepare("SELECT id, role FROM staff WHERE email = 'zuleica@exemplo.com'").get(), rafa = DB.raw.prepare("SELECT id FROM staff WHERE email = 'rafael@exemplo.com'").get().id;
+  const ev = DB.raw.prepare("SELECT actor_id, detail FROM audit_log WHERE event = 'staff_created' AND target_id = ?").get(z.id);
+  assert.equal(z.role, 'professor'); assert.equal(ev.actor_id, rafa); assert.equal(ev.detail, '{"papel":"professor","ator_papel":"professor"}');
+  await page.waitForSelector('#staff-ro :text("Zuleica Professora")');
+  assert.ok(!/@/.test(await page.textContent('#staff-ro')));
+  await shot('11b-equipe-professor');
+});
+
+await step('agenda: semana, programar aula, conflito de professor, chamada e correção', async () => {
+  await page.setViewportSize({ width: 390, height: 860 });
+  await page.click('.nav a[data-tab=aulas]'); await page.click('[data-act=aulas-tab][data-id=agenda]'); await page.waitForSelector('.ag-strip');
+  assert.equal(await page.textContent('.top h1'), 'Agenda');
+  await page.click('[data-act=ag-view][data-v=semana]'); await page.waitForSelector('.ag-item');
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'agenda: sem rolagem horizontal no celular');
+  await shot('13-agenda-celular-semana');
+  // navegação entre semanas: o intervalo muda e "Hoje" volta
+  const range0 = await page.textContent('.ag-range b');
+  await page.click('[data-act=ag-nav][data-n="1"]'); await page.waitForFunction(r => document.querySelector('.ag-range b').textContent !== r, range0);
+  await page.click('[data-act=ag-nav][data-n="-1"]'); await page.waitForFunction(r => document.querySelector('.ag-range b').textContent === r, range0);
+  // programar uma aula futura: aparece na agenda; o mesmo professor sobreposto é recusado com o motivo
+  const staff = await page.$$eval('#main', () => S.staff.filter(s => s.active).map(s => s.id));
+  const open = async () => { await page.click('.top [data-act=ag-new]'); await page.waitForSelector('#ag-form'); };
+  await open(); await page.fill('#ag-form [name=title]', 'Aulão de teste'); await page.fill('#ag-form [name=date]', ago(-2)); await page.fill('#ag-form [name=start]', '14:00');
+  await page.selectOption('#ag-form [name=instr]', staff[0]); await clear(); await page.click('#ag-form .btn');
+  assert.match(await toastText(), /Aula programada/); await page.waitForSelector('.ag-item:has-text("Aulão de teste")');
+  await open(); await page.fill('#ag-form [name=title]', 'Sobreposta'); await page.fill('#ag-form [name=date]', ago(-2)); await page.fill('#ag-form [name=start]', '14:30');
+  await page.selectOption('#ag-form [name=instr]', staff[0]); await page.click('#ag-form .btn'); await page.waitForSelector('#ag-err:has-text("já tem aula")');
+  await shot('14-agenda-conflito'); await page.click('[data-act=close-sheet]');
+  // detalhe da aula programada e remoção
+  await page.click('.ag-item:has-text("Aulão de teste")'); await page.waitForSelector('.ag-detail:has-text("Programada")'); await shot('15-agenda-detalhe');
+  await page.click('[data-act=ag-remove]'); await clear(); await page.click('[data-x=ok]'); assert.match(await toastText(), /Aula removida/);
+  await page.waitForFunction(() => !document.body.textContent.includes('Aulão de teste'));
+  // chamada pela agenda: aula de hoje sem chamada → Realizada → correção
+  await open(); await page.fill('#ag-form [name=title]', 'Treino de teste'); await page.fill('#ag-form [name=date]', ago(0)); await page.fill('#ag-form [name=start]', '05:00');
+  await page.click('#ag-form .btn'); await page.waitForSelector('.ag-item:has-text("Treino de teste")');
+  await page.click('.ag-item:has-text("Treino de teste")'); await page.click('[data-act=ag-roll]'); await page.waitForSelector('#lesson-screen');
+  await page.click('.att >> nth=0'); await clear(); await page.click('[data-act=lesson-save]'); assert.match(await toastText(), /Chamada salva/);
+  await page.waitForSelector('.ag-item[data-k=done]:has-text("Treino de teste")');
+  await page.click('.ag-item:has-text("Treino de teste")'); await page.waitForSelector('[data-act=ag-roll]:has-text("Corrigir chamada")'); await page.click('[data-act=ag-roll]'); await page.waitForSelector('#lesson-screen');
+  await page.click('.att >> nth=1'); await clear(); await page.click('[data-act=lesson-save]'); assert.match(await toastText(), /Chamada salva/);
+  await page.waitForSelector('.ag-item[data-k=done]:has-text("2 presentes")');
+  // dia: faixa de dias e lista; desktop com a semana em colunas
+  await page.click('[data-act=ag-today]'); await page.click('.ag-day.is-today'); await page.waitForSelector('.ag-dayhead'); await shot('16-agenda-celular-dia');
+  await page.setViewportSize({ width: 1280, height: 900 }); await page.click('[data-act=ag-view][data-v=semana]'); await page.waitForSelector('.ag-week .ag-item'); await shot('17-agenda-desktop');
+  assert.ok(await page.evaluate(() => getComputedStyle(document.querySelector('.ag-week')).display === 'grid'), 'agenda: semana em colunas no desktop');
+});
+
+await step('agenda: duplicar, aviso de conflito, filtros e teclado', async () => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.click('.nav a[data-tab=aulas]'); await page.click('[data-act=aulas-tab][data-id=agenda]'); await page.waitForSelector('.ag-strip');
+  await page.click('[data-act=ag-today]'); await page.click('[data-act=ag-view][data-v=semana]');
+  const staff = await page.$$eval('#main', () => S.staff.filter(s => s.active).map(s => s.id));
+  const open = async () => { await page.click('.top [data-act=ag-new]'); await page.waitForSelector('#ag-form'); };
+  await open(); await page.fill('#ag-form [name=title]', 'Modelo dup'); await page.fill('#ag-form [name=date]', ago(-3)); await page.fill('#ag-form [name=start]', '10:00');
+  await page.selectOption('#ag-form [name=instr]', staff[0]); await page.click('#ag-form .btn'); await page.waitForSelector('.ag-item:has-text("Modelo dup")');
+  // aviso antecipado, sem enviar: mesmo professor, horário sobreposto
+  await open(); await page.fill('#ag-form [name=date]', ago(-3)); await page.fill('#ag-form [name=start]', '10:30'); await page.selectOption('#ag-form [name=instr]', staff[0]);
+  await page.waitForSelector('#ag-pre:not([hidden]):has-text("já tem")'); await page.click('[data-act=close-sheet]');
+  // duplicar: cai 7 dias depois e não copia presença
+  await page.click('.ag-item:has-text("Modelo dup")'); await page.click('[data-act=ag-dup]'); await page.waitForSelector('#ag-form');
+  assert.equal(await page.inputValue('#ag-form [name=title]'), 'Modelo dup'); assert.equal(await page.inputValue('#ag-form [name=date]'), ago(-10));
+  await clear(); await page.click('#ag-form .btn'); assert.match(await toastText(), /Aula duplicada/);
+  // filtro por professor (quando há mais de um na semana), navegação por teclado e ausência do botão de cancelar
+  await page.waitForSelector('.ag-item'); await page.click('[data-act=ag-today]'); await page.waitForSelector('.ag-item'); await page.waitForTimeout(400);
+  if (await page.$('[data-ag-filter=fprof]')) { await page.selectOption('[data-ag-filter=fprof]', { index: 1 }); await page.waitForSelector('[data-act=ag-clear-filter]'); await page.click('[data-act=ag-clear-filter]'); }
+  await page.click('[data-act=ag-today]'); const r0 = await page.textContent('.ag-range b'); await page.click('.ag-range'); await page.keyboard.press('ArrowRight');
+  await page.waitForFunction(r => document.querySelector('.ag-range b').textContent !== r, r0); await page.keyboard.press('t');
+  await page.waitForFunction(r => document.querySelector('.ag-range b').textContent === r, r0);
+  await page.click('.ag-item >> nth=0'); assert.equal(await page.$('[data-act=ag-cancel]'), null, 'cancelar fica oculto até a migração'); await page.click('[data-act=close-sheet]');
+  await shot('18-agenda-desktop-filtros');
+  await page.setViewportSize({ width: 390, height: 860 }); await page.click('[data-act=ag-view][data-v=dia]'); await page.click('.ag-day.is-today'); await shot('19-agenda-celular-hoje');
+  await open(); await page.fill('#ag-form [name=start]', '10:30'); await page.selectOption('#ag-form [name=instr]', staff[0]); await page.fill('#ag-form [name=date]', ago(-3)); await page.waitForSelector('#ag-pre:not([hidden])'); await shot('20-agenda-form-celular');
+  await page.setViewportSize({ width: 1280, height: 900 }); await shot('21-agenda-form-desktop'); await page.click('[data-act=close-sheet]');
+});
+
+await step('agenda: cancelar, reposição e restaurar (banco com a migração 004)', async () => {
+  await page.setViewportSize({ width: 390, height: 860 });
+  await page.reload(); await page.waitForSelector('.nav a[data-tab=aulas], .tabbar a[data-tab=aulas]'); await page.click('[data-tab=aulas]:visible');
+  await page.click('[data-act=aulas-tab][data-id=agenda]'); await page.waitForSelector('.ag-strip');
+  const open = async () => { await page.click('.top [data-act=ag-new]'); await page.waitForSelector('#ag-form'); };
+  await open(); await page.fill('#ag-form [name=title]', 'Para cancelar'); await page.fill('#ag-form [name=date]', ago(-4)); await page.fill('#ag-form [name=start]', '11:00');
+  await page.click('#ag-form .btn'); await page.waitForSelector('.ag-item:has-text("Para cancelar")');
+  await page.click('.ag-item:has-text("Para cancelar")'); await page.waitForSelector('[data-act=ag-cancel]');
+  assert.equal(await page.$('[data-act=ag-holiday]'), null, 'professor não vê "marcar feriado"');
+  await page.click('[data-act=ag-cancel]'); await page.waitForSelector('#ag-cancel-form');
+  await page.click('#ag-cancel-form .btn'); await page.waitForSelector('#ag-cerr:has-text("motivo")');
+  await page.fill('#ag-cancel-form [name=reason]', 'Professor em campeonato'); await shot('22-agenda-cancelar-form'); await clear(); await page.click('#ag-cancel-form .btn');
+  assert.match(await toastText(), /Aula cancelada/); await page.waitForSelector('.ag-item[data-k=cancelled]:has-text("Para cancelar")'); await shot('23-agenda-cancelada');
+  assert.equal(DB.raw.prepare("SELECT count(*) n FROM lessons WHERE title = 'Para cancelar'").get().n, 1, 'a aula cancelada continua gravada');
+  await page.click('.ag-item[data-k=cancelled]'); await page.waitForSelector('[data-act=ag-makeup]'); await page.click('[data-act=ag-makeup]'); await page.waitForSelector('#ag-makeup-form');
+  await page.fill('#ag-makeup-form [name=date]', ago(-6)); await clear(); await page.click('#ag-makeup-form .btn'); assert.match(await toastText(), /Reposição marcada/);
+  await page.waitForSelector('.ag-item:has-text("Reposição: ")');
+  // a agenda foi para o dia da reposição: volta ao dia da aula cancelada (mesma semana, ou a semana vizinha)
+  const dayBtn = `[data-act=ag-day][data-d="${ago(-4)}"]`;
+  for (let i = 0; i < 2 && !(await page.$(dayBtn)); i++) await page.click('[data-act=ag-nav][data-n="-1"]');
+  await page.click(dayBtn);
+  await page.click('.ag-item[data-k=cancelled]'); await page.waitForSelector('[data-act=ag-restore]:has-text("Restaurar")'); await page.click('[data-act=ag-restore]'); await clear(); await page.click('[data-x=ok]');
+  assert.match(await toastText(), /Aula restaurada/); await page.waitForFunction(() => !document.querySelector('.ag-item[data-k=cancelled]'));
+  assert.ok(DB.raw.prepare("SELECT count(*) n FROM audit_log WHERE event IN ('lesson_cancelled','lesson_restored')").get().n === 2, 'eventos de cancelamento e restauração na auditoria');
 });
 
 await step('desktop', async () => {

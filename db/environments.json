@@ -8,7 +8,7 @@
     "kind": "remote",
     "database_name": "tatame-staging",
     "database_id": "463bb48d-d3a8-4805-b188-8071b5d9079a",
-    "app_url": "PENDENTE",
+    "app_url": "https://tatame-staging.pages.dev",
     "descricao": "Ensaios de migração com dados ANONIMIZADOS. Aceita import apenas de backup anonimizado."
   },
   "restore-test": {
@@ -25,5 +25,13 @@
     "protected": true,
     "app_url": "https://tatame-2rx.pages.dev",
     "descricao": "Produção. Exige --confirm-production=<nome exato> e terminal interativo; nunca é destino de import/restore-test."
+  },
+  "preview": {
+    "kind": "remote",
+    "database_name": "tatame-preview",
+    "database_id": "PENDENTE",
+    "disposable": true,
+    "app_url": "https://preview.tatame.com.br",
+    "descricao": "PREVIEW: ambiente permanente para ver as entregas no celular. Banco próprio, só dados FICTÍCIOS criados no próprio app; nunca recebe backup (nem anonimizado), nunca é a produção. PENDENTE até o banco ser criado (o wrapper recusa tudo enquanto isso)."
   }
 }

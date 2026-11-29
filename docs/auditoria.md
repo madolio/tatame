@@ -45,7 +45,7 @@ Eventos novos (6.4-C, `staff_id` nulo):
 |---|---|---|
 | `setup_completed` | staff (o primeiro administrador, que é também o ator) | `papel` |
 | `logout` | staff (a conta da sessão) | — |
-| `staff_created` | staff | `papel` (`admin` = criação de administrador) |
+| `staff_created` | staff | `papel` (`admin` = criação de administrador), `ator_papel` (papel de quem cadastrou, conferido no mesmo comando do `INSERT`; professor só cadastra professor). Eventos anteriores não têm `ator_papel` |
 | `staff_role_changed` | staff | `de`, `para` |
 | `staff_deactivated` / `staff_reactivated` | staff | `sessoes_encerradas`, `codigos_de_recuperacao_invalidados` / — |
 | `staff_updated` | staff | `campos` (só nomes: `name`, `belt`) |
@@ -53,7 +53,7 @@ Eventos novos (6.4-C, `staff_id` nulo):
 | `student_updated` | student | `campos` (só os nomes dos campos alterados, nunca os valores) |
 | `student_status_changed` | student | `de`, `para` (desativação, trancamento, reativação) |
 | `student_graduation_corrected` | student | `antes`, `depois` (datas de faixa/grau e aulas anteriores ao sistema) |
-| `student_deleted` | student | `presencas`, `graduacoes`, `avaliacoes`: sempre 0 desde a 6.4-D (só aluno sem histórico pode ser excluído; a mesma condição do `DELETE` garante os zeros) |
+| `student_deleted` | student | `presencas`, `graduacoes`, `avaliacoes` (sempre 0), mais contagens reais calculadas dentro da transação (Política A+): `checkins`, `interacoes`, `tarefas_abertas`, `tarefas_concluidas`, `portal_vinculos`, `portal_contas`, `portal_sessoes`, `portal_convites`, `indicacoes`, `professores` |
 | `promotion_created` | promotion | `aluno`, `tipo`, `de_faixa`, `de_graus`, `para_faixa`, `para_graus`, `data`, `criterios_cumpridos` |
 | `promotion_undone` | promotion | `aluno`, `tipo`, de/para da graduação desfeita |
 | `lesson_created` | lesson | `turma`, `data`, `alunos`, `tecnicas`, `chamada` |
@@ -66,6 +66,99 @@ Eventos novos (6.4-C, `staff_id` nulo):
 
 Eventos sem mudança real não são gravados (salvar uma turma, técnica, critério ou ajuste sem alterar nada; PUT de equipe
 igual ao estado atual).
+
+Portal do Aluno (P2, migração 005). `staff_id`, `actor_id` e alvo ficam **nulos** (essas colunas são da equipe); a conta do
+portal vai em `detail.conta` (UUID). Nunca há e-mail, nome, código de convite, senha ou token. Leituras do portal não são
+registradas; só ativação, login, senha, sessões e negações.
+
+| Evento | Resultado | `detail` |
+|---|---|---|
+| `portal_activated` | ok | `conta`, `tipo` (`student`/`guardian`), `recuperacao` (convite reemitido numa conta já ativada), `rede` |
+| `portal_activation_failed` | limit | `limites` (`par`, `rede`, `convite` = convite revogado na 5ª tentativa errada), `rede`, `conta` (se havia convite pendente) |
+| `portal_login_ok` | ok | `conta`, `rede` |
+| `portal_login_failed` | limit | `limites` (`par`, `rede`, `conta`), `rede`, `conta_existe` |
+| `portal_password_changed` | ok | `conta`, `sessoes_encerradas`, `convites_invalidados` |
+| `portal_password_change_failed` | limit | `conta`, `tentativas`, `janela_min` |
+| `portal_sessions_revoked` | ok | `conta`, `por` (`propria_conta`) |
+| `portal_access_denied` | denied | `conta`, `etapa` (`ativacao`/`login`), `motivo` (`conta_inativa`, `sem_vinculo`, `aluno_inativo`, `idade_desconhecida`, `politica_etaria_pendente`) |
+
+Como os `*_failed`, `portal_access_denied` só acontece depois de a pessoa provar o convite ou a senha (não dá para encher a
+tabela sem credencial). Com credencial, desde a P10 grava no máximo um evento por (conta, etapa, motivo) a cada 15 minutos.
+
+Administração do portal pela equipe (P3). Aqui `actor_id` é quem da equipe agiu (`staff_id` nulo, como os eventos novos) e o
+alvo é o aluno, exceto na desativação de conta, que pode valer para vários alunos (alvo nulo). Nunca o código do convite (só o
+hash fica em `portal_invites`), e-mail ou nome.
+
+| Evento | Alvo | `detail` |
+|---|---|---|
+| `portal_invite_created` | student | `conta`, `aluno`, `convite` (id), `tipo`, `motivo` (`primeiro_acesso`/`recuperacao`), `anterior_revogado` |
+| `portal_link_created` | student | `conta`, `aluno`, `vinculo`, `relacao` (`self`/`guardian`), `conta_nova` |
+| `portal_link_revoked` | student | `conta`, `aluno`, `vinculo`, `relacao`, `sessoes_encerradas`, `convites_invalidados` (verdadeiros quando era o último vínculo) |
+| `portal_account_revoked` | — | `conta`, `tipo`, `vinculos_revogados`, `sessoes_encerradas`, `convites_invalidados` |
+
+Negações (`action_denied`, motivo `autoria_ou_prazo`): `portal_link_revoke` e `portal_account_revoke` (professor tentando
+revogar o que outra pessoa criou, ou o que ele criou há 7 dias ou mais).
+
+### CRM: interessados (CRM-02, migração 007 provisória)
+
+O interessado não é um tipo de alvo do `audit_log`: o `CHECK` de `target_type` (migração 003) é fechado e só se amplia
+reconstruindo a tabela. Por isso (decisão D1) os eventos do CRM têm **alvo nulo** e o UUID do interessado vai em `lead`,
+validado como UUID pelo catálogo. Nunca entram nome, telefone, e-mail, contato ou texto livre.
+
+| Evento | Alvo | `detail` |
+|---|---|---|
+| `crm_lead_created` | — | `lead`, `origem` (lista fechada), `duplicatas` (quantas possíveis duplicatas foram apontadas, até 100) |
+| `crm_lead_updated` | — | `lead`, `campos` (só os NOMES dos campos alterados, de uma lista fechada; nunca os valores) |
+| `crm_lead_archived` | — | `lead`, `arquivado` (`true` ao arquivar, `false` ao restaurar) |
+| `crm_lead_deleted` | — | `lead`, `interacoes`, `tarefas` (quantas foram apagadas junto) |
+
+Negação (`action_denied`, motivo `requer_admin`): `crm_lead_delete` (professor tentando excluir um interessado).
+
+CRM-04 (funil, perda e interações). Mesmas regras: alvo nulo, só ids e listas fechadas. O texto da interação e o detalhe
+da perda nunca entram.
+
+| Evento | Alvo | `detail` |
+|---|---|---|
+| `crm_lead_stage_moved` | — | `lead`, `de` e `para` (ids das etapas), `reaberto` (`true` quando saiu de Perdido) |
+| `crm_lead_lost` | — | `lead`, `motivo` (lista fechada), `etapa` (id da etapa de onde saiu) |
+| `crm_interaction_created` | — | `lead`, `interacao`, `tipo` (lista fechada, sem `sistema`), `aula` (se aponta para uma aula) |
+| `crm_interaction_updated` | — | `lead`, `interacao`, `campos` (só os nomes: `kind`, `body`, `occurred_at`, `lesson_id`) |
+| `crm_interaction_deleted` | — | `lead`, `interacao`, `tipo` |
+
+Negação (`action_denied`, motivo `autoria_ou_prazo`): `crm_interaction_update` e `crm_interaction_delete`. Ocorre quando o
+professor tenta mexer numa interação de outra pessoa ou registrada há 7 dias ou mais.
+
+CRM-05 (tarefas). Alvo nulo, só ids e marcadores. O título e a descrição da tarefa nunca entram.
+
+| Evento | Alvo | `detail` |
+|---|---|---|
+| `crm_task_created` | — | `tarefa`, `lead` **ou** `aluno` (a ficha), `responsavel`, `horario` (se tem horário) |
+| `crm_task_updated` | — | `tarefa`, `campos` (só os nomes: `title`, `notes`, `due_date`, `due_time`, `assignee_id`) |
+| `crm_task_done` | — | `tarefa`, `concluida` (`true` ao concluir, `false` ao reabrir) |
+| `crm_task_deleted` | — | `tarefa`, `concluida` (se estava concluída) |
+
+Negação (`action_denied`, motivo `autoria_ou_prazo`): `crm_task_update` e `crm_task_delete` (tarefa de outra pessoa ou criada
+há 7 dias ou mais) e `crm_task_done` (concluir sem ser responsável nem autor; reabrir sem ter concluído ou depois de 7 dias).
+
+CRM-06 (conversão). Alvo nulo, só ids e marcadores; nenhum dado pessoal. No modo novo, o `student_created` do aluno entra no
+mesmo batch (alvo: o aluno), com a mesma condição.
+
+| Evento | Alvo | `detail` |
+|---|---|---|
+| `crm_lead_converted` | — | `lead`, `aluno`, `modo` (`novo` ou `vincular`), `etapa` (id da etapa de onde saiu), `perdido` (se estava perdido) |
+
+CRM-07 (retenção). Contato com aluno: `crm_interaction_created`, `crm_interaction_updated` e `crm_interaction_deleted` levam `aluno`
+(no lugar de `lead`); o criado leva também `resultado` (domínio fechado) e `tarefa` (id), e a tarefa de retorno gera
+`crm_task_created` no mesmo batch. Reativação: `student_status_changed` (alvo: o aluno, `de` e `para`). Limite de risco:
+`settings_updated` com alvo `settings`/`risk_days` e `de`/`para` (números de 7 a 60); professor recebe `action_denied`
+(`settings_update`). Nenhum texto do contato entra.
+
+CRM-08 (relatórios). Ver não grava nada. Professor tentando ver ou exportar: `action_denied` (`crm_reports` ou
+`crm_reports_export`).
+
+| Evento | Alvo | `detail` |
+|---|---|---|
+| `crm_report_exported` | `export` / `crm_relatorio.csv` | `linhas`, `todo_periodo` e `filtros` (lista fechada: `responsavel`, `etapa`, `situacao`; nunca nomes ou ids escolhidos) |
 
 ## O que nunca é registrado
 
@@ -146,17 +239,55 @@ Nada é apagado automaticamente: a tabela cresce sem limite até haver uma polí
 A sugestão de **24 meses** (auditoria da Etapa 6.4) é uma hipótese, **não** uma decisão aprovada. Quando aprovada, a
 remoção deve ser uma operação explícita e registrada (e alinhada à retenção dos backups), não um efeito colateral.
 
-## Exclusão de aluno (V12, Etapa 6.4-D)
+## Exclusão de aluno (V12, Etapa 6.4-D e Política A+ P3-3)
 
-- **Exclusão definitiva:** só administrador, e só de aluno **sem histórico**: nenhuma linha em `attendance`, `promotions`,
-  `skills` ou `skill_history` (inclui o "visto em aula" que sobra quando uma aula é excluída). É o caso de um cadastro feito
-  por engano. Com histórico: **409** e nada é apagado; o caminho é **inativar** (situação "inativo"), que preserva tudo.
-- **Atomicidade:** a condição "existe e não tem histórico" vale **dentro** do batch: o `student_deleted` (primeiro comando) e
-  o `DELETE` (último) levam a mesma condição, e o número de linhas apagadas decide a resposta (200, 404 ou 409). Histórico
-  gravado em paralelo (uma chamada ao mesmo tempo) ou duas exclusões simultâneas: nunca há exclusão parcial nem evento sem
-  exclusão. Testado com atrasos aleatórios (`tests/student_delete.mjs`).
-- **A interface** mostra "Excluir" só quando a ficha não tem histórico e, com histórico, "Inativar" com a explicação; um 409
-  vindo do servidor (histórico surgido depois de abrir a ficha) oferece inativar. "Inativar" envia o cadastro completo lido
-  do servidor, porque o `PUT` de aluno trata campo ausente como vazio. A API é a autoridade; os botões só orientam.
-- **Limites desta etapa:** as cascatas (`ON DELETE CASCADE`) continuam no schema; um `DELETE` direto por SQL ainda apagaria o
-  histórico (sem trigger nem migração 004 por decisão; revisitar junto com a eliminação de dados da LGPD, ainda não feita).
+- **Exclusão definitiva:** só administrador, e só de aluno **sem histórico oficial**: nenhuma linha em `attendance`, `promotions`,
+  `skills`, `skill_history`, `grad_enrollments`, `grad_records`, `grad_evaluations`, `stock_movements`, `crm_leads.student_id`
+  ou `checkin_requests` com `status = 'confirmed'` (mesmo sem presença atual). Com histórico: **409** e nada é apagado; o caminho é
+  **inativar** (situação "inativo"), que preserva tudo.
+- **Prévia (`GET /api/students/:id/delete-preview`):** consulta administrativa que valida a autorização (`admin`, **403** com
+  `action_denied` para professor) **antes** de verificar a existência do aluno (**404** só para administrador), impedindo
+  enumeração de IDs. Informa `allowed`, `blockers`, contagens dos registros auxiliares que serão removidos, contas do Portal
+  afetadas (sem dados pessoais) e um `preview_token` assinado (`v2`, validade de 10 minutos, HMAC-SHA256 derivado via
+  HKDF-SHA256 do `pass_hash` do administrador com separação de domínio, vinculando criptograficamente ator, `student_id`,
+  timestamp de emissão, contagens do snapshot e `stateHash`).
+- **Token obrigatório no `DELETE /api/students/:id`:** a ausência de `preview_token` é recusada com **400** (`preview_required`),
+  sem fallback para exclusão direta. Token malformado, adulterado, de outro aluno ou de outro administrador retorna **400**
+  (`preview_invalid`); token expirado retorna **409** (`preview_expired`); mudança de estado desde a prévia retorna **409**
+  (`preview_stale`). Em todos os casos, exige-se nova prévia e nenhuma alteração é feita no banco.
+- **Limpeza explícita e atomicidade:** tudo ocorre em um único `db.batch` (revalidando administrador ativo e ausência de bloqueios
+  dentro da transação, sem depender de `ON DELETE CASCADE`): grava `student_deleted` com as contagens reais calculadas no banco,
+  remove `checkin_requests`, `crm_interactions`, `crm_tasks`, `student_instructors`, zera `crm_leads.referred_student_id`, exclui
+  fisicamente contas do Portal órfãs (sem outro vínculo ativo) junto com suas sessões e convites (preservando integralmente contas
+  de responsável com outros alunos ativos), remove `portal_links` e, por último, exclui o registro em `students`. Testado em
+  `tests/student_delete.mjs`.
+
+EST-01 (produtos e estoque, migração 009). Alvo nulo; ids, campos e quantidades; nunca nome de produto, observação ou dado do
+aluno. Entradas, saídas e entregas comuns ficam na própria `stock_movements` (imutável), sem evento duplicado. Negações:
+`action_denied` com `stock_admin` (catálogo) ou `stock_adjust` (ajuste e correção).
+
+| Evento | `detail` |
+|---|---|
+| `stock_category_created` / `stock_category_updated` | `categoria`; `campos` (`name`, `active`) |
+| `stock_product_created` / `stock_product_updated` | `produto`, `variacoes`, `categoria`; `campos` (`name`, `description`, `category_id`, `active`) |
+| `stock_variant_created` / `stock_variant_updated` | `produto`, `variacao`, `saldo_inicial`; `campos` (`name`, `size`, `color`, `sku`, `min_qty`, `active`) |
+| `stock_adjusted` | `movimento`, `variacao`, `motivo` (`ajuste_entrada`, `ajuste_saida`, `correcao`), `quantidade`, `corrige` |
+
+GRD-01 (graduação por modalidade, migração 010). Configuração com alvo nulo; trajetória, promoção, correção, observações e
+avaliações com o aluno como alvo. Ids, campos alterados, número de etapas, salto e resultado; nunca nome de aluno, faixa,
+sistema ou critério, observação, justificativa ou comentário. Registros de graduação e avaliações ficam nas próprias tabelas
+(imutáveis). Negações: `action_denied` com `grad_admin` (configuração), `grad_correct` (correção) ou `grad_evaluation_annul`
+(anular avaliação realizada).
+
+| Evento | `detail` |
+|---|---|
+| `grad_system_created` / `grad_system_updated` | `sistema`, `faixas`, `criterios`; `campos` (`modality`, `name`, `description`, `active`) |
+| `grad_level_created` / `grad_level_updated` / `grad_level_deleted` | `sistema`, `faixa`; `campos` (`name`, `degrees`, `color`, `color2`, `active`) |
+| `grad_levels_reordered` | `sistema`, `faixas` |
+| `grad_criterion_created` / `grad_criterion_updated` | `sistema`, `criterio`; `campos` (`name`, `description`, `active`) |
+| `grad_enrolled` | `sistema`, `trajetoria`, `registro` |
+| `grad_promoted` | `sistema`, `trajetoria`, `registro`, `etapas`, `salto` |
+| `grad_corrected` | `sistema`, `trajetoria`, `registro`, `corrige` |
+| `grad_notes_updated` | `sistema`, `trajetoria` |
+| `grad_evaluation_saved` | `sistema`, `avaliacao`, `situacao` (`agendada`, `realizada`), `resultado`, `criterios` |
+| `grad_evaluation_cancelled` | `sistema`, `avaliacao`, `de` (`agendada` = cancelada, `realizada` = anulada) |

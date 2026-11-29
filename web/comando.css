@@ -1,0 +1,59 @@
+/* Centro de comando do Painel e Ficha 360° do aluno. Só usa os tokens do design system (app.css): fundo obsidiana, superfícies
+   grafite, bordas discretas, vermelho Tatame #E5383B / #C8191F, Plus Jakarta Sans, layout compacto. */
+.cc { margin: 0 0 16px; }
+.cc-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+.cc-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.cc-card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 14px 16px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.cc-card:hover { border-color: var(--line-2); }
+.cc-k { color: var(--muted); font-size: 12px; font-weight: 600; letter-spacing: .01em; }
+.cc-big { margin: 6px 0 0; font-family: var(--display); font-size: 26px; line-height: 1.1; font-weight: 800; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
+.cc-big small { font-family: var(--font); font-size: 12.5px; font-weight: 600; color: var(--muted); letter-spacing: 0; margin-left: 4px; }
+.cc-card p { margin: 2px 0 0; }
+.cc-link { margin-top: auto; padding-top: 10px; font-size: 12.5px; font-weight: 700; color: var(--accent-fg); text-decoration: none; }
+.cc-link:hover { text-decoration: underline; }
+.cc-warn { color: var(--warn); } .cc-bad { color: var(--bad); } .cc-good { color: var(--good); }
+.cc-list { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.cc-list li { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 13px; }
+.cc-list li > b { flex: none; max-width: 55%; }
+.cc-list .grow { display: flex; flex-direction: column; min-width: 0; }
+.cc-list .tag { margin-left: auto; flex: none; }
+
+/* Ficha 360° */
+.f360 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.f360 .card { margin: 0; min-width: 0; }
+.f360-id, .f360-wide { grid-column: 1 / -1; }
+.f360-kv { display: grid; grid-template-columns: repeat(auto-fit, minmax(112px, 1fr)); gap: 10px; }
+.f360-kv > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.f360-kv b { font-size: 16px; font-weight: 800; letter-spacing: -.02em; }
+.f360-kv b.small { font-size: 13.5px; font-weight: 700; letter-spacing: 0; }
+.f360-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.f360-h { margin-bottom: 4px; font-weight: 600; }
+.avatar.lg { width: 46px; height: 46px; font-size: 16px; }
+
+@media (max-width: 900px) { .cc-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .cc-grid .cc-card:last-child { grid-column: 1 / -1; } }
+@media (max-width: 640px) {
+  .cc-grid { grid-template-columns: minmax(0, 1fr); }
+  .cc-grid .cc-card:last-child { grid-column: auto; }
+  .cc-actions .btn { flex: 1 1 auto; justify-content: center; }
+  .f360 { grid-template-columns: minmax(0, 1fr); }
+  .f360-two { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+}
+
+/* Celular: os três atalhos cabem numa linha; "Emitir" some e fica "convite" */
+@media (max-width: 640px) {
+  .cc-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .cc-actions .btn { min-width: 0; padding-left: 8px; padding-right: 8px; white-space: nowrap; gap: 6px; }
+  .cc-lg { display: none; }
+  .cc-actions [data-act=cc-invite] { text-transform: capitalize; }
+}
+@media (max-width: 420px) {
+  .cc-actions { gap: 6px; }
+  .cc-actions .btn { padding-left: 6px; padding-right: 6px; gap: 4px; font-size: 12px; }
+}
+.f360-kv b.small.ellipsis { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Reformulação visual: lista "nome + descrição" (ex.: check-ins para validar) em duas linhas, cada uma com reticências — antes a
+   descrição da aula quebrava em 2–3 linhas ao lado do nome. Listas com .grow/.tag continuam em linha. */
+.cc-list li:has(> b + span.muted:last-child) { flex-direction: column; align-items: flex-start; gap: 1px; }
+.cc-list li:has(> b + span.muted:last-child) > b { max-width: 100%; }
+.cc-list li:has(> b + span.muted:last-child) > span.muted { display: block; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

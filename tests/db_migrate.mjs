@@ -35,7 +35,7 @@ try {
   // ---------- local: banco vazio ----------
   const empty = join(tmp, 'vazio.db');
   let h = await runLocal('migrate', '--env', 'local', '--sqlite', empty);
-  ok(h.code === 0 && applied(empty).join() === migrationFiles().join(), 'banco vazio: aplica e registra 000 a 003');
+  ok(h.code === 0 && applied(empty).join() === migrationFiles().join(), 'banco vazio: aplica e registra 000 a 011');
   ok(q(empty, "PRAGMA table_info('lessons')").some(c => c.name === 'roll_called') && q(empty, 'SELECT count(*) n FROM rules')[0].n > 0, 'banco vazio migrado tem o schema final e os dados-semente');
   h = await runLocal('migrate', '--env', 'local', '--sqlite', empty);
   ok(h.code === 0 && /nenhuma migração pendente/.test(h.out.join('\n')) && applied(empty).length === migrationFiles().length, 'segunda execução: nada pendente, nada reaplicado');
@@ -46,7 +46,7 @@ try {
   ok(h.code === 3 && /baseline-register/.test(h.err.join('\n')) && !q(prod, "SELECT name FROM sqlite_schema WHERE name='d1_migrations'").length, 'banco com dados e sem linha de base: recusa e não cria nada');
   register(prod, '000_base.sql');
   h = await runLocal('migrate', '--env', 'local', '--sqlite', prod);
-  ok(h.code === 0 && applied(prod).join() === migrationFiles().join(), 'base registrada: aplica só 001 a 003');
+  ok(h.code === 0 && applied(prod).join() === migrationFiles().join(), 'base registrada: aplica só 001 a 011');
   ok(q(prod, "SELECT roll_called r FROM lessons ORDER BY id").map(r => r.r).join() === '1,', 'backfill da 002 preservado (aula com presença = 1, sem presença = NULL)');
   ok(q(prod, 'SELECT count(*) n FROM students')[0].n === 1 && q(prod, 'SELECT count(*) n FROM attendance')[0].n === 1, 'dados preservados');
 
@@ -76,9 +76,9 @@ try {
 
   // ---------- reversões ainda funcionam a partir de db/rollbacks/ ----------
   const rb = make('rb', ...migrationFiles().map(sqlOf));
-  { const db = new DatabaseSync(rb); db.exec(readFileSync(ROOT + 'db/rollbacks/003_auditoria_e_ultimo_admin.down.sql', 'utf8')); db.exec(readFileSync(ROOT + 'db/rollbacks/002_marcador_de_chamada.down.sql', 'utf8')); db.exec(readFileSync(ROOT + 'db/rollbacks/001_recuperacao_senha.down.sql', 'utf8')); db.close(); }
+  { const db = new DatabaseSync(rb); db.exec(readFileSync(ROOT + 'db/rollbacks/016_convites_acesso.down.sql', 'utf8')); db.exec(readFileSync(ROOT + 'db/rollbacks/015_comunicacao_automacoes.down.sql', 'utf8')); db.exec(readFileSync(ROOT + 'db/rollbacks/014_financeiro.down.sql', 'utf8')); db.exec(readFileSync(ROOT + 'db/rollbacks/013_eventos_campeonatos.down.sql', 'utf8')); db.exec(readFileSync(ROOT + 'db/rollbacks/012_turmas_matriculas.down.sql', 'utf8')); db.exec(readFileSync(ROOT + 'db/rollbacks/011_avisos.down.sql', 'utf8')); db.exec(readFileSync(ROOT + 'db/rollbacks/010_graduacao.down.sql', 'utf8')); db.exec(readFileSync(ROOT + 'db/rollbacks/009_estoque.down.sql', 'utf8')); db.exec(readFileSync(ROOT + 'db/rollbacks/008_crm.down.sql', 'utf8')); db.exec(readFileSync(ROOT + 'db/rollbacks/007_checkin_solicitacoes.down.sql', 'utf8')); db.exec(readFileSync(ROOT + 'db/rollbacks/006_diario_de_aulas.down.sql', 'utf8')); db.exec(readFileSync(ROOT + 'db/rollbacks/005_portal_aluno.down.sql', 'utf8')); db.exec(readFileSync(ROOT + 'db/rollbacks/004_agenda_cancelamento.down.sql', 'utf8')); db.exec(readFileSync(ROOT + 'db/rollbacks/003_auditoria_e_ultimo_admin.down.sql', 'utf8')); db.exec(readFileSync(ROOT + 'db/rollbacks/002_marcador_de_chamada.down.sql', 'utf8')); db.exec(readFileSync(ROOT + 'db/rollbacks/001_recuperacao_senha.down.sql', 'utf8')); db.close(); }
   h = await runLocal('baseline', '--env', 'local', '--sqlite', rb);
-  ok(/veredito: identica/.test(h.out.join('\n')), 'aplicar os rollbacks 003, 002 e 001 volta exatamente ao schema de 000_base (17f1fbd)');
+  ok(/veredito: identica/.test(h.out.join('\n')), 'aplicar os rollbacks 015 a 001, em ordem decrescente, volta exatamente ao schema de 000_base (17f1fbd)');
 
   // ---------- remoto simulado ----------
   const ID = '11111111-1111-4111-8111-111111111111';
