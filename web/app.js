@@ -869,7 +869,7 @@ VIEWS.ajustes = () => {
     <div class="section-title"><h2>Minha conta</h2></div>
     <form id="pw" class="card form-grid" novalidate><label class="field"><span>Senha atual</span><input class="input" type="password" name="current" autocomplete="current-password"></label>
       <label class="field"><span>Nova senha</span><input class="input" type="password" name="password" autocomplete="new-password" minlength="10"></label><button class="btn ghost full">Trocar senha</button></form>
-    <div class="row">${adm ? `<a class="btn ghost grow" href="/api/export/alunos.csv" download>${I('download', 16)} Exportar alunos (CSV)</a>` : ''}<button class="btn ghost grow" data-act="logout">${I('logout', 16)} Sair</button></div>`,
+    <div class="row" style="flex-wrap:wrap">${adm ? `<a class="btn ghost grow" href="/api/export/alunos.csv" download>${I('download', 16)} Exportar alunos (CSV)</a>` : ''}<button class="btn ghost grow" data-act="logout">${I('logout', 16)} Sair</button></div>`,
     after() {
       if (adm) {
         $('#acad').onsubmit = async e => { e.preventDefault(); const r = await busy(e.target.querySelector('button'), () => api('PUT', '/api/settings', formObj(e.target)), 'Nome salvo.'); if (r) { await refresh(); render(); } };

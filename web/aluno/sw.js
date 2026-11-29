@@ -12,7 +12,7 @@
 // 2: portal.css mudou com o Diário de Aulas; a tela offline precisa do CSS novo.
 // 3: preparação do check-in: tela offline confere a volta pelo portal, faixa de conexão, abertura direta (?abrir=),
 //    manifest com atalho de check-in e launch_handler (pwa-aluno.js, pwa-aluno.css, offline.html e manifest mudaram).
-const VERSION = 'tatame-aluno-9';   // 9: reformulação visual saas-ui-skills (portal.css, pwa-aluno.css) e integração do módulo Evolução/Diário/Eventos; 8: portal.css (Rotina da Semana, estados de check-in, Plus Jakarta Sans); 7: tela offline guardada sem redirecionamento (o Pages responde 308 a /aluno/offline.html); 6: atualização garantida (sw.js sem cache, demais arquivos revalidados, updateViaCache 'none'); 5: redesign da tela de entrada e ativação por convite (portal.css e portal.js)
+const VERSION = 'tatame-aluno-10';   // 10: revisão global de ícones e seletores CSS (portal.css, aluno/checkin.css); 9: reformulação visual saas-ui-skills (portal.css, pwa-aluno.css) e integração do módulo Evolução/Diário/Eventos; 8: portal.css (Rotina da Semana, estados de check-in, Plus Jakarta Sans); 7: tela offline guardada sem redirecionamento (o Pages responde 308 a /aluno/offline.html); 6: atualização garantida (sw.js sem cache, demais arquivos revalidados, updateViaCache 'none'); 5: redesign da tela de entrada e ativação por convite (portal.css e portal.js)
 const SHELL = ['/aluno/offline.html', '/aluno/portal.css', '/aluno/pwa-aluno.css', '/aluno/pwa-aluno.js', '/aluno/manifest.webmanifest',
   '/aluno/icons/icon-192.png', '/aluno/icons/apple-touch-icon.png'];
 

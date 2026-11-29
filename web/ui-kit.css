@@ -210,6 +210,7 @@
 .tk-btn:active:not(:disabled) { transform: translateY(.5px) scale(.99); }
 .tk-btn:focus-visible { outline: none; box-shadow: var(--tk-ring); }
 .tk-btn:disabled { opacity: .5; cursor: not-allowed; }
+.tk-btn svg, .tk-badge svg { flex: none; }
 .tk-btn.sm { height: 30px; padding: 0 10px; font-size: 12px; border-radius: var(--tk-r-sm); }
 .tk-btn.lg { height: 42px; padding: 0 18px; font-size: 14px; }
 .tk-btn.icon { width: 34px; height: 34px; padding: 0; }

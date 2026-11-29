@@ -184,14 +184,14 @@
   color: var(--accent-fg);
 }
 
-.ax-pillar b {
+.ax-pillar > div > b {
   display: block;
   font-size: 14px;
   font-weight: 600;
   color: var(--text);
 }
 
-.ax-pillar span {
+.ax-pillar > div > span {
   display: block;
   font-size: 13px;
   color: var(--muted);
@@ -327,9 +327,18 @@
 }
 
 .ax-path-arr {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   color: var(--muted);
   flex: none;
   transition: transform .15s, color .15s;
+}
+
+.ax-portal-link svg,
+.ax-back svg,
+.ax-link-btn svg {
+  flex: none;
 }
 
 /* Divisor editorial */

@@ -36,8 +36,8 @@
   border-radius: var(--r); border: 1px solid var(--line-2);
 }
 .ci-status > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.ci-status b { font-size: 14.5px; font-weight: 800; letter-spacing: -.015em; }
-.ci-status span { font-size: 13px; color: var(--text-2); line-height: 1.45; }
+.ci-status > div > b { font-size: 14.5px; font-weight: 800; letter-spacing: -.015em; }
+.ci-status > div > span { font-size: 13px; color: var(--text-2); line-height: 1.45; }
 .ci-status svg { flex: none; width: 24px; height: 24px; padding: 4px; border-radius: 50%; }
 
 /* Presença oficial confirmada: borda sólida verde + check sólido */
@@ -86,8 +86,8 @@
   border: 1px solid var(--good-line); animation: ciIn .32s var(--ease);
 }
 .ci-flash > div { display: flex; flex-direction: column; min-width: 0; }
-.ci-flash b { font-size: 14.5px; font-weight: 800; color: var(--good-fg); }
-.ci-flash span { font-size: 13px; color: var(--text-2); }
+.ci-flash > div > b { font-size: 14.5px; font-weight: 800; color: var(--good-fg); }
+.ci-flash > div > span { font-size: 13px; color: var(--text-2); }
 .ci-burst {
   flex: none; display: grid; place-items: center; width: 36px; height: 36px;
   border-radius: 50%; background: var(--good); color: #052016; animation: ciPop .4s var(--ease);

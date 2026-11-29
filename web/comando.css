@@ -42,9 +42,13 @@
 /* Celular: os três atalhos cabem numa linha; "Emitir" some e fica "convite" */
 @media (max-width: 640px) {
   .cc-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
-  .cc-actions .btn { padding-left: 8px; padding-right: 8px; white-space: nowrap; gap: 6px; }
+  .cc-actions .btn { min-width: 0; padding-left: 8px; padding-right: 8px; white-space: nowrap; gap: 6px; }
   .cc-lg { display: none; }
   .cc-actions [data-act=cc-invite] { text-transform: capitalize; }
+}
+@media (max-width: 420px) {
+  .cc-actions { gap: 6px; }
+  .cc-actions .btn { padding-left: 6px; padding-right: 6px; gap: 4px; font-size: 12px; }
 }
 .f360-kv b.small.ellipsis { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 

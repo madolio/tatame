@@ -154,6 +154,7 @@ a { color: var(--red-fg); }
 .btn:active:not([disabled]) { transform: translateY(.5px) scale(.99); }
 .btn:focus-visible { outline: none; box-shadow: var(--ring); }
 .btn[disabled] { opacity: .55; cursor: not-allowed; }
+.btn svg, .pill svg { flex: none; }
 .btn.ghost { background: var(--surface-2); border: 1px solid var(--line-2); color: var(--text); font-weight: 600; }
 .btn.ghost:hover:not([disabled]) { background: var(--surface-3); border-color: var(--line-hover); }
 .btn.sm { height: 36px; padding: 0 13px; font-size: 13px; width: auto; }
@@ -367,6 +368,7 @@ main.view { padding: 16px 14px 28px; max-width: 820px; margin: 0 auto; min-width
   position: sticky; top: calc(57px + env(safe-area-inset-top)); z-index: 3;
 }
 .icon-btn {
+  display: inline-flex; align-items: center; justify-content: center;
   flex: none; width: 40px; height: 40px; border-radius: var(--r);
   border: 1px solid var(--line-2); background: var(--surface-2); color: var(--text);
   font-size: 22px; line-height: 1; cursor: pointer;
