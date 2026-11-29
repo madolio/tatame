@@ -188,26 +188,38 @@
         <p class="hint rt-note">Check-in é um aviso de que você chegou. A presença só vale oficialmente depois que o professor confirma.</p>
       </section>`;
   }
-  // Espaço reservado para o módulo de Evolução/Graduação e Eventos (construído à parte). Contrato: o módulo define
-  // window.TatamePortalSlots = { evolucao: async c => html }; sem ele (ou com erro), o espaço fica vazio e oculto.
-  async function evolutionSlot(c) {
+  // Espaço reservado para o módulo de Evolução/Graduação e Eventos: prioriza override em TatamePortalSlots.evolucao
+  // e, por padrão, injeta o cartão compacto window.TatameAlunoEvolucao.renderSummaryCard usando EXCLUSIVAMENTE presenças oficiais.
+  async function evolutionSlot(c, homeData) {
     const f = window.TatamePortalSlots && typeof window.TatamePortalSlots.evolucao === 'function' ? window.TatamePortalSlots.evolucao : null;
     let html = '';
-    if (f) { try { html = await f(c) || ''; } catch (e) { if (e && e.status === 401) throw e; html = ''; } }
+    if (f) {
+      try { html = await f(c) || ''; } catch (e) { if (e && e.status === 401) throw e; html = ''; }
+    } else if (homeData && window.TatameAlunoEvolucao && typeof window.TatameAlunoEvolucao.renderSummaryCard === 'function') {
+      html = window.TatameAlunoEvolucao.renderSummaryCard({
+        student: homeData.student,
+        official_attendances: homeData.attendance.total,
+        last_30d: homeData.attendance.last_30d,
+        progress: homeData.progress,
+        studentName: c.me.students.length > 1 ? c.student.name : '',
+        href: '#/progresso'
+      }) || '';
+    }
     return `<section class="pt-slot" id="pt-slot-evolucao" data-slot="evolucao-eventos" aria-label="Evolução e eventos"${html ? '' : ' hidden'}>${html}</section>`;
   }
 
   async function homeView(c) {
     const sid = encodeURIComponent(c.student.id), t0 = todaySP(), mon0 = mondayOf(t0);
-    const [d, nb, ciData, extra, wk, mo, slot] = await Promise.all([
+    const [d, nb, ciData, extra, wk, mo] = await Promise.all([
       c.api('GET', `/api/portal/students/${sid}`),
       noticesBlock(c),
       fetchCheckin(c),
       window.TatamePortalHomeBlocks ? window.TatamePortalHomeBlocks(c) : Promise.resolve({ top: '', bottom: '' }),
       soft(c.api('GET', `/api/portal/students/${sid}/agenda?from=${mon0}&to=${addDays(mon0, 6)}`)),
-      soft(c.api('GET', `/api/portal/students/${sid}/attendance?from=${t0.slice(0, 8)}01&to=${t0}`)),
-      evolutionSlot(c)
+      soft(c.api('GET', `/api/portal/students/${sid}/attendance?from=${t0.slice(0, 8)}01&to=${t0}`))
     ]);
+    if (stale(c)) return null;
+    const slot = await evolutionSlot(c, d);
     if (stale(c)) return null;
     const ci = homeCheckinBlock(c, ciData), rt = routineBlock(c, d, ciData, wk, mo);
     const s = d.student, a = d.attendance, p = d.progress, today = d.today, nx = nextLabel(p.next);
@@ -592,6 +604,7 @@
       </section>
       <section class="card"><h2>Histórico de graduações</h2>
         ${promos ? `<ul class="lessons">${promos}</ul>` : '<div class="empty">Nenhuma graduação registrada no sistema ainda.</div>'}</section>
+      <section class="pt-slot" id="pe-evolucao-mount" data-pe-mount="1" aria-label="Evolução completa, diário e eventos"></section>
       ${extra || ''}
       <p class="hint note">Critérios e percentuais são calculados pela academia a partir das aulas registradas. Eles orientam, mas não substituem a avaliação do professor.</p>`;
   }
@@ -730,8 +743,10 @@
     if (PUBLIC.includes(route())) go(hasFamily(S.me) ? 'familia' : 'inicio'); else render();
   }
 
-  let lastRouteKey = null;
+  let lastRouteKey = null, evoHandle = null;
+  function unmountEvolucao() { if (evoHandle) { try { evoHandle.destroy(); } catch {} evoHandle = null; } }
   function renderShell(r) {
+    unmountEvolucao();
     const routeKey = `${r}/${routeArg()}`;
     if (lastRouteKey && lastRouteKey !== routeKey) window.scrollTo(0, 0);
     lastRouteKey = routeKey;
@@ -749,7 +764,16 @@
       <main class="view${v.wide ? ' wide' : ''}" id="main"><div class="view-head"><h1>${v.title(ctx)}</h1><p>${v.sub(ctx)}</p></div>${noticeHtml()}<div id="view-body"><div class="skeleton"></div><div class="skeleton"></div></div></main></div>`;
     const pick = $('#pick');
     if (pick) pick.onchange = () => { if (S.me.students.some(s => s.id === pick.value)) { S.sid = pick.value; store.set('tp-sid', S.sid); render(); } };
-    Promise.resolve().then(() => v.render(ctx)).then(html => { const b = $('#view-body'); if (b && html != null && route() === r && !stale(ctx)) b.innerHTML = html; })
+    Promise.resolve().then(() => v.render(ctx)).then(html => {
+      const b = $('#view-body');
+      if (b && html != null && route() === r && !stale(ctx)) {
+        b.innerHTML = html;
+        const mountEl = $('#pe-evolucao-mount', b);
+        if (mountEl && window.TatameAlunoEvolucao && typeof window.TatameAlunoEvolucao.mount === 'function') {
+          evoHandle = window.TatameAlunoEvolucao.mount(mountEl, { student: ctx.student, me: ctx.me, api: ctx.api, initialTab: 'tudo' });
+        }
+      }
+    })
       .catch(e => { const b = $('#view-body'); if (b && e.status !== 401) b.innerHTML = `<div class="card soon"><h2>Não foi possível carregar</h2><p>${esc(e.message)}</p><p style="margin-top:14px"><button class="btn ghost sm" data-act="retry">Tentar de novo</button></p></div>`; });
     revalidate();
   }

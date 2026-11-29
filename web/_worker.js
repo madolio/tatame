@@ -42,7 +42,15 @@ const bad = m => { throw new HttpError(400, m); };
 
 // ---------- utilidades de data (no fuso da academia) ----------
 const TZ = 'America/Sao_Paulo';
-const todayStr = () => new Intl.DateTimeFormat('en-CA', { timeZone: TZ }).format(new Date());
+const localDateFmt = new Intl.DateTimeFormat('en-CA', { timeZone: TZ });
+const todayStr = () => localDateFmt.format(new Date());
+const isoToLocalDate = s => {
+  if (!s) return '';
+  const str = String(s);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(str)) return str;
+  const ms = Date.parse(str);
+  return Number.isFinite(ms) ? localDateFmt.format(new Date(ms)) : str.slice(0, 10);
+};
 // Dia que existe no calendário: o Date.parse aceita 2024-02-31 (vira 02/03), por isso a ida e volta.
 const isDate = s => { if (typeof s !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return false; const t = Date.parse(s + 'T00:00:00Z'); return !isNaN(t) && new Date(t).toISOString().slice(0, 10) === s; };
 const isTime = s => typeof s === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(s);
@@ -2068,8 +2076,8 @@ async function agenda(db, from, to) {
   for (let d = from; d <= to; d = addDays(d, 1)) {
     const wd = new Date(d + 'T00:00:00Z').getUTCDay();
     for (const c of classes) {
-      // Só a partir do dia em que a turma foi cadastrada: a grade de hoje não reescreve o passado.
-      if (c.weekday !== wd || have.has(c.id + '|' + d) || String(c.created_at).slice(0, 10) > d) continue;
+      // Só a partir do dia em que a turma foi cadastrada (no fuso da academia): a grade de hoje não reescreve o passado.
+      if (c.weekday !== wd || have.has(c.id + '|' + d) || isoToLocalDate(c.created_at) > d) continue;
       items.push({ kind: 'planned', class_id: c.id, date: d, start_time: c.start_time, end_time: c.end_time, modality: c.modality, level: c.level,
         instructor_id: c.instructor_id, instructor_name: c.instructor_name, name: c.name });
     }
@@ -3905,8 +3913,8 @@ async function buildIntelligenceDashboard(db, q) {
       WHERE l.date BETWEEN ? AND ? ${liveLessonCond}${lessonFilterSql} GROUP BY a.student_id`, f.prev_from, f.prev_to, ...lessonFilterParams),
     all(db, `SELECT a.student_id, max(l.date) last_date, count(*) total_n FROM attendance a JOIN lessons l ON l.id = a.lesson_id
       WHERE l.date <= ? ${liveLessonCond} GROUP BY a.student_id`, f.today),
-    all(db, `SELECT target_id student_id, substr(at, 1, 10) day, json_extract(detail, '$.de') from_st, json_extract(detail, '$.para') to_st
-      FROM audit_log WHERE event = 'student_status_changed' AND outcome = 'ok' AND substr(at, 1, 10) BETWEEN ? AND ?`, wideFrom, f.to),
+    all(db, `SELECT target_id student_id, at, json_extract(detail, '$.de') from_st, json_extract(detail, '$.para') to_st
+      FROM audit_log WHERE event = 'student_status_changed' AND outcome = 'ok' AND substr(at, 1, 10) BETWEEN ? AND ?`, wideFrom, addDays(f.to, 1)),
     all(db, 'SELECT id, name, position, outcome, active FROM crm_stages WHERE active = 1 ORDER BY position ASC'),
     all(db, `SELECT l.id, l.name, l.source, l.stage_id, l.owner_id, l.status, l.lost_category, l.lost_at, l.student_id, l.converted_at, l.created_at, l.archived_at,
         st.name stage_name, sf.name owner_name
@@ -3957,11 +3965,12 @@ async function buildIntelligenceDashboard(db, q) {
   const newPrev = students.filter(s => s.start_date >= f.prev_from && s.start_date <= f.prev_to).length;
 
   const stuScopeSet = new Set(students.map(s => s.id));
-  const inactCurSet = new Set(statusAuditRows.filter(r => stuScopeSet.has(r.student_id) && r.day >= f.from && r.day <= f.to && (r.to_st === 'inativo' || r.to_st === 'trancado')).map(r => r.student_id));
-  const inactPrevSet = new Set(statusAuditRows.filter(r => stuScopeSet.has(r.student_id) && r.day >= f.prev_from && r.day <= f.prev_to && (r.to_st === 'inativo' || r.to_st === 'trancado')).map(r => r.student_id));
+  const statusAuditLocal = statusAuditRows.map(r => ({ ...r, day: isoToLocalDate(r.at) }));
+  const inactCurSet = new Set(statusAuditLocal.filter(r => stuScopeSet.has(r.student_id) && r.day >= f.from && r.day <= f.to && (r.to_st === 'inativo' || r.to_st === 'trancado')).map(r => r.student_id));
+  const inactPrevSet = new Set(statusAuditLocal.filter(r => stuScopeSet.has(r.student_id) && r.day >= f.prev_from && r.day <= f.prev_to && (r.to_st === 'inativo' || r.to_st === 'trancado')).map(r => r.student_id));
 
-  const enrCancelCur = enrRows.filter(e => e.status === 'cancelled' && e.cancelled_at && (!f.class_id || e.class_id === f.class_id) && e.cancelled_at.slice(0, 10) >= f.from && e.cancelled_at.slice(0, 10) <= f.to).length;
-  const enrCancelPrev = enrRows.filter(e => e.status === 'cancelled' && e.cancelled_at && (!f.class_id || e.class_id === f.class_id) && e.cancelled_at.slice(0, 10) >= f.prev_from && e.cancelled_at.slice(0, 10) <= f.prev_to).length;
+  const enrCancelCur = enrRows.filter(e => e.status === 'cancelled' && e.cancelled_at && (!f.class_id || e.class_id === f.class_id) && isoToLocalDate(e.cancelled_at) >= f.from && isoToLocalDate(e.cancelled_at) <= f.to).length;
+  const enrCancelPrev = enrRows.filter(e => e.status === 'cancelled' && e.cancelled_at && (!f.class_id || e.class_id === f.class_id) && isoToLocalDate(e.cancelled_at) >= f.prev_from && isoToLocalDate(e.cancelled_at) <= f.prev_to).length;
 
   const totalCancelsCur = inactCurSet.size + enrCancelCur;
   const totalCancelsPrev = inactPrevSet.size + enrCancelPrev;
@@ -3970,7 +3979,7 @@ async function buildIntelligenceDashboard(db, q) {
   const baseEvolution = Array.from({ length: 6 }, (_, i) => {
     const m = intelCompAdd(start6M, i), mEnd = intelCompEnd(m);
     const entered = students.filter(s => s.start_date.slice(0, 7) === m).length;
-    const exited = new Set(statusAuditRows.filter(r => stuScopeSet.has(r.student_id) && r.day.slice(0, 7) === m && (r.to_st === 'inativo' || r.to_st === 'trancado')).map(r => r.student_id)).size;
+    const exited = new Set(statusAuditLocal.filter(r => stuScopeSet.has(r.student_id) && r.day.slice(0, 7) === m && (r.to_st === 'inativo' || r.to_st === 'trancado')).map(r => r.student_id)).size;
     const startedUpTo = students.filter(s => s.start_date <= mEnd && s.status === 'ativo').length;
     return { month: m, label: intelMonthLabel(m), new_students: entered, exits: exited, net: entered - exited, active_cohort: startedUpTo };
   });
@@ -4282,11 +4291,11 @@ async function buildIntelligenceDashboard(db, q) {
 
   // 7. Análise Comercial e CRM
   const crmLeadsScoped = f.instructor_id ? crmLeadsAll.filter(l => l.owner_id === f.instructor_id) : crmLeadsAll;
-  const leadsCur = crmLeadsScoped.filter(l => l.created_at.slice(0, 10) >= f.from && l.created_at.slice(0, 10) <= f.to);
-  const leadsPrev = crmLeadsScoped.filter(l => l.created_at.slice(0, 10) >= f.prev_from && l.created_at.slice(0, 10) <= f.prev_to);
-  const convCur = crmLeadsScoped.filter(l => l.status === 'convertido' && l.converted_at && l.converted_at.slice(0, 10) >= f.from && l.converted_at.slice(0, 10) <= f.to);
-  const convPrev = crmLeadsScoped.filter(l => l.status === 'convertido' && l.converted_at && l.converted_at.slice(0, 10) >= f.prev_from && l.converted_at.slice(0, 10) <= f.prev_to);
-  const lostCur = crmLeadsScoped.filter(l => l.status === 'perdido' && l.lost_at && l.lost_at.slice(0, 10) >= f.from && l.lost_at.slice(0, 10) <= f.to);
+  const leadsCur = crmLeadsScoped.filter(l => { const d = isoToLocalDate(l.created_at); return d >= f.from && d <= f.to; });
+  const leadsPrev = crmLeadsScoped.filter(l => { const d = isoToLocalDate(l.created_at); return d >= f.prev_from && d <= f.prev_to; });
+  const convCur = crmLeadsScoped.filter(l => { if (l.status !== 'convertido' || !l.converted_at) return false; const d = isoToLocalDate(l.converted_at); return d >= f.from && d <= f.to; });
+  const convPrev = crmLeadsScoped.filter(l => { if (l.status !== 'convertido' || !l.converted_at) return false; const d = isoToLocalDate(l.converted_at); return d >= f.prev_from && d <= f.prev_to; });
+  const lostCur = crmLeadsScoped.filter(l => { if (l.status !== 'perdido' || !l.lost_at) return false; const d = isoToLocalDate(l.lost_at); return d >= f.from && d <= f.to; });
 
   const cohortConverted = leadsCur.filter(l => l.status === 'convertido').length;
   const cohortConvPct = intelSafePct(cohortConverted, leadsCur.length);
@@ -4294,7 +4303,7 @@ async function buildIntelligenceDashboard(db, q) {
   const closedWinPct = intelSafePct(convCur.length, closedTotal);
 
   const convDurations = convCur
-    .map(l => daysBetween(l.created_at.slice(0, 10), l.converted_at.slice(0, 10)))
+    .map(l => daysBetween(isoToLocalDate(l.created_at), isoToLocalDate(l.converted_at)))
     .filter(d => Number.isFinite(d) && d >= 0)
     .sort((a, b) => a - b);
   const avgConvDays = convDurations.length
