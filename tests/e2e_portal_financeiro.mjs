@@ -112,15 +112,14 @@ for (const WID of [360, 1280]) {
   const f = await ctxFor(WID, [ck(pMae, '/api/portal')]); const q = f.page;
   await step(`Família (${WID}px): cartão no Início e lista só do filho selecionado; alterna e não mistura`, async () => {
     await q.goto('https://tatame.test/aluno/#/inicio'); await q.waitForSelector('[aria-label=Mensalidades]');
-    await q.click('#pick').catch(() => {});
-    await q.selectOption('#pick', TEO); await q.waitForSelector('[aria-label=Mensalidades]:has-text("Teo")');
+    await q.click(`.kid-bar [data-act=switch-kid][data-id="${TEO}"]`); await q.waitForSelector('[aria-label=Mensalidades]:has-text("Teo")');
     assert.match(await q.textContent('[aria-label=Mensalidades]'), /vencido/, 'Teo está com mensalidade vencida');
     await q.click('[aria-label=Mensalidades] a.link-btn'); await q.waitForSelector('.pf-charge');
     let t = await body(q);
     assert.ok(/Mensalidade do Teo vencida/.test(t) && /Vencida/.test(t) && /R\$\s?150,00/.test(t), 'dados do Teo');
     assert.ok(!/Mensalidade da Lu/.test(t) && !/Mensalidade da Ana/.test(t), 'mistura com outro aluno');
     assert.ok(await noHScroll(q)); await shot(q, `familia-teo-${WID}`);
-    await q.selectOption('#pick', LU); await q.waitForSelector('.pf-charge:has-text("Mensalidade da Lu")');
+    await q.click(`.kid-bar [data-act=switch-kid][data-id="${LU}"]`); await q.waitForSelector('.pf-charge:has-text("Mensalidade da Lu")');
     t = await body(q);
     assert.ok(/Mensalidade da Lu paga/.test(t) && /Paga/.test(t) && /A vencer/.test(t) && !/Mensalidade do Teo/.test(t), 'dados da Lu, sem o Teo');
     assert.ok(/recibo nº/.test(t), 'pagamento com número de recibo');
@@ -144,7 +143,7 @@ for (const WID of [360, 1280]) {
     await w.goto('https://tatame.test/aluno/#/mensalidades'); await w.waitForSelector('.pf-charge');
     const t = await body(w);
     assert.ok(/Mensalidade da Ana/.test(t) && /R\$\s?200,00/.test(t), 'dados da Ana'); assert.ok(!/Teo|Lu Filha|Mensalidade da Lu/.test(t), 'dado de outro aluno');
-    assert.equal(await w.locator('#pick').count(), 0, 'seletor de filhos para aluno adulto');
+    assert.equal(await w.locator('.kid-bar').count(), 0, 'seletor de filhos para aluno adulto');
     assert.ok(await noHScroll(w)); await shot(w, `aluno-${WID}`);
   });
   await s.ctx.close();

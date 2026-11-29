@@ -13,6 +13,7 @@
     "test:e2e:crm": "node tests/e2e_crm.mjs && node tests/e2e_crm_funil.mjs && node tests/e2e_crm_tarefas.mjs && node tests/e2e_crm_conversao.mjs && node tests/e2e_crm_retencao.mjs && node tests/e2e_crm_relatorios.mjs",
     "test:e2e:estoque": "node tests/e2e_estoque.mjs",
     "test:e2e:graduacao": "node tests/e2e_graduacao.mjs",
+    "test:e2e:familia": "node tests/with_dev_server.mjs 8795 tests/e2e_familia.mjs familia-capturas",
     "test:e2e:avisos": "node tests/with_dev_server.mjs 8794 tests/e2e_avisos.mjs avisos-capturas",
     "test:e2e:exclusao": "node tests/e2e_student_delete.mjs",
     "test:e2e:acesso": "node tests/e2e_acesso.mjs",

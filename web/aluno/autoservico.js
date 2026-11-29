@@ -35,7 +35,7 @@
   const ST = {
     cls: { sid: null, data: null, flash: null, busy: '', armed: '', filter: 'all', ctx: null },
     ev: { sid: null, data: null, flash: null, busy: '', armed: '', tab: 'abertos', ctx: null },
-    msg: { data: null, busy: '', ctx: null }
+    msg: { data: null, busy: '', ctx: null, kid: 'all' }
   };
 
   function flashHtml(f) {
@@ -310,7 +310,10 @@
     ]);
     const myCls = clsRes ? clsRes.my_enrollments : [];
     const openEvs = evRes ? evRes.events : [];
-    const unreadMsgs = msgRes ? msgRes.unread : 0;
+    // No Início de um filho, só o que é dele (ou geral da conta): a mensagem do irmão não aparece na tela de outro filho.
+    // A caixa (#/mensagens) continua com tudo, cada item com o nome do filho e o filtro por filho.
+    const msgGroups = msgRes ? P.groupMessages(msgRes.items).filter(g => g.general || !g.kids.length || g.kids.some(k => k.id === c.student.id)) : [];
+    const unreadMsgs = msgGroups.filter(g => !g.read).length;
     const quick = `<nav class="ps-quick" aria-label="Atalhos rápidos">
       <a class="ps-qcard" href="#/turmas">${IC.turmas}<span class="ps-qcard-txt"><b>Turmas</b><small>${clsRes ? `${myCls.length} ativa${myCls.length === 1 ? '' : 's'}` : 'Ver grade'}</small></span></a>
       <a class="ps-qcard" href="#/eventos">${IC.eventos}<span class="ps-qcard-txt"><b>Eventos</b><small>${evRes ? `${openEvs.length} aberto${openEvs.length === 1 ? '' : 's'}` : 'Ver eventos'}</small></span></a>
@@ -320,8 +323,8 @@
 
     const msgCard = msgRes && unreadMsgs > 0 ? `<section class="card" aria-label="Mensagens da academia" style="border-color:rgba(229,56,59,.45)">
       <div class="sec-head"><h2>Mensagens novas (${unreadMsgs})</h2><a class="link-btn" href="#/mensagens">Abrir caixa</a></div>
-      <ul class="lessons">${msgRes.items.filter(m => !m.read).slice(0, 2).map(m => `<li class="lesson">
-        <div class="grow"><b>${esc(m.title)}</b><div class="l-meta">${esc(m.body.length > 90 ? m.body.slice(0, 90) + '…' : m.body)}</div></div>
+      <ul class="lessons">${msgGroups.filter(m => !m.read).slice(0, 2).map(m => `<li class="lesson">
+        <div class="grow">${kidsLine(c, m)}<b>${esc(m.title)}</b><div class="l-meta">${esc(m.body.length > 90 ? m.body.slice(0, 90) + '…' : m.body)}</div></div>
         <a class="pill warn" href="#/mensagens" style="text-decoration:none">Nova</a>
       </li>`).join('')}</ul>
     </section>` : '';
@@ -354,25 +357,44 @@
   };
 
   // Caixa de mensagens internas no Portal (#/mensagens)
+  // Selos dos filhos de uma mensagem (só faz sentido com mais de um aluno na conta). "Para você" = mensagem sem aluno.
+  function kidsLine(c, g) {
+    if (!c || c.me.students.length < 2) return '';
+    const tags = g.kids.map(k => P.kidTag(c.me, k)).join('') + (g.general ? '<span class="kid-tag kid-tag-all">Para você</span>' : '');
+    return tags ? `<div class="fm-kids">${tags}</div>` : '';
+  }
+  // Caixa de mensagens internas no Portal (#/mensagens). Entregas iguais para irmãos viram UM item com o selo de cada filho;
+  // "Confirmar leitura" confirma todas as entregas do item. Com 2 ou mais filhos, filtro por filho (mensagens sem aluno ficam em "Todos").
   function renderMessagesBody() {
-    const d = ST.msg.data;
-    if (!d || !d.items.length) {
-      return `<a class="link-btn ps-back" href="#/inicio">‹ Voltar ao Início</a>
-        <div class="card empty">Nenhuma mensagem direcionada na sua caixa de entrada ainda.</div>`;
+    const d = ST.msg.data, c = ST.msg.ctx;
+    const back = '<a class="link-btn ps-back" href="#/inicio">‹ Voltar ao Início</a>';
+    const groups = d ? P.groupMessages(d.items) : [];
+    if (!groups.length) {
+      return `${back}<div class="card fam-empty-msg"><b>Nenhuma mensagem ainda</b><p>Comunicados e lembretes da academia chegam aqui${c && c.me.students.length > 1 ? ', com o nome do filho de quem eles tratam' : ''}.</p></div>`;
     }
-    return `<a class="link-btn ps-back" href="#/inicio">‹ Voltar ao Início</a>
-      <div class="ps-sec" style="margin-top:4px"><h2>Caixa de entrada</h2><span class="hint">${d.unread ? `${d.unread} não lida${d.unread === 1 ? '' : 's'}` : 'Todas lidas'}</span></div>
-      <div class="ps-list">${d.items.map(m => `<article class="ps-card ${m.read ? '' : 'is-mine'}">
+    const many = c && c.me.students.length > 1;
+    if (many && ST.msg.kid !== 'all' && !c.me.students.some(s => s.id === ST.msg.kid)) ST.msg.kid = 'all';
+    const shown = ST.msg.kid === 'all' ? groups : groups.filter(g => g.kids.some(k => k.id === ST.msg.kid));
+    const unread = groups.filter(g => !g.read).length;
+    const chips = many ? `<div class="ag-filters fm-filter" role="group" aria-label="Filtrar por filho">
+        <button type="button" class="f-chip${ST.msg.kid === 'all' ? ' on' : ''}" data-ps="msg-kid" data-v="all" aria-pressed="${ST.msg.kid === 'all'}">Todos</button>
+        ${c.me.students.map(s => `<button type="button" class="f-chip${ST.msg.kid === s.id ? ' on' : ''}" data-ps="msg-kid" data-v="${esc(s.id)}" aria-pressed="${ST.msg.kid === s.id}">${esc(first(s.name))}</button>`).join('')}
+      </div>` : '';
+    return `${back}
+      <div class="ps-sec" style="margin-top:4px"><h2>Caixa de entrada</h2><span class="hint">${unread ? `${unread} não lida${unread === 1 ? '' : 's'}` : 'Tudo lido'}</span></div>
+      ${chips}
+      <div class="ps-list">${shown.length ? shown.map(m => `<article class="ps-card fm-card ${m.read ? '' : 'is-mine'}" data-msg-ids="${esc(m.ids.join(','))}">
         <div class="ps-card-top">
           <div class="grow">
+            ${kidsLine(c, m)}
             <div class="ps-card-title">${esc(m.title)}</div>
-            <div class="ps-meta">${m.sent_at ? dshort(m.sent_at.slice(0, 10)) : ''}${m.student_name ? ` · Sobre ${esc(m.student_name)}` : ''}</div>
+            <div class="ps-meta">${m.sent_at ? dshort(m.sent_at.slice(0, 10)) : ''}</div>
           </div>
           <span class="pill ${m.read ? '' : 'good'}">${m.read ? 'Lida' : 'Nova'}</span>
         </div>
-        <p style="margin:8px 0 0;font-size:13.5px;white-space:pre-wrap;word-break:break-word">${esc(m.body)}</p>
-        ${m.read ? '' : `<div class="ps-card-acts"><button type="button" class="btn sm" data-ps="msg-read" data-id="${esc(m.id)}" ${ST.msg.busy ? 'disabled' : ''}>${ST.msg.busy === m.id ? 'Confirmando…' : 'Confirmar leitura'}</button></div>`}
-      </article>`).join('')}</div>`;
+        <p class="fm-body">${esc(m.body)}</p>
+        ${m.read ? '' : `<div class="ps-card-acts"><button type="button" class="btn ghost sm" data-ps="msg-read" data-ids="${esc(m.unreadIds.join(','))}" ${ST.msg.busy ? 'disabled' : ''}>${ST.msg.busy === m.key ? 'Confirmando…' : 'Confirmar leitura'}</button></div>`}
+      </article>`).join('') : '<div class="card fam-empty-msg"><b>Nada sobre este filho</b><p>Escolha "Todos" para ver as outras mensagens.</p></div>'}</div>`;
   }
   function paintMessages() {
     const c = ST.msg.ctx, b = $('#view-body');
@@ -443,10 +465,13 @@
 
     if (act === 'cls-filter') { ST.cls.filter = el.dataset.v || 'all'; paintClasses(); return; }
     if (act === 'ev-tab') { ST.ev.tab = el.dataset.v || 'abertos'; paintEvents(); return; }
+    if (act === 'msg-kid') { ST.msg.kid = el.dataset.v || 'all'; paintMessages(); return; }
     if (act === 'msg-read') {
       const c = ST.msg.ctx; if (!c || ST.msg.busy) return;
-      ST.msg.busy = el.dataset.id; paintMessages();
-      try { ST.msg.data = await c.api('POST', `/api/portal/messages/${encodeURIComponent(el.dataset.id)}/read`, {}); }
+      const ids = String(el.dataset.ids || '').split(',').filter(x => /^[0-9a-f-]{36}$/.test(x));
+      if (!ids.length) return;
+      const art = el.closest('[data-msg-ids]'); ST.msg.busy = art ? (P.groupMessages(ST.msg.data.items).find(g => g.ids.join(',') === art.dataset.msgIds) || {}).key || 'x' : 'x'; paintMessages();
+      try { for (const id of ids) ST.msg.data = await c.api('POST', `/api/portal/messages/${encodeURIComponent(id)}/read`, {}); }
       catch (err) { if (err.status === 401) return; }
       finally { ST.msg.busy = ''; paintMessages(); }
       return;
