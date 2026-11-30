@@ -214,7 +214,7 @@ const METHODS = ['pix', 'pix', 'pix', 'cartao_debito', 'cartao_credito', 'dinhei
 for (const c of sql(`SELECT id, student_id, due_date, amount_cents - discount_cents + surcharge_cents - paid_cents open FROM fin_charges WHERE cancelled_at IS NULL ORDER BY due_date`)) {
   if (c.open <= 0) continue;
   const past = c.due_date < today, dev = DEVEDORES.has(c.student_id);
-  let pay = past ? (dev ? (c.due_date < PREV1 + '-01' && rnd() < 0.5) : rnd() < 0.93) : rnd() < 0.3;
+  let pay = past ? (dev ? (c.due_date < PREV1 + '-01' && rnd() < 0.5) : rnd() < 0.93) : rnd() < (c.due_date.slice(0, 7) === CUR ? 0.3 : 0.05);   // poucos pagam o mês seguinte adiantado
   if (!pay) continue;
   const late = past && rnd() < 0.2, paidAt = late ? addDays(c.due_date, 3 + Math.floor(rnd() * 8)) : addDays(c.due_date, -Math.floor(rnd() * 5));
   const at = paidAt > today ? today : paidAt;
