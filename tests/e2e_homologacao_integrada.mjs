@@ -160,9 +160,21 @@ try {
   // 2. Portal da Família 360px: responsável vê alerta, lê mensagem em #/mensagens, alterna filhos em #/familia e consulta #/eventos
   const { ctx: fCtx, page: f } = await makePage({ width: 360, height: 800 }, famCk, '/api/portal');
   await step('Portal da Família (360px): recebe lembrete integrado, confirma leitura em #/mensagens e alterna filhos em #/familia', async () => {
+    // Responsável com 2 filhos: o hub "Família" reúne os recados com o selo do filho; o Início é por filho (Portal da Família,
+    // 13bec7c) e só mostra as mensagens daquele filho, então o lembrete do Lucas aparece no Início do Lucas e nunca no da Clara.
+    await f.goto('https://tatame.test/aluno/#/familia');
+    await f.waitForSelector('.fam-msgs .fm-item');
+    const recados = await f.$$eval('.fam-msgs .fm-item', it => it.map(i => ({ t: i.querySelector('b').textContent.trim(), tags: [...i.querySelectorAll('.kid-tag')].map(x => (x.lastChild ? x.lastChild.textContent : x.textContent).trim()) })));
+    assert.ok(recados.some(r => r.t === 'Lembrete de mensalidade — Lucas Mendes' && r.tags.join() === 'Lucas'), `hub: lembrete com o selo do Lucas (${JSON.stringify(recados)})`);
     await f.goto('https://tatame.test/aluno/#/inicio');
+    await f.click(`.kid-bar [data-id="${stu1.id}"]`);
     await f.waitForSelector('h2:has-text("Mensagens novas (1)")');
+    assert.match(await f.textContent('#root'), /Lembrete de mensalidade — Lucas Mendes/, 'Início do Lucas traz o lembrete');
     assert.ok(await noHScroll(f), 'Portal Início 360px sem rolagem lateral');
+    await f.click(`.kid-bar [data-id="${stu2.id}"]`);
+    await f.waitForFunction(() => /Vendo: Clara/.test(document.querySelector('#root').innerText));
+    assert.equal(await f.locator('h2:has-text("Mensagens novas")').count(), 0, 'Início da Clara: sem o recado do Lucas');
+    assert.doesNotMatch(await f.textContent('#root'), /Lembrete de mensalidade/, 'Início da Clara não vaza o lembrete do Lucas');
     await f.click('a[href="#/mensagens"]');
     await f.waitForSelector('.ps-card-title:has-text("Lembrete de mensalidade — Lucas Mendes")');
     assert.ok(await f.evaluate(() => parseFloat(getComputedStyle(document.querySelector('.ps-card')).borderTopLeftRadius) >= 10), 'cartão .ps-card usa token --r-lg válido no Portal');
