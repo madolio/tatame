@@ -23,6 +23,7 @@ function ccPanel() {
       <button class="btn sm" data-act="student-new">${I('plus', 14)} Novo aluno</button>
       <button class="btn ghost sm" data-act="lesson-new" data-date="${S.today}">${I('calendar', 14)} Nova aula</button>
       <button class="btn ghost sm" data-act="cc-invite" aria-label="Emitir convite do portal">${I('send', 14)} <span class="cc-lg">Emitir </span>convite</button>
+      ${isAdmin() ? `<a class="btn ghost sm" href="#financeiro">${I('money', 14)} Financeiro</a>` : ''}
     </div>
     <div class="cc-grid">
       <article class="cc-card" aria-label="Aulas de hoje"><div class="cc-k">Aulas de hoje</div>${today}<a class="cc-link" href="#aulas">Ver agenda</a></article>

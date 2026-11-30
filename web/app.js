@@ -311,8 +311,12 @@ VIEWS.painel = () => {
           <div class="today-info"><h2>${esc(nx.name)}</h2><div class="muted">${classMeta(nx)}${occ && occ.avg > 0 ? ` · ${n1(occ.avg)} alunos por aula` : ''}</div></div>
           <button class="btn today-cta" data-act="lesson-new" data-class="${nx.id}" data-date="${S.today}">${I('check', 16)} Fazer chamada</button></div></section>`
     : `<section class="today quiet"><div class="today-k">Hoje no tatame</div><h2>Chamadas de hoje feitas</h2><p class="muted">${presentToday} presença${presentToday === 1 ? '' : 's'} em ${done.length} aula${done.length === 1 ? '' : 's'}.</p></section>`;
+  // Administrador: Home Executiva (web/executiva.js) no topo; "Hoje no Tatame" vem depois, compacto. Professor: Painel operacional.
+  const exec = isAdmin() && typeof exPanel === 'function';
   const html = `
   <div class="top"><div><h1>${esc(S.settings.academy_name || 'Academia')}</h1><div class="sub">${cap(WD[pd(S.today).getDay()])}, ${ld(S.today)}</div></div></div>
+  ${exec ? `${exPanel()}<section class="ex-today" aria-label="Hoje no Tatame"><div class="section-title"><h2>Hoje no Tatame</h2><a class="link" href="#aulas">Agenda</a></div>
+    ${hero}${typeof ccPanel === 'function' ? ccPanel() : ''}</section>` : `
   ${isAdmin() || typeof maProfPanel !== 'function' ? hero : ''}
   ${typeof ccPanel === 'function' ? ccPanel() : ''}
   <div class="stats">
@@ -320,7 +324,7 @@ VIEWS.painel = () => {
     <div class="stat"><div class="stat-label">Presenças na semana</div><div class="stat-value">${K.attendance_this_week}</div><div class="delta ${dWeek > 0 ? 'up' : dWeek < 0 ? 'down' : ''}">${dWeek == null ? `${K.attendance_last_week} na semana passada` : dWeek === 0 ? 'igual à semana passada' : `${dWeek > 0 ? '+' : ''}${dWeek}% vs semana passada`}</div></div>
     <div class="stat"><div class="stat-label">Média por aula (30d)</div><div class="stat-value">${n1(K.avg_per_lesson_30d)}<small>alunos</small></div><div class="delta">${K.lessons_30d} aulas registradas</div></div>
     <a class="stat${K.at_risk ? ' accent-glow' : ''}" href="#alunos" data-act="${K.at_risk ? 'filter-risk' : 'filter-ready'}"><div class="stat-label">Atenção</div><div class="stat-value"><span style="color:${K.ready ? 'var(--good)' : 'var(--text)'}">${K.ready}</span><small>aptos</small></div><div class="delta">${K.at_risk ? `<span style="color:var(--warn)">${K.at_risk} sem treinar há ${crmRiskDays()}+ dias</span>` : 'Nenhum aluno ausente'}</div></a>
-  </div>
+  </div>`}
     ${typeof igDashSection === 'function' ? igDashSection() : ''}
   <div class="dash">
     <div class="dash-col">
@@ -352,6 +356,7 @@ VIEWS.painel = () => {
   return {
     html, after() {
       if (typeof ccLoad === 'function') ccLoad();   // centro de comando (web/comando.js)
+      if (exec) exLoad();                            // Home Executiva do administrador (web/executiva.js)
       crmDashLoad();   // CRM-05: tarefas da própria pessoa (web/crm.js)
       avLoad(true);    // mural de avisos (web/avisos.js), sempre atual ao abrir o Painel
       Charts.bars($('#ch-week'), D.weekly.map(w => ({ label: sd(w.week), value: w.attendance, tip: `<b>${w.attendance} presenças</b> · ${w.unique_students} alunos · ${w.lessons} aulas<br>semana de ${sd(w.week)}` })), { empty: 'Faça a primeira chamada para ver a frequência' });
