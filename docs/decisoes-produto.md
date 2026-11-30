@@ -1,0 +1,11 @@
+# Decisões de produto (30/11/2026)
+
+| # | Decisão | Como ficou no sistema |
+|---|---|---|
+| 1A | Convite **só por link de 72h** | `POST /api/students/:id/portal/invite` e `POST /api/portal/activate` respondem **410**. O acesso nasce da Gestão de Convites (`/api/admin/invites`, só administrador) e do aceite do link (`/api/invites/public/consume`), que já abre a sessão. Telas do link: Portal `/aluno/#/convite?token=…` e `#/recuperar?token=…`; equipe `/#/convite?token=…` e `/#/recuperar?token=…`; em "Já tenho convite" dá para colar o link. A ficha › Portal emite pelo modal de convites. |
+| 1A (regras preservadas do fluxo antigo) | | Um aceite vale para todos os filhos convidados para o mesmo e-mail; conta já ativa ganha o vínculo direto (sem trocar a senha); conta própria de menor de 18, sem nascimento ou de aluno inativo não recebe convite (409); um aluno tem no máximo uma conta própria; e-mail de conta desativada não volta; recuperação nunca reativa conta desativada; desativar a conta ou trocar a senha invalida links pendentes; a exclusão de aluno conta e remove os convites por link. |
+| 2A | Inadimplência **não bloqueia** o check-in | A equipe (inclusive o professor) vê só o **fato**: selo "Pendência financeira" na tela de Check-in e no Modo Aula (`fin_pending`, sem valores). O professor continua sem acesso ao Financeiro (403). No Portal, o valor em atraso aparece em destaque no Início e nas Mensalidades (quando a academia liga as mensalidades). |
+| 3A | Recibo de menor no nome do **responsável** | Menor de idade **na data do pagamento**: recibo no nome do responsável vinculado no Portal (conta ativa; o vínculo mais antigo), com o aluno na referência ("Mensalidade 11/2026 de Teo"). Menor sem responsável: no nome do aluno. Maior: no próprio nome. Vale para o recibo da equipe e do Portal. |
+| 4A | `tatame-homolog` pelo **painel** | Ver `docs/homologacao-d1-roteiro.md` §10. |
+
+Testes: `tests/decisoes_produto.mjs`, `tests/portal_staff.mjs`, `tests/portal_auth.mjs`, `tests/portal_abuse.mjs`, `tests/e2e_convite_link.mjs`. Os testes que usavam o convite por código só como preparação passam pelo adaptador `tests/convite_link_adaptador.mjs`, que executa o fluxo real de link.

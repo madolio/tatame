@@ -226,3 +226,17 @@ passam a responder nesse banco (sem sessão: 401; rota pública de convite sem t
 - **F5 (encerramento): aprovada em 30/11/2026, por decisão do responsável.** O `tatame-restore-test` **fica como está** (sem Time Travel): a academia
   de teste `hom-f4` e os dados da Academia Paridade permanecem. Evidências mantidas em `C:\TatameEvidence` (na máquina que executou):
   `f4-resultado-20261130T1330.json`, `f4-convites-20261130T1330.png` e `f4-credenciais-hom-f4.json` (senhas da academia de teste; não vai ao repositório).
+
+## 10. Padronização do `tatame-homolog` pelo painel (decisão 4A, 30/11/2026)
+
+O `tatame-homolog` passa a ser gerenciado **pelo painel da Cloudflare**, como a produção. Nenhum arquivo `wrangler.toml/json/jsonc` é
+versionado (o repositório não tem nenhum) e a publicação usa só `node tools\homologacao-deploy.mjs --commit <ref> --publish --confirm-project=tatame-homolog`,
+que **recusa** pacote com arquivo de configuração. As publicações de 27 a 30/11 usaram, fora do repositório, um `wrangler.jsonc` temporário com o binding
+e a compatibilidade (o painel não estava acessível nesta máquina); por isso o projeto ficou marcado como configurado por arquivo
+(`pages download config` mostra `pages_build_output_dir`). Antes da primeira publicação sem esse arquivo, conferir no painel:
+
+1. Pages › `tatame-homolog` › Settings › Bindings › Production: D1 `DB` = `tatame-restore-test` (UUID `1f76de57-…`). Preview: nenhum binding.
+2. Settings › Runtime: compatibility date **2026-11-11** (igual à produção) e **nenhuma** compatibility flag.
+3. Settings › Variables and Secrets: **vazio** (sem `COMM_*`).
+4. Se a tela disser que as configurações são gerenciadas por arquivo, publicar uma vez pela ferramenta oficial (sem arquivo) e conferir de novo os itens 1–3.
+5. Depois: `pages download config tatame-homolog` (leitura) deve mostrar o mesmo binding; `/api/status` 200 e `check --env restore-test` ok.
