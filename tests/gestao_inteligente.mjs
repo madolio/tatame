@@ -3,7 +3,8 @@
 //   1. Inteligência e Financeiro 100% exclusivos do Admin (Professor recebe 403).
 //   2. Radar da Academia cruzando retenção (EXCLUSIVAMENTE presenças oficiais, ignorando check-ins pendentes),
 //      CRM (leads sem follow-up 7+ dias), Estoque (itens zerados/abaixo do mínimo) e Financeiro + CSV `radar`.
-//   3. Comunicação: aviso geral deduplica responsável com 2+ filhos (1 envio consolidado listando ambos os filhos),
+//   3. Comunicação: aviso geral deduplica responsável com 2+ filhos (1 envio externo consolidado listando ambos os filhos;
+//      no canal interno, uma entrega por filho que o Portal agrupa em 1 item com o selo de cada filho),
 //      aviso personalizado com `{aluno}` identifica cada filho individualmente, revogação de vínculo bloqueia acesso
 //      imediatamente, e canal externo sem credenciais COMM_* é informado honestamente (nunca simulado).
 import assert from 'node:assert';
@@ -219,8 +220,9 @@ await step('Comunicação: deduplicação de responsável com 2+ filhos em aviso
   assert.ok(pvGen.channel_warnings.some(w => /Canal externo não configurado/.test(w.message)), 'aviso explícito de canal externo não configurado');
 
   // 2. Disparo de aviso geral (interno + email sem credenciais COMM_*):
-  //    - interno = 1 entrega deduplicada (sent)
-  //    - email = 1 entrega blocked_unconfigured (NUNCA simulado como sent!)
+  //    - interno = 1 entrega POR FILHO (sent), mesmo texto, para a mesma conta: o Portal mostra 1 item com o selo de cada filho
+  //      (uma entrega sem aluno aparecia como "Para você", sem identificar os filhos, e sobrevivia à revogação do vínculo)
+  //    - email = 1 entrega consolidada blocked_unconfigured (NUNCA simulado como sent!)
   const genCamp = (await req(A.env, 'POST', '/api/comm/campaigns', {
     title: 'Feriado Municipal',
     body: 'Não haverá aula nesta sexta.',
@@ -231,9 +233,15 @@ await step('Comunicação: deduplicação de responsável com 2+ filhos em aviso
   }, adminCk)).body;
   const genInternal = genCamp.deliveries.filter(d => d.channel === 'internal');
   const genEmail = genCamp.deliveries.filter(d => d.channel === 'email');
-  assert.equal(genInternal.length, 1, '1 única entrega interna deduplicada para mãe com 2 filhos');
-  assert.equal(genInternal[0].status, 'sent');
-  assert.equal(genEmail.length, 1);
+  assert.equal(genInternal.length, 2, 'canal interno: uma entrega por filho (o Portal agrupa as iguais em 1 item)');
+  assert.deepEqual(genInternal.map(d => d.student_id).sort(), [stuFilho1.id, stuFilho2.id].sort(), 'cada entrega interna identifica um dos filhos');
+  assert.ok(genInternal.every(d => d.status === 'sent' && d.recipient_kind === 'guardian'));
+  const famGen = (await req(A.env, 'GET', '/api/portal/messages', null, famCk)).body.items.filter(m => m.title === 'Feriado Municipal');
+  assert.equal(famGen.length, 2, 'Portal: as duas entregas do aviso geral chegam à mãe (agrupadas na interface)');
+  assert.deepEqual(famGen.map(m => m.student_name).sort(), ['Pedro Irmão', 'Sofia Irmã'], 'Portal: o aviso geral identifica os dois filhos');
+  assert.ok(famGen.every(m => m.body === 'Não haverá aula nesta sexta.' && !/{/.test(m.title)), 'mesmo texto nas duas entregas (agrupáveis)');
+  assert.equal(genEmail.length, 1, 'e-mail: 1 envio consolidado para a mãe com 2 filhos');
+  assert.equal(genEmail[0].student_id, null, 'e-mail consolidado não pertence a um filho só');
   assert.equal(genEmail[0].status, 'blocked_unconfigured', 'e-mail sem credencial COMM_* fica bloqueado, nunca simulado');
 
   // 3. Aviso personalizado com {aluno}: 2 entregas individualizadas (1 para cada filho)
@@ -256,6 +264,8 @@ await step('Comunicação: deduplicação de responsável com 2+ filhos em aviso
   const msgsAfter = (await req(A.env, 'GET', '/api/portal/messages', null, famCk)).body.items;
   assert.ok(!msgsAfter.some(m => m.student_id === stuFilho2.id), 'mensagens de Sofia removidas após revogação');
   assert.ok(msgsAfter.some(m => m.student_id === stuFilho1.id), 'mensagens de Pedro mantidas');
+  const genAfter = msgsAfter.filter(m => m.title === 'Feriado Municipal');
+  assert.ok(genAfter.length === 1 && genAfter[0].student_id === stuFilho1.id, 'aviso geral: depois da revogação fica só a entrega do Pedro');
   assert.equal((await req(A.env, 'POST', `/api/portal/messages/${sofiaDeliv.id}/read`, {}, famCk)).status, 404, 'leitura da mensagem de Sofia bloqueada com 404');
 });
 

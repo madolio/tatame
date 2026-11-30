@@ -5786,6 +5786,9 @@ function commApplyFamilyPolicy(recipients, { isAutomation = false, title = '', b
   if (perChild) return recipients;
   // Aviso geral sem {aluno}: deduplica responsável com 2+ filhos no mesmo lote (1 envio consolidado identificando todos os filhos).
   // Quando o lote alcança apenas 1 filho do responsável, mantém student_id vinculado (revogação bloqueia imediatamente).
+  // O consolidado guarda as entregas por filho em family_children: o canal interno usa ELAS (o Portal agrupa as entregas iguais em
+  // um item com o selo de cada filho, a leitura confirma o grupo e revogar um vínculo tira só a entrega daquele filho); os canais
+  // externos (e-mail, WhatsApp) usam o consolidado, 1 envio por responsável.
   const guardGroups = new Map();
   for (const r of recipients) {
     if (r.recipient_kind === 'guardian' && r.portal_account_id) {
@@ -5815,7 +5818,8 @@ function commApplyFamilyPolicy(recipients, { isAutomation = false, title = '', b
       student_id: null,
       display_name: `${gName} (resp. ${childNames.join(', ')})`,
       student_name: childNames.join(', '),
-      vars: { ...r.vars, aluno: childNames.join(', '), responsavel: gName, destinatario: gName }
+      vars: { ...r.vars, aluno: childNames.join(', '), responsavel: gName, destinatario: gName },
+      family_children: grp
     });
   }
   return out;
@@ -5891,10 +5895,12 @@ async function commExecuteCampaignDeliveries(db, env, camp, recipients, actorId 
   const stmts = [];
   const crmLoggedStudents = new Set();
 
-  for (const r of effectiveRecipients) {
-    const titleRendered = commRenderTemplate(camp.title, { ...r.vars, academia: academyName }).slice(0, 140);
-    const bodyRendered = commRenderTemplate(camp.body, { ...r.vars, academia: academyName }).slice(0, 4000);
+  for (const consolidated of effectiveRecipients) {
     for (const ch of channels) {
+    // canal interno de responsável consolidado: uma entrega por filho (ver commApplyFamilyPolicy)
+    for (const r of ch === 'internal' && consolidated.family_children ? consolidated.family_children : [consolidated]) {
+      const titleRendered = commRenderTemplate(camp.title, { ...r.vars, academia: academyName }).slice(0, 140);
+      const bodyRendered = commRenderTemplate(camp.body, { ...r.vars, academia: academyName }).slice(0, 4000);
       const prov = provMap.get(ch);
       const dedupeKey = dedupePrefix
         ? `${dedupePrefix}:${ch}:${r.target_key}`
@@ -5946,6 +5952,7 @@ async function commExecuteCampaignDeliveries(db, env, camp, recipients, actorId 
           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
           .bind(delivId, camp.id, r.recipient_kind, r.student_id, r.portal_account_id, r.staff_id, ch, provName, destination, titleRendered, bodyRendered, status, attempts, providerRef, errorCode, errorDetail, dedupeKey, crmIntId, nowIso, sentAt, nowIso)
       );
+    }
     }
   }
 

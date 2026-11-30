@@ -1,8 +1,9 @@
 // E2E do redesign de acesso (web/acesso.js), no Chrome em tamanho de celular (390x844), integrado ao P3-3: primeiro acesso
 // (criação da academia com código de ativação), entrada com os dois caminhos, login (erro e sucesso, cabeçalho CSRF),
-// "criar academia" numa instalação já configurada (só informação, nenhuma requisição de escrita), convite de equipe (só
-// orientação), ativação do Portal a partir de "/" (código errado, código certo, sessão do Portal separada da equipe e abertura
-// do Portal), recuperação de senha e ausência de rolagem horizontal e de erros de JavaScript. Banco em memória.
+// "criar academia" numa instalação já configurada (cadastro SaaS self-service com 7 dias grátis, academia nova isolada da
+// existente), "Já tenho convite" (pede o link de 72h), ativação do Portal a partir de "/" (link inválido, link certo, sessão do
+// Portal separada da equipe e abertura do Portal), recuperação de senha e ausência de rolagem horizontal e de erros de
+// JavaScript. Banco em memória.
 //   TATAME_CHROME=<chrome.exe> node tests/e2e_acesso.mjs
 import { createRequire } from 'node:module';
 import fs from 'node:fs'; import path from 'node:path'; import os from 'node:os'; import assert from 'node:assert'; import { fileURLToPath } from 'node:url';
@@ -76,11 +77,11 @@ const C2 = await context(A); const q = C2.page;
 await step('entrada: dois caminhos e o login; senha errada mostra o erro; certa entra (com CSRF)', async () => {
   await q.goto('https://tatame.test/'); await q.waitForSelector('#ax-path-create'); await q.waitForSelector('#ax-path-invite'); await q.waitForSelector('#auth [name=email]');
   assert.equal(await q.locator('#auth [name=setup_code]').count(), 0, 'instalação configurada: sem campo de código de ativação');
-  assert.ok(!/grátis|gratuito|trial/i.test(await q.evaluate(() => document.body.innerText)), 'instalação configurada: nenhuma promessa de teste grátis');
-  assert.ok(await q.locator('#ax-path-invite.primary').count() === 1 && await q.locator('#ax-path-create.primary').count() === 0, 'instalação configurada: convite em destaque; outra academia discreta');
-  assert.deepEqual(await q.$$eval('.ax-paths > .ax-path', els => els.map(e => e.id)), ['ax-path-invite', 'ax-path-create'], 'convite primeiro, "Outra academia?" por último');
-  assert.match(await q.textContent('#ax-path-create'), /Outra academia\?.*Academia Leão/s);
-  assert.ok(!/criando sua academia/i.test(await q.evaluate(() => document.body.innerText)), 'instalação configurada: o texto de abertura não convida a criar academia');
+  assert.ok(await q.locator('#ax-path-create.primary').count() === 1 && await q.locator('#ax-path-invite.primary').count() === 0, 'SaaS: criar academia (teste grátis) em destaque; convite como segundo caminho');
+  assert.deepEqual(await q.$$eval('.ax-paths > .ax-path', els => els.map(e => e.id)), ['ax-path-create', 'ax-path-invite'], 'criar academia primeiro, convite em seguida');
+  assert.match(await q.textContent('#ax-path-create'), /Criar minha academia.*7 dias grátis/s, 'o teste grátis de 7 dias é oferecido (cadastro self-service)');
+  const invTxt = await q.textContent('#ax-path-invite');
+  assert.match(invTxt, /Já tenho um convite/); assert.match(invTxt, /link/i, 'o convite é ativado pelo link'); assert.doesNotMatch(invTxt, /código/i, 'o convite por código foi desativado (1A): a entrada não pede código');
   assert.ok(await noHScroll(q)); await shot(q, 'entrada');
   await q.fill('#auth [name=email]', 'admin@x.test'); await q.fill('#auth [name=password]', 'senha-errada-123'); await q.click('#auth button[type=submit]');
   await q.waitForFunction(() => /incorret/i.test(document.body.textContent));
@@ -91,12 +92,16 @@ await step('entrada: dois caminhos e o login; senha errada mostra o erro; certa 
 await C2.ctx.close();
 
 const C3 = await context(A); const r = C3.page;
-await step('"criar academia" numa instalação configurada: só informação, nenhuma escrita (sem cadastro público)', async () => {
-  await r.goto('https://tatame.test/'); await r.click('#ax-path-create');
-  await r.waitForFunction(() => /já pertence à academia/.test(document.body.textContent));
-  assert.match(await r.textContent('body'), /Academia Leão/);
-  assert.equal(await r.locator('form').count(), 0, 'nenhum formulário de cadastro'); assert.equal(C3.writes.length, 0, 'nenhuma requisição de escrita');
-  assert.ok(await noHScroll(r)); await shot(r, 'criar-academia-info');
+await step('"criar academia" numa instalação configurada: abre o cadastro (7 dias grátis); dados inválidos param no cliente, sem escrita', async () => {
+  await r.goto('https://tatame.test/'); await r.click('#ax-path-create'); await r.waitForSelector('#ax-register-form');
+  for (const f of ['academy_name', 'primary_modality', 'name', 'email', 'password']) assert.equal(await r.locator(`#ax-register-form [name=${f}]`).count(), 1, 'campo ' + f);
+  assert.equal(await r.locator('#ax-register-form [name=setup_code]').count(), 0, 'cadastro SaaS não pede código de ativação');
+  await r.fill('#ax-register-form [name=academy_name]', 'Academia Nova'); await r.fill('#ax-register-form [name=name]', 'Rita Dona');
+  await r.fill('#ax-register-form [name=email]', 'rita@nova.test'); await r.fill('#ax-register-form [name=password]', 'curta');
+  await r.click('#ax-register-form button[type=submit]');
+  assert.match(await errText(r), /10 caracteres/, 'senha curta: erro no cliente');
+  assert.equal(C3.writes.length, 0, 'nenhuma requisição de escrita com dados inválidos');
+  assert.ok(await noHScroll(r)); await shot(r, 'criar-academia-cadastro');
 });
 await step('"Já tenho convite": pede o LINK (o código foi desativado), nenhuma escrita', async () => {
   await r.click('[data-ax=home]'); await r.click('#ax-path-invite'); await r.waitForSelector('#ax-invite-form');
@@ -127,6 +132,29 @@ await step('recuperação de senha: tela própria e código inválido recusado s
   assert.ok(await noHScroll(r)); await shot(r, 'recuperacao');
 });
 await C3.ctx.close();
+
+const C4 = await context(A); const s = C4.page;
+await step('cadastro SaaS: cria a academia nova em teste de 7 dias, entra logado e não enxerga a academia existente', async () => {
+  await s.goto('https://tatame.test/'); await s.click('#ax-path-create'); await s.waitForSelector('#ax-register-form');
+  await s.fill('#ax-register-form [name=academy_name]', 'Academia Nova'); await s.fill('#ax-register-form [name=name]', 'Rita Dona');
+  await s.fill('#ax-register-form [name=email]', 'admin@x.test'); await s.fill('#ax-register-form [name=password]', 'nova-academia-26');
+  await s.click('#ax-register-form button[type=submit]');
+  await s.waitForFunction(() => /já existe uma conta/i.test(document.body.textContent));
+  assert.ok(!(await cookies(C4.ctx)).includes('tatame_sid'), 'e-mail já usado: nenhuma sessão');
+  await s.fill('#ax-register-form [name=email]', 'rita@nova.test'); await s.click('#ax-register-form button[type=submit]');
+  await s.waitForSelector('.nav a[data-tab=alunos]');
+  const w = C4.writes.filter(x => x.path === '/api/public/academies/register');
+  assert.ok(w.length === 2 && w.every(x => x.csrf === '1'), 'cadastro enviado com x-tatame');
+  assert.ok((await cookies(C4.ctx)).includes('tatame_sid'), 'sessão da equipe criada');
+  const ac = A.raw.prepare("SELECT a.id, a.subscription_status, a.trial_ends_at, a.created_at FROM academies a JOIN staff s ON s.academy_id = a.id WHERE s.email = 'rita@nova.test' AND s.role = 'admin'").get();
+  assert.ok(ac && ac.subscription_status === 'trialing', 'academia nova em teste');
+  const dias = (Date.parse(ac.trial_ends_at) - Date.parse(ac.created_at)) / 864e5; assert.ok(Math.abs(dias - 7) < 0.01, 'teste de 7 dias (' + dias + ')');
+  const leao = A.raw.prepare("SELECT academy_id FROM staff WHERE email = 'admin@x.test'").get().academy_id; assert.notEqual(ac.id, leao, 'academia isolada da existente');
+  const st = await s.evaluate(async () => (await fetch('/api/state')).json());
+  assert.ok(Array.isArray(st.students) && !st.students.some(x => /Paula/.test(x.name)), 'a academia nova não vê os alunos da Academia Leão');
+  assert.ok(await noHScroll(s)); await shot(s, 'academia-nova');
+});
+await C4.ctx.close();
 await step('nenhum erro de JavaScript', async () => { assert.deepEqual(errors, []); });
 await browser.close();
 console.log(`\nprints em ${SHOTS}\n\nE2E ACESSO OK`);

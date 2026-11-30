@@ -168,7 +168,7 @@
           <span class="ax-path-ic">${axIco('ticket', 20)}</span>
           <span class="ax-path-body">
             <span class="ax-path-top"><b>Já tenho um convite</b><span class="ax-badge">Primeiro acesso</span></span>
-            <span>Ative seu acesso com o código enviado pela sua academia.</span>
+            <span>Ative seu acesso com o link de convite enviado pela sua academia (válido por 72 horas).</span>
           </span>
           <span class="ax-path-arr">${axIco('right', 18)}</span>
         </button>
