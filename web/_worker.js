@@ -7411,8 +7411,10 @@ async function route(req, env, url, ctx) {
           ? await first(invDb, 'SELECT id FROM staff WHERE id = ?', row.staff_id)
           : await first(invDb, 'SELECT id FROM staff WHERE lower(email) = lower(?)', row.email);
         if (!stf) throw new HttpError(404, 'Conta da equipe não encontrada para recuperação.');
+        // Senha nova = fim de TODAS as sessões abertas da conta (mesmo padrão do portal e da troca de senha da equipe).
         stmts = [
           invDb.prepare('UPDATE staff SET pass_hash = ?, pass_salt = ? WHERE id = ?').bind(hash, salt, stf.id),
+          invDb.prepare('DELETE FROM auth_sessions WHERE staff_id = ?').bind(stf.id),
           audit(invDb, 'invite_recovery_consumed', { target: ['staff', stf.id], detail: { convite: row.id, perfil: row.target_role } })
         ];
         result = { ok: true, kind: 'recovery', target_role: row.target_role, account_id: stf.id };
