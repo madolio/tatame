@@ -1,0 +1,65 @@
+/* Home Executiva do administrador (web/executiva.js). Só tokens do design system (app.css). Celular: KPIs em grade 2x2;
+   desktop: 4 colunas. Ações gerenciais e gráfico de receita lado a lado no desktop, empilhados no celular. */
+.ex { margin: 0 0 14px; }
+.ex-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.ex-kpi { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 14px 16px; display: flex; flex-direction: column;
+  gap: 3px; min-width: 0; color: inherit; text-decoration: none; transition: border-color .15s var(--ease); }
+.ex-kpi:hover, .ex-kpi:focus-visible { border-color: var(--accent-line); }
+.ex-k { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; font-weight: 600; letter-spacing: .01em; }
+.ex-k svg { color: var(--accent-fg); flex: none; }
+.ex-kpi p { margin: 0; }
+.ex-big { margin-top: 6px !important; font-family: var(--display); font-size: 24px; line-height: 1.1; font-weight: 800; letter-spacing: -.03em;
+  font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.ex-big small { font-family: var(--font); font-size: 12px; font-weight: 600; color: var(--muted); letter-spacing: 0; margin-left: 4px; }
+.ex-sub { font-size: 12.5px; color: var(--text-2); line-height: 1.35; }
+.ex-prog { height: 6px; border-radius: 99px; background: var(--track); overflow: hidden; margin: 6px 0 2px; }
+.ex-prog i { display: block; height: 100%; background: var(--good); border-radius: inherit; }
+.ex-good { color: var(--good); } .ex-warn { color: var(--warn); } .ex-bad { color: var(--bad); }
+.ex-up { color: var(--good); font-weight: 700; } .ex-down { color: var(--bad); font-weight: 700; }
+
+.ex-row { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 12px; margin: 0 0 18px; }
+.ex-card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 14px 16px; min-width: 0; }
+.ex-card .section-title { margin-top: 0; }
+.ex-alerts { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.ex-al a { display: flex; align-items: center; gap: 10px; padding: 9px 10px; border-radius: var(--r); background: var(--bg); border: 1px solid var(--line);
+  color: inherit; text-decoration: none; font-size: 13px; min-width: 0; }
+.ex-al a:hover { border-color: var(--line-2, var(--accent-line)); }
+.ex-al a > svg { color: var(--muted); flex: none; }
+.ex-al .grow { min-width: 0; }
+.ex-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--muted); }
+.ex-al.bad .ex-dot { background: var(--bad); } .ex-al.warn .ex-dot { background: var(--warn); } .ex-al.info .ex-dot { background: var(--text-2); }
+.ex-al.ok .ex-dot { background: var(--good); } .ex-al.ok a { color: var(--muted); }
+
+.ex-bars { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; height: 170px; align-items: stretch; }
+.ex-bar { display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 0; }
+.ex-bar-v { font-size: 10.5px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; min-height: 14px; }
+.ex-bar-col { flex: 1; width: 100%; display: flex; align-items: flex-end; justify-content: center; }
+.ex-bar-stack { width: min(34px, 100%); display: flex; flex-direction: column; border-radius: 6px 6px 3px 3px; overflow: hidden; min-height: 2px; }
+.ex-bar-stack i { display: block; min-height: 0; }
+.ex-bars i.paid, .ex-legend i.paid { background: var(--good); }
+.ex-bars i.open, .ex-legend i.open { background: var(--bad); opacity: .85; }
+.ex-bar-m { font-size: 11.5px; color: var(--text-2); font-weight: 600; }
+.ex-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 10px; font-size: 12px; color: var(--text-2); }
+.ex-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.ex-legend i { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+
+/* "Hoje no Tatame" do administrador: secundário e compacto, abaixo dos indicadores */
+.ex-today { margin: 0 0 18px; }
+.ex-today > .section-title { margin-top: 0; }
+.ex-today .today { padding: 12px 14px; margin-bottom: 10px; }
+.ex-today .today h2 { font-size: 17px; }
+.ex-today .today-time b { font-size: 18px; }
+
+@media (max-width: 1100px) { .ex-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 900px) { .ex-row { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 640px) {
+  .ex-kpis { gap: 8px; }
+  .ex-kpi { padding: 12px; }
+  .ex-big { font-size: 19px; }
+  .ex-big small { display: block; margin: 2px 0 0; }
+  .ex-sub { font-size: 11.5px; }
+  .ex-bars { height: 150px; gap: 4px; }
+  .ex-bar-v { font-size: 9.5px; }
+  /* 4 atalhos do Hoje no Tatame (com o Financeiro): grade 2x2 */
+  .cc-actions:has(> :nth-child(4)) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

@@ -3481,8 +3481,9 @@ async function finOverview(db, from, to, today) {
   const map = rows => Object.fromEntries(rows.map(r => [r.m, r.v]));
   const pm = map(await all(db, 'SELECT substr(paid_at, 1, 7) m, sum(amount_cents) v FROM fin_payments WHERE reversed_at IS NULL AND paid_at BETWEEN ? AND ? GROUP BY m', s0, s1));
   const em = map(await all(db, 'SELECT substr(paid_at, 1, 7) m, sum(amount_cents) v FROM fin_expenses WHERE paid_at BETWEEN ? AND ? GROUP BY m', s0, s1));
-  const cm = map(await all(db, `SELECT substr(c.due_date, 1, 7) m, sum(${FIN_TOTAL}) v FROM fin_charges c WHERE c.cancelled_at IS NULL AND c.due_date BETWEEN ? AND ? GROUP BY m`, s0, s1));
-  const series = Array.from({ length: 12 }, (_, i) => { const m = compAdd(startC, i); return { month: m, received_cents: pm[m] || 0, expenses_cents: em[m] || 0, expected_cents: cm[m] || 0, result_cents: (pm[m] || 0) - (em[m] || 0) }; });
+  const cmRows = await all(db, `SELECT substr(c.due_date, 1, 7) m, sum(${FIN_TOTAL}) v, sum(${FIN_TOTAL} - c.paid_cents) o FROM fin_charges c WHERE c.cancelled_at IS NULL AND c.due_date BETWEEN ? AND ? GROUP BY m`, s0, s1);
+  const cm = map(cmRows), om = Object.fromEntries(cmRows.map(r => [r.m, r.o]));   // om: o que ainda está em aberto das mensalidades que vencem no mês (Home Executiva)
+  const series = Array.from({ length: 12 }, (_, i) => { const m = compAdd(startC, i); return { month: m, received_cents: pm[m] || 0, expenses_cents: em[m] || 0, expected_cents: cm[m] || 0, open_cents: om[m] || 0, result_cents: (pm[m] || 0) - (em[m] || 0) }; });
   const subs = await one("SELECT count(*) n, count(DISTINCT student_id) students FROM fin_subscriptions WHERE status = 'ativa'");
   return { period: { from, to }, today,
     received_cents: rec.v, payments: rec.n, expected_cents: exp.total, expected_paid_cents: exp.paid, open_cents: exp.open, charges: exp.n,
