@@ -354,7 +354,7 @@ function ckPaintReqs() {
   const row = r => {
     const busy = CKR.busy === r.id;
     return `<div class="ck-rq ${busy ? 'busy' : ''}"><span class="avatar ck-av">${esc(initials(r.student_name))}</span>
-      <div class="ck-rq-info"><b class="ellipsis">${esc(r.student_name)}${r.nickname ? ` <span class="muted">“${esc(r.nickname)}”</span>` : ''}</b>
+      <div class="ck-rq-info"><b class="ellipsis">${esc(r.student_name)}${r.nickname ? ` <span class="muted">“${esc(r.nickname)}”</span>` : ''}</b>${r.fin_pending ? ' <span class="tag warn ck-fin" title="Pendência financeira: a recepção orienta o aluno. O check-in segue liberado.">Pendência financeira</span>' : ''}
         <span class="ck-rq-meta">${belt(r.belt, r.degrees)}<span class="ellipsis">${esc(r.name)} · ${r.start_time} · pediu ${ckAgo(r.requested_at)}${r.account_kind === 'guardian' ? ' · pelo responsável' : ''}</span></span></div>
       ${r.can_decide ? `<div class="ck-rq-act"><button class="btn ghost sm ck-no" data-act="ck-req-no" data-id="${r.id}" ${CKR.busy ? 'disabled' : ''} aria-label="Recusar a solicitação de ${esc(r.student_name)}">${I('x', 15)}<span>Recusar</span></button>
         <button class="btn sm ck-ok ${busy ? 'loading' : ''}" data-act="ck-req-ok" data-id="${r.id}" ${CKR.busy ? 'disabled' : ''} aria-label="Confirmar a presença de ${esc(r.student_name)}">${busy ? '' : I('check', 15)}<span>Confirmar</span></button></div>`

@@ -160,3 +160,6 @@
 @media (min-width: 560px) { .ck-rq-act .btn > span { display: inline; } }
 @media (max-width: 559px) { .ck-rq-d { flex-direction: column; align-items: flex-start; gap: 4px; } }
 @media (prefers-reduced-motion: reduce) { .ck-rq-dot, .ck-rq-note { animation: none; } }
+
+/* Decisão 2A: alerta discreto de pendência financeira (o check-in segue liberado; sem valores) */
+.ck-fin { margin-left: 6px; font-size: 10.5px; vertical-align: middle; }

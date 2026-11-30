@@ -56,3 +56,6 @@
   .ma-head-main .grow { flex: 1 1 calc(100% - 110px); min-width: 0; }
   .ma-head-main > .tk-badge { margin-left: auto; }
 }
+
+/* Decisão 2A: alerta discreto de pendência financeira na chamada (sem valores; a presença segue liberada) */
+.ma-fin { margin-top: 3px; align-self: flex-start; font-size: 10.5px; height: 20px; }

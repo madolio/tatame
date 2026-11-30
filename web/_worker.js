@@ -2320,6 +2320,15 @@ async function checkClassStudentsConflict(db, classId, o) {
   if (clash && clash.n > 0) throw new HttpError(409, `Não foi possível alterar o horário: ${clash.n} aluno${clash.n === 1 ? '' : 's'} matriculado${clash.n === 1 ? '' : 's'} já ${clash.n === 1 ? 'tem' : 'têm'} outra turma neste dia e horário.`);
 }
 
+// Decisão 2A: a equipe (inclusive o professor) vê só o FATO de o aluno ter mensalidade vencida em aberto, como alerta discreto no
+// check-in e na chamada. Nunca valor, quantidade ou detalhe; o check-in NÃO é bloqueado. Sem o módulo financeiro, ninguém tem pendência.
+async function finPendingIds(db, ids) {
+  const uniq = [...new Set(ids.filter(Boolean))];
+  if (!uniq.length || !(await hasFin(db))) return new Set();
+  const rows = await all(db, `SELECT DISTINCT c.student_id FROM fin_charges c WHERE c.cancelled_at IS NULL
+      AND c.paid_cents < (c.amount_cents - c.discount_cents + c.surcharge_cents) AND c.due_date < ? AND c.student_id IN (${uniq.map(() => '?').join(', ')})`, todayStr(), ...uniq);
+  return new Set(rows.map(r => r.student_id));
+}
 async function classDetailView(db, classId) {
   const c = await first(db, 'SELECT c.*, s.name instructor_name FROM classes c LEFT JOIN staff s ON s.id = c.instructor_id WHERE c.id = ?', classId);
   if (!c) throw new HttpError(404, 'Turma não encontrada.');
@@ -2334,6 +2343,8 @@ async function classDetailView(db, classId) {
     LEFT JOIN staff cb ON cb.id = e.cancelled_by
     WHERE e.class_id = ?
     ORDER BY CASE e.status WHEN 'enrolled' THEN 0 WHEN 'waitlist' THEN 1 ELSE 2 END, COALESCE(e.waitlist_pos, 999999), e.enrolled_at ASC, e.cancelled_at DESC`, classId);
+  const finP = await finPendingIds(db, rows.filter(r => r.status !== 'cancelled').map(r => r.student_id));
+  for (const r of rows) r.fin_pending = finP.has(r.student_id);
   const enrolled = rows.filter(r => r.status === 'enrolled');
   const waitlist = rows.filter(r => r.status === 'waitlist').map((r, i) => ({ ...r, position: i + 1 }));
   const cancelled = rows.filter(r => r.status === 'cancelled').sort((a, b) => String(b.cancelled_at || '').localeCompare(String(a.cancelled_at || ''))).slice(0, 20);
@@ -8465,6 +8476,8 @@ async function route(req, env, url, ctx) {
         WHERE r.date = ? AND r.status IN ('pending', 'confirmed', 'rejected') ORDER BY r.requested_at LIMIT 300`, day);
       const lessons = new Map();
       for (const r of rows) { const k = r.lesson_id || r.slot; if (!lessons.has(k)) lessons.set(k, await lessonOfReq(r)); r.can_decide = r.status === 'pending' && canDecide(lessons.get(k)); r.lesson_id = r.lesson_id || (lessons.get(k) || {}).id || null; }
+      const finP = await finPendingIds(db, rows.map(r => r.student_id));
+      for (const r of rows) r.fin_pending = finP.has(r.student_id);
       return json({ date: day, items: rows });
     }
     if (method !== 'POST') throw new HttpError(405, 'Método não permitido.');
