@@ -6,8 +6,9 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { makeD1 } from './d1shim.mjs';
 import { generateCode, buildSetupSql } from '../tools/setup-token.mjs';
+import { comConviteLink } from './convite_link_adaptador.mjs';   // convite por código desativado: preparação pelo link de 72h
 
-const W = (await import('../web/_worker.js')).default;
+const W = comConviteLink((await import('../web/_worker.js')).default);
 const SCHEMA = fileURLToPath(new URL('../db/schema.sql', import.meta.url));
 const ok = (c, m) => { assert.ok(c, m); console.log('ok ', m); };
 const errs = []; console.error = (...a) => errs.push(a.join(' '));
@@ -224,7 +225,7 @@ const activatePortal = async (w, admin, sid, kind, email, name, pw = 'portal-sen
   if (!code) return { account_id: inv.body.issued.account_id, code: null, cookie: null };
   const act = await portalCall(w, 'POST', '/api/portal/activate', { email, code, password: pw, password_confirm: pw });
   assert.strictEqual(act.status, 200, 'activate ' + JSON.stringify(act.body));
-  return { account_id: inv.body.issued.account_id, code, cookie: act.cookie };
+  return { account_id: inv.body.issued.account_id || act.body.account_id, code, cookie: act.cookie };   // no link de 72h a conta nasce no aceite
 };
 
 // 1. Bloqueios ampliados: grad_enrollments, grad_records, grad_evaluations, stock_movements, crm_leads.student_id, checkin confirmed SEM presença
@@ -419,7 +420,7 @@ const activatePortal = async (w, admin, sid, kind, email, name, pw = 'portal-sen
   w.ctl.beforeBatch = async () => { await w.call('POST', `/api/students/${sInv}/portal/invite`, { kind: 'student', email: 'corrida.inv@x.test' }, { cookie: admin }); };
   const rInv = await delWith(w, admin, sInv, pvInv.body.preview_token);
   ok(rInv.status === 409 && rInv.body.code === 'preview_stale' && w.row('SELECT count(*) n FROM students WHERE id = ?', sInv).n === 1
-    && w.row("SELECT count(*) n FROM portal_accounts WHERE email = 'corrida.inv@x.test'").n === 1,
+    && w.row("SELECT count(*) n FROM access_invites WHERE email = 'corrida.inv@x.test' AND student_id = ?", sInv).n === 1,
     'corrida com convite do Portal (com prévia): 409 preview_stale, aluno e convite preservados');
 
   // 5c. Check-in confirmado gravado antes do batch -> 409 bloqueio, nada apagado
@@ -447,7 +448,7 @@ const activatePortal = async (w, admin, sid, kind, email, name, pw = 'portal-sen
   ok(rf.status === 500 && w.row('SELECT count(*) n FROM students WHERE id = ?', sFail).n === 1
     && w.row('SELECT count(*) n FROM portal_accounts WHERE id = ?', fAcc.account_id).n === 1
     && w.row('SELECT count(*) n FROM portal_sessions WHERE account_id = ?', fAcc.account_id).n === 1
-    && w.row('SELECT count(*) n FROM portal_invites WHERE account_id = ?', fAcc.account_id).n === 1
+    && w.row('SELECT count(*) n FROM access_invites WHERE student_id = ?', sFail).n === 1
     && !w.deleted(sFail).length,
     'falha simulada no DELETE FROM portal_accounts: 500 com rollback integral (aluno, conta, sessão, convite e auditoria intactos)');
   ok(w.DB.raw.prepare('PRAGMA foreign_key_check').all().length === 0 && w.DB.raw.prepare('PRAGMA integrity_check').get().integrity_check === 'ok', 'integridade final do banco após todos os cenários P3-3');

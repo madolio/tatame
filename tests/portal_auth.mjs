@@ -1,5 +1,6 @@
-// Portal do Aluno, P2: ativação por convite, login, sessão própria, troca de senha, encerrar sessões, auditoria e abuso.
-// As contas, vínculos e convites são criados direto no banco (as rotas da equipe para isso são a P3).
+// Portal do Aluno: ativação pelo LINK de convite (72h, uso único), login, sessão própria, troca de senha, encerrar sessões, auditoria e abuso.
+// As contas e vínculos de partida são criados direto no banco; o acesso nasce do link emitido pela Gestão de Convites (/api/admin/invites)
+// e aceito em /api/invites/public/consume. O convite por código (portal/invite + portal/activate) foi desativado e responde 410.
 import assert from 'node:assert';
 import { createHash, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -49,66 +50,55 @@ const aBia = account('student', 'bia@x.test', 'Bia Trancada'); link(aBia, BIA, '
 const aMae = account('guardian', 'mae@x.test', 'Mae Responsavel'); link(aMae, TEO, 'guardian'); link(aMae, ANA, 'guardian');
 const aSolta = account('guardian', 'solta@x.test', 'Conta Sem Vinculo');
 const PW = 'luta-limpa-2026', PW2 = 'guarda-fechada-77';
-const activate = (email, code, password = PW, ip) => call('POST', '/api/portal/activate', { body: { email, code, password }, ip });
 const login = (email, password = PW, ip) => call('POST', '/api/portal/login', { body: { email, password }, ip });
 const me = cookie => call('GET', '/api/portal/me', { cookie });
+const issue = body => call('POST', '/api/admin/invites', { cookie: staffCk, body });
+const entry = async (email, sid, role = 'student', name) => { const r = await issue({ kind: 'entry', target_role: role, email, student_id: sid, ...(name ? { name } : {}) }); assert.equal(r.status, 201, 'emissão ' + JSON.stringify(r.body)); return r.body; };
+const accept = (token, password = PW, ip, extra = {}) => call('POST', '/api/invites/public/consume', { body: { token, password, ...extra }, ip });
+const invRow = id => raw.prepare('SELECT * FROM access_invites WHERE id = ?').get(id);
 
-// ================= ativação =================
-console.log('-- ativação --');
-let code = invite(aAna);
-{ const r = await activate('ana@x.test', code, 'curta'); ok(r.status === 400 && /entre 10 e 128/.test(r.body.error) && pendingOf(aAna).attempts === 0, 'senha fora da política: 400 antes de conferir o código (não gasta tentativa do convite)'); }
-{ const r = await activate('ana@x.test', 'AAAAA-AAAAA-AAAAA-AAAAA-AAAAA-A'); ok(r.status === 400 && /Convite inválido ou expirado/.test(r.body.error) && pendingOf(aAna).attempts === 1, 'código errado: 400 genérico e o convite pendente perde 1 tentativa'); }
-{ const r = await activate('nao-existe@x.test', code); ok(r.status === 400 && /Convite inválido ou expirado/.test(r.body.error), 'código certo com e-mail de outra pessoa (inexistente): mesma mensagem genérica'); }
-{ const r = await activate('teo@x.test', code); ok(r.status === 400 && /Convite inválido ou expirado/.test(r.body.error) && pendingOf(aAna) && !pendingOf(aTeo), 'código de uma conta usado com o e-mail de outra: recusado, o convite certo continua pendente'); }
+// ================= convite por código: desativado =================
+console.log('-- convite por código desativado --');
+{ const a = await call('POST', '/api/portal/activate', { body: { email: 'ana@x.test', code: 'AAAAA-AAAAA-AAAAA-AAAAA-AAAAA-A', password: PW } });
+  const b = await call('POST', `/api/students/${ANA}/portal/invite`, { cookie: staffCk, body: { kind: 'student', email: 'ana@x.test' } });
+  ok(a.status === 410 && b.status === 410 && /link/.test(a.body.error) && /link/.test(b.body.error), 'ativação e emissão por código respondem 410 e apontam para o link de 72h');
+  ok(raw.prepare('SELECT count(*) n FROM portal_invites').get().n === 0, 'nenhum código novo é gravado'); }
+
+// ================= ativação pelo link =================
+console.log('-- ativação pelo link de 72h --');
+let inv = await entry('ana@x.test', ANA);
+{ const r = await accept(inv.token, 'curta'); ok(r.status === 400 && /entre 10 e 128/.test(r.body.error) && !invRow(inv.invite.id).used_at, 'senha fora da política: 400 antes de usar o link (continua válido)'); }
+{ const r = await accept('f'.repeat(64)); ok(r.status === 404, 'token inexistente: 404'); }
+{ const r = await accept('curto'); ok(r.status === 400, 'token curto: 400'); }
 let anaCk;
-{ const r = await activate('ANA@x.test', code, PW); anaCk = r.cookie;
-  ok(r.status === 200 && /^tatame_pid=[0-9a-f]{64}$/.test(r.cookie), 'ativação certa (e-mail sem diferenciar maiúsculas): 200 e cookie de sessão do portal');
+{ const r = await accept(inv.token, PW); anaCk = r.cookie;
+  ok(r.status === 200 && r.body.session === true && /^tatame_pid=[0-9a-f]{64}$/.test(r.cookie), 'link certo: 200 e cookie de sessão do portal (a pessoa já entra)');
   ok(/Path=\/api\/portal;/.test(r.setCookie) && /HttpOnly/.test(r.setCookie) && /Secure/.test(r.setCookie) && /SameSite=Strict/.test(r.setCookie) && /Max-Age=1209600/.test(r.setCookie), 'cookie restrito a /api/portal, HttpOnly, Secure, SameSite=Strict, 14 dias');
-  const a = raw.prepare('SELECT * FROM portal_accounts WHERE id = ?').get(aAna), inv = raw.prepare('SELECT * FROM portal_invites WHERE account_id = ?').get(aAna);
-  ok(a.pass_hash && a.pass_salt && a.activated_at && inv.used_at && !inv.revoked_at, 'conta ativada (senha com sal, activated_at) e convite marcado como usado'); }
-{ const r = await activate('ana@x.test', code, 'outra-senha-boa-1'); ok(r.status === 400 && (await login('ana@x.test')).status === 200, 'convite reusado: 400, senha não muda'); }
-{ const r = await activate('ana@x.test', code.toLowerCase().replace(/-/g, ' '), 'outra-senha-boa-2'); ok(r.status === 400, 'mesmo código com outra grafia (minúsculas, espaços): continua usado'); }
+  const a = raw.prepare('SELECT * FROM portal_accounts WHERE id = ?').get(aAna);
+  ok(a.pass_hash && a.pass_salt && a.activated_at && invRow(inv.invite.id).used_at, 'conta ativada (senha com sal, activated_at) e link marcado como usado'); }
+{ const r = await accept(inv.token, 'outra-senha-boa-1'); ok(r.status === 410 && (await login('ana@x.test')).status === 200, 'link reusado: 410, senha não muda'); }
+{ const x = await entry('bia@x.test', BIA); raw.prepare('UPDATE access_invites SET expires_at = ? WHERE id = ?').run(new Date(Date.now() - 1000).toISOString(), x.invite.id);
+  ok((await accept(x.token)).status === 410, 'link vencido (72h): 410');
+  const y = await entry('bia@x.test', BIA); await call('POST', `/api/admin/invites/${y.invite.id}/revoke`, { cookie: staffCk, body: {} });
+  ok((await accept(y.token)).status === 410, 'link revogado pela equipe: 410'); }
 
-{ const c = invite(aBia, { hours: -1 }); ok((await activate('bia@x.test', c)).status === 400, 'convite vencido: 400 genérico');
-  raw.prepare('UPDATE portal_invites SET revoked_at = ? WHERE account_id = ?').run(new Date().toISOString(), aBia);
-  const c2 = invite(aBia); raw.prepare('UPDATE portal_invites SET revoked_at = ? WHERE account_id = ? AND used_at IS NULL AND revoked_at IS NULL').run(new Date().toISOString(), aBia);
-  ok((await activate('bia@x.test', c2)).status === 400, 'convite revogado pela equipe: 400 genérico'); }
-
-console.log('-- limite por convite --');
-{ const c = invite(aBia); let last;
-  for (let i = 0; i < 5; i++) last = await activate('bia@x.test', 'BBBBB-BBBBB-BBBBB-BBBBB-BBBBB-' + i, PW, '203.0.113.' + (10 + i));
-  const inv = raw.prepare('SELECT * FROM portal_invites WHERE account_id = ? ORDER BY created_at DESC, rowid DESC').get(aBia);
-  ok(last.status === 400 && inv.attempts === 5 && inv.revoked_at, '5 códigos errados (de redes diferentes): o convite é revogado');
-  ok((await activate('bia@x.test', c, PW, '203.0.113.99')).status === 400, 'depois de revogado por tentativas, nem o código certo ativa');
-  const ev = audits('portal_activation_failed').map(e => JSON.parse(e.detail));
-  ok(ev.some(d => d.limites.includes('convite') && d.conta === aBia), 'portal_activation_failed registra o convite esgotado (com a conta, sem e-mail nem código)'); }
-
-console.log('-- ativação simultânea --');
-{ const c = invite(aBia);
-  const [r1, r2] = await Promise.all([activate('bia@x.test', c, PW, '192.0.2.1'), activate('bia@x.test', c, PW2, '192.0.2.2')]);
-  const okCount = [r1, r2].filter(r => r.status === 200).length;
-  ok(okCount === 1 && [r1, r2].some(r => r.status === 400), 'duas ativações ao mesmo tempo com o mesmo convite: exatamente uma vence');
-  ok(raw.prepare('SELECT count(*) n FROM portal_sessions WHERE account_id = ?').get(aBia).n === 1 && audits('portal_activated').filter(e => JSON.parse(e.detail).conta === aBia).length === 1, 'só uma sessão e um evento de ativação'); }
-
-console.log('-- limite de tentativas de ativação por rede --');
-{ let r; for (let i = 0; i < 8; i++) r = await activate('ninguem@x.test', 'CCCCC-CCCCC-CCCCC-CCCCC-CCCCC-' + i, PW, '198.51.100.77');
-  ok(r.status === 400 && (await activate('ninguem@x.test', 'x', PW, '198.51.100.77')).status === 429, '8 erros do mesmo e-mail e rede: a 9ª tentativa recebe 429'); }
+console.log('-- aceite simultâneo --');
+{ const x = await entry('bia@x.test', BIA);
+  const [r1, r2] = await Promise.all([accept(x.token, PW, '192.0.2.1'), accept(x.token, PW2, '192.0.2.2')]);
+  ok([r1, r2].filter(r => r.status === 200).length === 1 && [r1, r2].some(r => r.status === 410), 'dois aceites ao mesmo tempo com o mesmo link: exatamente um vence');
+  ok(raw.prepare('SELECT count(*) n FROM portal_sessions WHERE account_id = ?').get(aBia).n === 1, 'só uma sessão aberta'); }
 
 // ================= política etária (fechada até a decisão) =================
-console.log('-- política etária pendente: falha fechada --');
-for (const [acc, email, motivo, label] of [[aTeo, 'teo@x.test', 'politica_etaria_pendente', 'aluno de 15 anos'], [aQuase, 'quase@x.test', 'politica_etaria_pendente', 'aluno que faz 18 amanhã'], [aSem, 'sem@x.test', 'idade_desconhecida', 'aluno sem data de nascimento']]) {
-  const c = invite(acc), r = await activate(email, c);
-  const d = audits('portal_access_denied').map(e => JSON.parse(e.detail)).find(x => x.conta === acc);
-  ok(r.status === 403 && pendingOf(acc) && !raw.prepare('SELECT pass_hash FROM portal_accounts WHERE id = ?').get(acc).pass_hash && d && d.motivo === motivo && d.etapa === 'ativacao',
-    `conta própria de ${label}: ativação recusada (403), convite continua pendente, sem senha gravada, negação auditada (${motivo})`);
+console.log('-- política etária pendente: falha fechada na emissão --');
+for (const [sid, email, re, label] of [[TEO, 'teo@x.test', /menores de 18/, 'aluno de 15 anos'], [QUASE, 'quase@x.test', /menores de 18/, 'aluno que faz 18 amanhã'], [SEM, 'sem@x.test', /data de nascimento/, 'aluno sem data de nascimento'], [INA, 'ina@x.test', /inativo/i, 'aluno inativo']]) {
+  const r = await issue({ kind: 'entry', target_role: 'student', email, student_id: sid });
+  ok(r.status === 409 && re.test(r.body.error) && !r.body.token, `conta própria de ${label}: convite recusado (409), nenhum link gerado`);
 }
-{ const c = invite(aDez); ok((await activate('dez@x.test', c)).status === 200, 'aluno que faz 18 anos hoje: ativa'); }
+{ const x = await entry('dez@x.test', DEZ); ok((await accept(x.token)).status === 200, 'aluno que faz 18 anos hoje: recebe o link e ativa'); }
 let maeCk;
-{ const c = invite(aMae), r = await activate('mae@x.test', c); maeCk = r.cookie;
+{ const x = await entry('mae@x.test', TEO, 'guardian', 'Mae Responsavel'), r = await accept(x.token); maeCk = r.cookie;
   const m = await me(maeCk);
   ok(r.status === 200 && m.body.students.map(s => s.name).join() === 'Ana Adulta,Teo Adolescente', 'responsável ativa e vê os dois alunos vinculados (inclusive o menor de idade)'); }
-{ const c = invite(aIna), r = await activate('ina@x.test', c); ok(r.status === 403 && audits('portal_access_denied').some(e => JSON.parse(e.detail).motivo === 'aluno_inativo'), 'aluno inativo: ativação recusada (aluno_inativo)'); }
-{ const c = invite(aSolta), r = await activate('solta@x.test', c); ok(r.status === 403 && audits('portal_access_denied').some(e => JSON.parse(e.detail).motivo === 'sem_vinculo'), 'conta sem vínculo: ativação recusada (sem_vinculo)'); }
 
 // ================= login =================
 console.log('-- login --');
@@ -164,14 +154,14 @@ console.log('-- acesso retirado durante a sessão --');
 // ================= troca de senha, sair, sair de todos =================
 console.log('-- senha e sessões --');
 { const s1 = (await login('ana@x.test', PW, '198.51.100.70')).cookie, s2 = (await login('ana@x.test', PW, '198.51.100.71')).cookie;
-  const c = invite(aAna);   // convite pendente que a troca de senha deve invalidar
+  const c = (await issue({ kind: 'recovery', target_role: 'student', email: 'ana@x.test' })).body;   // link de recuperação pendente que a troca de senha deve invalidar
   ok((await call('POST', '/api/portal/password', { cookie: s1, body: { current: 'errada-123456', password: PW2 } })).status === 400, 'troca de senha com a atual errada: 400');
   ok((await call('POST', '/api/portal/password', { cookie: s1, body: { current: PW, password: PW } })).status === 400, 'senha nova igual à atual: 400');
   ok((await call('POST', '/api/portal/password', { cookie: s1, body: { current: PW, password: 'ana@x.test' } })).status === 400, 'senha nova igual ao e-mail: 400');
   const r = await call('POST', '/api/portal/password', { cookie: s1, body: { current: PW, password: PW2 } });
   ok(r.status === 200 && /^tatame_pid=/.test(r.cookie) && r.cookie !== s1, 'troca de senha: 200 e sessão nova');
   ok((await me(s1)).status === 401 && (await me(s2)).status === 401 && (await me(r.cookie)).status === 200, 'todas as sessões antigas encerradas; só a nova vale');
-  ok(!pendingOf(aAna) && (await activate('ana@x.test', c, 'mais-uma-senha-9')).status === 400, 'convite pendente invalidado pela troca de senha');
+  ok(invRow(c.invite.id).revoked_at && (await accept(c.token, 'mais-uma-senha-9')).status === 410, 'link de recuperação pendente invalidado pela troca de senha');
   ok((await login('ana@x.test', PW, '198.51.100.72')).status === 401 && (await login('ana@x.test', PW2, '198.51.100.72')).status === 200, 'senha antiga não entra mais; a nova entra');
   const d = audits('portal_password_changed').map(e => JSON.parse(e.detail)).at(-1); ok(d.conta === aAna && d.sessoes_encerradas && d.convites_invalidados, 'portal_password_changed auditado');
   anaCk = r.cookie; }
@@ -186,15 +176,16 @@ console.log('-- senha e sessões --');
   ok(r2.status === 200 && /Max-Age=0/.test(r2.setCookie) && raw.prepare('SELECT count(*) n FROM portal_sessions WHERE account_id = ?').get(aAna).n === 0, 'sair de todos os aparelhos: nenhuma sessão da conta sobra');
   ok(audits('portal_sessions_revoked').some(e => JSON.parse(e.detail).conta === aAna), 'portal_sessions_revoked auditado'); }
 
-console.log('-- recuperação de senha por convite reemitido --');
-{ const s = (await login('ana@x.test', PW2, '198.51.100.90')).cookie, c = invite(aAna);
-  const r = await activate('ana@x.test', c, 'recuperada-senha-1', '198.51.100.91');
-  ok(r.status === 200 && (await me(s)).status === 401 && (await login('ana@x.test', 'recuperada-senha-1', '198.51.100.92')).status === 200, 'convite novo numa conta já ativada: define senha nova e encerra as sessões antigas');
-  ok(JSON.parse(audits('portal_activated').at(-1).detail).recuperacao === true, 'portal_activated marca recuperacao: true');
-  const a = raw.prepare('SELECT kind FROM portal_accounts WHERE id = ?').get(aAna);
-  ok(a.kind === 'student', 'campos extras no corpo não mudam a conta (mass assignment)'); }
-{ const c = invite(aBia); const r = await call('POST', '/api/portal/activate', { body: { email: 'bia@x.test', code: c, password: 'trocada-bia-01', kind: 'guardian', active: 1, account_id: aAna } });
-  ok(r.status === 200 && raw.prepare('SELECT kind FROM portal_accounts WHERE id = ?').get(aBia).kind === 'student' && (await me(r.cookie)).body.students[0].id === BIA, 'ativação com kind/account_id no corpo: ignorados, a conta é a do convite'); }
+console.log('-- recuperação de senha pelo link de 72h --');
+{ const s = (await login('ana@x.test', PW2, '198.51.100.90')).cookie;
+  const rec = await issue({ kind: 'recovery', target_role: 'student', email: 'ana@x.test' });
+  const r = await accept(rec.body.token, 'recuperada-senha-1', '198.51.100.91');
+  ok(rec.status === 201 && r.status === 200 && (await me(s)).status === 401 && (await login('ana@x.test', 'recuperada-senha-1', '198.51.100.92')).status === 200, 'link de recuperação: define senha nova e encerra as sessões antigas');
+  ok(audits('invite_recovery_consumed').length >= 1, 'invite_recovery_consumed auditado');
+  ok(raw.prepare('SELECT kind FROM portal_accounts WHERE id = ?').get(aAna).kind === 'student', 'a conta continua de aluno'); }
+{ const rec = await issue({ kind: 'recovery', target_role: 'student', email: 'bia@x.test' });
+  const r = await accept(rec.body.token, 'trocada-bia-01', undefined, { kind: 'guardian', active: 1, account_id: aAna, target_role: 'admin' });
+  ok(r.status === 200 && raw.prepare('SELECT kind FROM portal_accounts WHERE id = ?').get(aBia).kind === 'student' && (await me(r.cookie)).body.students[0].id === BIA, 'aceite com kind/account_id/target_role no corpo: ignorados, a conta é a do link'); }
 
 // ================= auditoria sem dados pessoais =================
 console.log('-- auditoria --');

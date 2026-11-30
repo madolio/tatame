@@ -12,9 +12,10 @@ import { chromium } from 'playwright-core';
 import { makeD1 } from './d1shim.mjs';
 import { generateCode, buildSetupSql } from '../tools/setup-token.mjs';
 import { pagesPath, redirect308 } from './pages_urls.mjs';
+import { comConviteLink } from './convite_link_adaptador.mjs';   // convite por código desativado: preparação pelo link de 72h
 
 if (!process.env.TATAME_CHROME) { console.error('Defina TATAME_CHROME.'); process.exit(2); }
-const W = (await import('../web/_worker.js')).default;
+const W = comConviteLink((await import('../web/_worker.js')).default);
 const ROOT = fileURLToPath(new URL('..', import.meta.url)), WEB = path.join(ROOT, 'web');
 const SHOTS = path.join(os.tmpdir(), 'tatame-portal-pwa-shots'); fs.rmSync(SHOTS, { recursive: true, force: true }); fs.mkdirSync(SHOTS, { recursive: true });
 const DB = makeD1(); DB.load(path.join(ROOT, 'db/schema.sql')); DB.load(path.join(ROOT, 'db/seed_tecnicas.sql'));

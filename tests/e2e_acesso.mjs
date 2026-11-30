@@ -8,9 +8,10 @@ import { createRequire } from 'node:module';
 import fs from 'node:fs'; import path from 'node:path'; import os from 'node:os'; import assert from 'node:assert'; import { fileURLToPath } from 'node:url';
 import { makeD1 } from './d1shim.mjs';
 import { generateCode, buildSetupSql } from '../tools/setup-token.mjs';
+import { comConviteLink } from './convite_link_adaptador.mjs';   // convite por código desativado: preparação pelo link de 72h
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.TATAME_CHROME ? 'playwright-core' : 'playwright');
-const W = (await import('../web/_worker.js')).default;
+const W = comConviteLink((await import('../web/_worker.js')).default);
 const ROOT = fileURLToPath(new URL('..', import.meta.url)), WEB = path.join(ROOT, 'web'), SHOTS = path.join(os.tmpdir(), 'tatame-shots-acesso');
 fs.rmSync(SHOTS, { recursive: true, force: true }); fs.mkdirSync(SHOTS, { recursive: true });
 const TYPES = { '.html': 'text/html', '.js': 'application/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.webmanifest': 'application/manifest+json', '.png': 'image/png' };
@@ -97,26 +98,22 @@ await step('"criar academia" numa instalação configurada: só informação, ne
   assert.equal(await r.locator('form').count(), 0, 'nenhum formulário de cadastro'); assert.equal(C3.writes.length, 0, 'nenhuma requisição de escrita');
   assert.ok(await noHScroll(r)); await shot(r, 'criar-academia-info');
 });
-await step('convite de professor/equipe: só orientação, nenhuma escrita', async () => {
-  await r.click('[data-ax=home]'); await r.click('#ax-path-invite'); await r.click('[data-ax=invite-staff]');
-  await r.waitForFunction(() => document.querySelector('[data-ax=invite-staff]')?.getAttribute('aria-selected') === 'true');
-  assert.equal(await r.locator('#ax-invite-form').count(), 0); assert.equal(C3.writes.length, 0);
-  await shot(r, 'convite-equipe');
+await step('"Já tenho convite": pede o LINK (o código foi desativado), nenhuma escrita', async () => {
+  await r.click('[data-ax=home]'); await r.click('#ax-path-invite'); await r.waitForSelector('#ax-invite-form');
+  assert.equal(await r.locator('#ax-invite-form [name=link]').count(), 1); assert.equal(await r.locator('#ax-invite-form [name=code]').count(), 0, 'campo de código ainda na tela');
+  assert.equal(C3.writes.length, 0); await shot(r, 'convite-link');
 });
-await step('convite do Portal a partir de "/": código errado recusado; certo ativa e abre o Portal com sessão própria', async () => {
-  await r.click('[data-ax=invite-portal]'); await r.waitForSelector('#ax-invite-form');
-  await r.fill('#ax-invite-form [name=email]', 'paula@x.test'); await r.fill('#ax-invite-form [name=code]', 'AAAAA-AAAAA-AAAAA-AAAAA-AAAAA-A');
-  await r.fill('#ax-invite-form [name=password]', 'portal-senha-26'); await r.fill('#ax-invite-form [name=password_confirm]', 'portal-senha-26');
-  await r.click('#ax-invite-form button[type=submit]'); await r.waitForFunction(() => document.querySelector('#ax-invite-form [name=password]')?.value === '');
-  assert.ok((await errText(r)).length > 0, 'código errado: mensagem de erro'); assert.ok(!(await cookies(C3.ctx)).includes('tatame_pid'), 'código errado: nenhuma sessão do Portal');
-  await r.fill('#ax-invite-form [name=code]', inv.code); await r.fill('#ax-invite-form [name=password]', 'portal-senha-26'); await r.fill('#ax-invite-form [name=password_confirm]', 'portal-senha-26');
-  await r.click('#ax-invite-form button[type=submit]'); await r.waitForFunction(() => /Acesso ativado/.test(document.body.textContent));
-  const w = C3.writes.filter(x => x.path === '/api/portal/activate');
-  assert.ok(w.length === 2 && w.every(x => x.csrf === '1'), 'ativação enviada com x-tatame');
+await step('convite do Portal a partir de "/": link inválido recusado; o link certo abre o Portal, ativa e cria só a sessão do Portal', async () => {
+  await r.fill('#ax-invite-form [name=link]', 'https://tatame.test/aluno/#/convite?token=curto'); await r.click('#ax-invite-form button[type=submit]');
+  assert.ok((await errText(r)).length > 0, 'link inválido: mensagem de erro'); assert.ok(!(await cookies(C3.ctx)).includes('tatame_pid'), 'nenhuma sessão do Portal');
+  await r.fill('#ax-invite-form [name=link]', `https://tatame.test/aluno/#/convite?token=${inv.code}`); await r.click('#ax-invite-form button[type=submit]');
+  await r.waitForSelector('#f-inv'); await r.fill('#f-inv [name=password]', 'portal-senha-26'); await r.fill('#f-inv [name=confirm]', 'portal-senha-26');
+  await r.click('#f-inv button[type=submit]'); await r.waitForFunction(() => location.pathname.startsWith('/aluno/') && /Paula/.test(document.body.textContent));
+  const w = C3.writes.filter(x => x.path === '/api/invites/public/consume');
+  assert.ok(w.length === 1 && w.every(x => x.csrf === '1'), 'aceite do link enviado com x-tatame');
   const ck = await cookies(C3.ctx);
   assert.ok(ck.includes('tatame_pid') && !ck.includes('tatame_sid'), 'sessão do Portal criada; nenhuma sessão de equipe');
   await shot(r, 'convite-ativado');
-  await r.click('a[href="/aluno/"]'); await r.waitForFunction(() => location.pathname.startsWith('/aluno/') && /Paula/.test(document.body.textContent));
   const acc = A.raw.prepare("SELECT kind, active, activated_at FROM portal_accounts WHERE email = 'paula@x.test'").get();
   assert.ok(acc && acc.kind === 'student' && acc.active === 1 && acc.activated_at, 'conta do Portal da aluna ativada no banco');
   assert.ok(await noHScroll(r));

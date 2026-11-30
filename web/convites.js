@@ -169,7 +169,14 @@
       btn.disabled = true;
       try {
         const res = await api('POST', '/api/admin/invites', fd);
+        if (res.linked) {   // a pessoa já tem conta ativa no portal: o aluno foi vinculado direto, sem gerar link
+          closeTkModal();
+          toast(res.already_linked ? 'Esta conta já estava vinculada a este aluno.' : 'Já tinha conta no portal: aluno vinculado. Nenhum link foi gerado.', 'success');
+          document.dispatchEvent(new CustomEvent('tatame:invite-issued', { detail: { linked: true } }));
+          return;
+        }
         INV.lastIssued = res;
+        document.dispatchEvent(new CustomEvent('tatame:invite-issued', { detail: { id: res.invite && res.invite.id, kind: res.invite && res.invite.kind } }));
         closeTkModal();
         toast(mode === 'recovery' ? 'Link de recuperação (72h) gerado.' : 'Link de convite (72h) gerado.', 'success');
         if (route()[0] === 'convites') {

@@ -6,10 +6,11 @@ import fs from 'node:fs'; import path from 'node:path'; import os from 'node:os'
 import { randomUUID } from 'node:crypto';
 import { makeD1 } from './d1shim.mjs';
 import { generateCode, buildSetupSql } from '../tools/setup-token.mjs';
+import { comConviteLink } from './convite_link_adaptador.mjs';   // convite por código desativado: preparação pelo link de 72h
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.TATAME_CHROME ? 'playwright-core' : 'playwright');
 const launch = () => chromium.launch(process.env.TATAME_CHROME ? { executablePath: process.env.TATAME_CHROME } : {});
-const W = (await import('../web/_worker.js')).default;
+const W = comConviteLink((await import('../web/_worker.js')).default);
 const ROOT = fileURLToPath(new URL('..', import.meta.url)), WEB = path.join(ROOT, 'web'), SHOTS = path.join(os.tmpdir(), 'tatame-shots-portal');
 fs.rmSync(SHOTS, { recursive: true, force: true }); fs.mkdirSync(SHOTS, { recursive: true });
 const DB = makeD1(); DB.load(path.join(ROOT, 'db/schema.sql')); DB.load(path.join(ROOT, 'db/seed_tecnicas.sql')); const SETUP = generateCode(); DB.raw.exec(buildSetupSql(SETUP));
@@ -53,12 +54,12 @@ const invite = async (sid, body) => (await api('POST', `/api/students/${sid}/por
 const anaInv = await invite(ANA, { kind: 'student', email: 'ana@x.test' });
 // O segundo vínculo de uma conta ainda não ativada reemite o convite (o primeiro código deixa de valer): vale o último.
 await invite(TEO, { kind: 'guardian', email: 'mae@x.test', name: 'Mãe dos Dois' }); const maeInv = await invite(LU, { kind: 'guardian', email: 'mae@x.test', name: 'Mãe dos Dois' });
-// Conta própria de menor: a equipe não consegue emitir (política fechada); para provar a tela, o convite entra direto no banco.
-const { createHash } = await import('node:crypto'); const { generateCode: inviteCode, normalizeCode } = await import('../tools/reset-code.mjs');
-const miaAcc = randomUUID(), miaCode = inviteCode();
-raw.prepare("INSERT INTO portal_accounts (id, kind, name, email) VALUES (?, 'student', 'Mia Quinze', 'mia@x.test')").run(miaAcc);
-raw.prepare("INSERT INTO portal_links (id, account_id, student_id, relation) VALUES (?, ?, ?, 'self')").run(randomUUID(), miaAcc, MIA);
-raw.prepare('INSERT INTO portal_invites (id, account_id, code_hash, expires_at) VALUES (?, ?, ?, ?)').run(randomUUID(), miaAcc, createHash('sha256').update('tatame-portal-invite:' + normalizeCode(miaCode)).digest('hex'), new Date(Date.now() + 3600e3).toISOString());
+// Conta própria de menor: a equipe não consegue emitir (política fechada). Para provar a tela, o convite sai quando a Mia ainda consta
+// como adulta e a data de nascimento é corrigida depois: o link cria a conta, mas a sessão não abre (a idade é conferida de novo).
+const miaBirth = raw.prepare('SELECT birth_date FROM students WHERE id = ?').get(MIA).birth_date;
+raw.prepare("UPDATE students SET birth_date = '1990-01-01' WHERE id = ?").run(MIA);
+const miaCode = (await invite(MIA, { kind: 'student', email: 'mia@x.test' })).code;
+raw.prepare('UPDATE students SET birth_date = ? WHERE id = ?').run(miaBirth, MIA);
 const PW = 'luta-limpa-2026';
 
 // ---------- navegador ----------
@@ -76,7 +77,7 @@ async function context(viewport) {
   });
   const page = await ctx.newPage();
   page.on('pageerror', e => errors.push('pageerror: ' + e.message));
-  page.on('console', m => { if (m.type() === 'error' && !/status of (40[01349]|500)|fonts/.test(m.text())) errors.push('console: ' + m.text()); });
+  page.on('console', m => { if (m.type() === 'error' && !/status of (40[01349]|410|500)|fonts/.test(m.text())) errors.push('console: ' + m.text()); });
   return { ctx, page };
 }
 let n = 0;
@@ -86,10 +87,15 @@ const step = async (name, fn) => { try { await fn(); console.log('ok  ', name); 
   await browser.close(); process.exit(1); } };
 const noHScroll = page => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
 const errText = page => page.locator('#err .alert').textContent({ timeout: 5000 });
-async function fillActivate(page, email, code, pw = PW) {
-  await page.fill('#f-act [name=email]', email); await page.fill('#f-act [name=code]', code);
-  await page.fill('#f-act [name=password]', pw); await page.fill('#f-act [name=confirm]', pw); await page.evaluate(() => { const e = document.querySelector('#err'); if (e) e.innerHTML = ''; }); await page.click('#f-act button[type=submit]');
+// Convite por LINK de 72h (o código foi desativado): abre o link do convite e cria a senha. "email" fica por compatibilidade dos roteiros.
+async function fillActivate(page, email, code, pw = PW, confirm = pw) {
+  await page.goto('https://tatame.test/aluno/#/convite?token=' + code);
+  await page.waitForSelector('#f-inv, #inv-box .alert.error');
+  if (!(await page.locator('#f-inv').count())) return;
+  await page.fill('#f-inv [name=password]', pw); await page.fill('#f-inv [name=confirm]', confirm);
+  await page.evaluate(() => { const e = document.querySelector('#err'); if (e) e.innerHTML = ''; }); await page.click('#f-inv button[type=submit]');
 }
+const linkErr = page => page.locator('#inv-box .alert.error').textContent({ timeout: 5000 });
 async function login(page, email, pw = PW) { await page.fill('#f-login [name=email]', email); await page.fill('#f-login [name=password]', pw); await page.evaluate(() => { const e = document.querySelector('#err'); if (e) e.innerHTML = ''; }); await page.click('#f-login button[type=submit]'); }
 
 const M = await context({ width: 390, height: 844 }), page = M.page;
@@ -104,27 +110,24 @@ await step('/aluno redireciona para /aluno/ e abre a tela de entrada, sem o app 
   assert.ok(!requested.some(p => ['/app.js', '/agenda.js', '/app.css', '/sw.js'].includes(p)), 'o portal não carrega arquivos do app da equipe');
   assert.ok(await noHScroll(page)); await shot(page, 'entrar-390');
 });
-await step('ativação com código errado: mensagem genérica e campos de senha limpos', async () => {
-  await page.click('a[href="#/ativar"]'); await page.waitForSelector('#f-act');
-  await fillActivate(page, 'ana@x.test', 'AAAAA-AAAAA-AAAAA-AAAAA-AAAAA-A');
-  assert.match(await errText(page), /Convite inválido ou expirado/);
-  assert.equal(await page.inputValue('#f-act [name=password]'), ''); await shot(page, 'ativar-erro');
+await step('link de convite inválido: explica e não pede senha', async () => {
+  await fillActivate(page, 'ana@x.test', 'f'.repeat(64));
+  assert.match(await linkErr(page), /não é válido/); assert.equal(await page.locator('#f-inv').count(), 0); await shot(page, 'ativar-erro');
 });
-await step('senhas diferentes: recusado no navegador, sem gastar tentativa', async () => {
-  await page.fill('#f-act [name=email]', 'ana@x.test'); await page.fill('#f-act [name=code]', anaInv.code);
-  await page.fill('#f-act [name=password]', PW); await page.fill('#f-act [name=confirm]', PW + 'x'); await page.evaluate(() => { const e = document.querySelector('#err'); if (e) e.innerHTML = ''; }); await page.click('#f-act button[type=submit]');
+await step('senhas diferentes: recusado no navegador e o link continua válido', async () => {
+  await fillActivate(page, 'ana@x.test', anaInv.code, PW, PW + 'x');
   assert.match(await errText(page), /não conferem/);
-  assert.equal(raw.prepare('SELECT attempts FROM portal_invites WHERE account_id = (SELECT id FROM portal_accounts WHERE email = ?) AND used_at IS NULL').get('ana@x.test').attempts, 1);
+  assert.equal(raw.prepare("SELECT used_at FROM access_invites WHERE email = 'ana@x.test'").get().used_at, null);
 });
-await step('convite vencido: mesma mensagem genérica', async () => {
+await step('link vencido (72 h): explica', async () => {
   const exp = await invite(BRUNO, { kind: 'student', email: 'bruno@x.test' });
-  raw.prepare("UPDATE portal_invites SET expires_at = ? WHERE account_id = (SELECT id FROM portal_accounts WHERE email = 'bruno@x.test')").run(new Date(Date.now() - 60e3).toISOString());
-  await page.fill('#f-act [name=code]', ''); await fillActivate(page, 'bruno@x.test', exp.code);
-  assert.match(await errText(page), /Convite inválido ou expirado/);
+  raw.prepare("UPDATE access_invites SET expires_at = ? WHERE email = 'bruno@x.test'").run(new Date(Date.now() - 60e3).toISOString());
+  await fillActivate(page, 'bruno@x.test', exp.code);
+  assert.match(await linkErr(page), /expirou/);
 });
 await step('conta própria de menor de 18: bloqueada com a mensagem de acesso indisponível (política atual)', async () => {
   await fillActivate(page, 'mia@x.test', miaCode);
-  assert.match(await errText(page), /não está disponível para esta conta/); await shot(page, 'ativar-menor');
+  await page.waitForSelector('#f-login'); assert.match(await page.textContent('.alert.error'), /ainda não está liberado/); await shot(page, 'ativar-menor');
 });
 await step('ativação certa: entra no portal, formulário limpo, nada sensível no armazenamento do navegador', async () => {
   await fillActivate(page, 'ana@x.test', anaInv.code);
@@ -324,14 +327,13 @@ await step('perfil: troca certa encerra as outras sessões, mantém esta e nada 
 await step('isolamento: telas novas pedem só o aluno da sessão; outro id = 404 na API', async () => {
   const ck = await pidCookie();
   for (const sub of ['attendance', 'progress']) assert.equal((await portalGet(`/api/portal/students/${BRUNO}/${sub}`, ck)).status, 404);
-  assert.ok(attCalls.length > 0 && requested.filter(p => p.startsWith('/api/') && !p.startsWith('/api/portal/') && p !== '/api/status').length === 0, 'nenhuma rota da equipe');
+  assert.ok(attCalls.length > 0 && requested.filter(p => p.startsWith('/api/') && !p.startsWith('/api/portal/') && !p.startsWith('/api/invites/public/') && p !== '/api/status').length === 0, 'nenhuma rota da equipe');
 });
 
-await step('convite já usado: não ativa de novo', async () => {
+await step('link já usado: não ativa de novo', async () => {
   const other = await context({ width: 390, height: 844 });
-  await other.page.goto('https://tatame.test/aluno/#/ativar'); await other.page.waitForSelector('#f-act');
   await fillActivate(other.page, 'ana@x.test', anaInv.code, 'outra-senha-boa-9');
-  assert.match(await errText(other.page), /Convite inválido ou expirado/); await other.ctx.close();
+  assert.match(await linkErr(other.page), /já foi usado/); await other.ctx.close();
 });
 await step('sair: volta para a entrada e a sessão acaba no servidor', async () => {
   await page.click('.nav a[href="#/perfil"]'); await page.click('[data-act=logout]'); await page.waitForSelector('#f-login');
@@ -363,13 +365,13 @@ await step('sessão da equipe não autentica o portal (e o portal não chama rot
   await s.ctx.addCookies([{ name, value, domain: 'tatame.test', path: '/', secure: true, httpOnly: true }]);
   requested.length = 0;
   await s.page.goto('https://tatame.test/aluno/'); await s.page.waitForSelector('#f-login');
-  assert.ok(!requested.some(p => p.startsWith('/api/') && !p.startsWith('/api/portal/') && p !== '/api/status'), 'nenhuma rota da equipe chamada');
+  assert.ok(!requested.some(p => p.startsWith('/api/') && !p.startsWith('/api/portal/') && !p.startsWith('/api/invites/public/') && p !== '/api/status'), 'nenhuma rota da equipe chamada');
   await s.ctx.close();
 });
 // Troca de filho pela barra de filhos (Sprint 4): um botão por filho com vínculo ativo.
 const pickKid = (p, id) => p.click(`.kid-bar [data-act=switch-kid][data-id="${id}"]`);
 await step('responsável: barra só com os filhos vinculados; id adulterado no navegador é ignorado', async () => {
-  await page.click('a[href="#/ativar"]'); await page.waitForSelector('#f-act'); await fillActivate(page, 'mae@x.test', maeInv.code);
+  await fillActivate(page, 'mae@x.test', maeInv.code);
   await page.waitForSelector('.kid-bar [data-act=switch-kid]');
   const opts = await page.$$eval('.kid-bar [data-act=switch-kid]', b => b.map(x => [x.dataset.id, x.lastChild.textContent.trim()]));
   assert.deepEqual(opts.map(o => o[0]).sort(), [LU, TEO].sort()); assert.deepEqual(opts.map(o => o[1]).sort(), ['Lu', 'Teo']);
@@ -444,9 +446,7 @@ await step('família: desktop com os cartões dos filhos lado a lado', async () 
 await step('família: responsável com um só filho vê "Meus filhos" com um cartão, sem barra de troca', async () => {
   const inv = await invite(BRUNO, { kind: 'guardian', email: 'pai@x.test', name: 'Pai Único' });
   const X = await context({ width: 390, height: 844 });
-  await X.page.goto('https://tatame.test/aluno/#/ativar'); await X.page.waitForSelector('#f-act');
-  await X.page.fill('#f-act [name=email]', 'pai@x.test'); await X.page.fill('#f-act [name=code]', inv.code);
-  await X.page.fill('#f-act [name=password]', PW); await X.page.fill('#f-act [name=confirm]', PW); await X.page.click('#f-act button[type=submit]');
+  await fillActivate(X.page, 'pai@x.test', inv.code);
   await X.page.waitForSelector('.fam-hub.is-one .kc-name'); assert.equal(await X.page.locator('.nav a[href="#/familia"]').count(), 1);
   assert.equal(await X.page.locator('.nav a').count(), 8);   // Família + cinco seções da P5 + Diário + Check-in
   assert.equal(await X.page.locator('.fam-hub .kc').count(), 1); assert.equal(await X.page.locator('.kid-bar').count(), 0, 'sem barra de troca com um filho');

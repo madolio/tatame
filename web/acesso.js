@@ -3,7 +3,8 @@
    Regras de segurança preservadas integralmente:
    - Criação self-service de nova academia via POST /api/public/academies/register (trial automático de 7 dias, tenant isolado);
    - Criação inicial via POST /api/setup quando o servidor indica setup_needed = true (com setup_code);
-   - Ativação por convite do Portal via POST /api/portal/activate (redireciona para /aluno/);
+   - Convite por LINK (72h, uso único; /api/invites/public/check e /consume): o link de equipe abre aqui (#/convite?token=…,
+     #/recuperar?token=…); o de aluno/responsável abre no Portal (/aluno/). O convite por código foi desativado;
    - Recuperação de acesso da equipe via POST /api/reset;
    - Login da equipe via POST /api/login. */
 'use strict';
@@ -374,112 +375,103 @@
   // ===================================================================
   // 3. Caminho B — Já tenho convite (Portal do Aluno end-to-end + Equipe)
   // ===================================================================
+  // Caminho B: o acesso nasce do LINK de convite enviado pela academia. Sem o link aberto, a pessoa pode colá-lo aqui;
+  // o link do Portal (aluno/responsável) segue para /aluno/ e o da equipe abre a tela de convite desta página.
   function renderInvite(tab = 'portal', msg = '') {
     AX.view = 'invite';
     AX.inviteTab = tab;
-    const isPortal = tab === 'portal';
-
     axShell(`
       <div class="ax-flow-head">
         <button type="button" class="ax-back" data-ax="home">${axIco('left', 16)} Voltar</button>
         <h2>Entrar com convite</h2>
-        <p>Escolha o tipo de convite que você recebeu da sua academia.</p>
+        <p>Abra o <b>link de convite</b> que a academia enviou para você (uso único, válido por 72 horas). Se preferir, cole o link abaixo.</p>
       </div>
-
-      <div class="ax-seg" role="tablist" aria-label="Tipo de convite">
-        <button type="button" role="tab" aria-selected="${isPortal}" class="${isPortal ? 'on' : ''}" data-ax="invite-portal">Aluno ou responsável</button>
-        <button type="button" role="tab" aria-selected="${!isPortal}" class="${!isPortal ? 'on' : ''}" data-ax="invite-staff">Professor / equipe</button>
-      </div>
-
-      ${isPortal ? `
-        ${alertHtml('inv-err', 'err', msg)}
-        <form id="ax-invite-form" class="stack ax-form" novalidate>
-          <label class="field"><span>E-mail cadastrado na academia</span>
-            <input class="input" name="email" type="email" autocomplete="username" inputmode="email" placeholder="seu@email.com" required autofocus></label>
-          <label class="field"><span>Código do convite <small>uso único · 72h</small></span>
-            <input class="input ax-code" name="code" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" maxlength="40" placeholder="XXXXX-XXXXX-XXXXX-XXXXX-XXXXX-X" required></label>
-          <div>
-            ${pwInput('password', 'Crie sua senha', 'new-password', { min: 10, hint: 'mín. 10 caracteres' })}
-          </div>
-          <div>
-            ${pwInput('password_confirm', 'Repita sua senha', 'new-password', { min: 10 })}
-            <div class="ax-pw-rules">
-              <span class="ax-pw-rule" data-rule="len">Pelo menos 10 caracteres</span>
-              <span class="ax-pw-rule" data-rule="match">As senhas conferem</span>
-            </div>
-          </div>
-          <button class="btn block ax-submit" type="submit">Validar convite e ativar acesso</button>
-        </form>
-        <p class="muted xs" style="margin:12px 0 0;line-height:1.5">Se o código estiver expirado ou já tiver sido usado, peça um novo convite à recepção ou ao professor. Cada novo código substitui o anterior.</p>
-      ` : `
-        <div class="ax-info-card">
-          <b>Acesso para professores e equipe</b>
-          <p>Atualmente, o cadastro de professores é feito pelo administrador ou por outro professor da academia, definindo seu e-mail e senha inicial — ainda não existe ativação de equipe por código de convite.</p>
-          <ul class="ax-checklist">
-            <li>${axIco('check', 15)}<span>Recebeu e-mail e senha inicial da academia? Use a tela de login e troque sua senha em <b>Ajustes</b>.</span></li>
-            <li>${axIco('check', 15)}<span>Recebeu um <b>código de recuperação</b> de 30 minutos? Use a recuperação de acesso abaixo.</span></li>
-          </ul>
-        </div>
-        <div class="stack" style="margin-top:16px">
-          <button type="button" class="btn block ax-submit" data-ax="home">Entrar com e-mail e senha</button>
-          <button type="button" class="btn ghost block ax-submit" data-ax="reset">Tenho um código de recuperação</button>
-        </div>
-      `}
+      ${alertHtml('inv-err', 'err', msg)}
+      <form id="ax-invite-form" class="stack ax-form" novalidate>
+        <label class="field"><span>Link do convite</span>
+          <input class="input" name="link" autocomplete="off" spellcheck="false" placeholder="https://…/#/convite?token=…" required autofocus></label>
+        <button class="btn block ax-submit" type="submit">Continuar</button>
+      </form>
+      <p class="muted xs" style="margin:12px 0 0;line-height:1.5">Vale para alunos, responsáveis e equipe. Link expirado ou já usado? Peça um novo convite ao administrador da academia.</p>
     `, {
       kicker: 'Caminho B · Primeiro acesso por convite',
       heroTitle: 'Ative seu acesso <em>com segurança.</em>',
       heroLead: 'O convite conecta sua conta diretamente à academia correta, sem cadastro aberto.'
     });
+    $('#ax-invite-form').onsubmit = e => {
+      e.preventDefault();
+      const raw = String(formObj(e.target).link || '').trim();
+      const m = raw.match(/(\/aluno\/)?#\/(convite|recuperar)\?token=([A-Za-z0-9%_-]{32,})/);
+      if (!m) return setAlert('inv-err', 'err', 'Link de convite inválido. Copie o link completo enviado pela academia.');
+      location.href = `${m[1] ? '/aluno/' : '/'}#/${m[2]}?token=${m[3]}`;
+      if (!m[1]) renderTokenInvite(m[2], decodeURIComponent(m[3]));
+    };
+  }
 
-    if (!isPortal) return;
-    const form = $('#ax-invite-form');
+  // Link de convite/recuperação da EQUIPE (#/convite?token=… ou #/recuperar?token=…): confere o link, pede nome e senha e entra.
+  const TK_STATUS_MSG = { invalido: 'Este link de convite não é válido. Confira se copiou o link completo ou peça um novo ao administrador.',
+    utilizado: 'Este link já foi usado (vale uma única vez). Se a sua conta já existe, entre com o seu e-mail e senha.',
+    revogado: 'Este link foi cancelado pela academia. Peça um novo convite.', expirado: 'Este link expirou (validade de 72 horas). Peça um novo convite ao administrador.' };
+  const TK_ROLE = { admin: 'Administrador', professor: 'Professor', student: 'Aluno', guardian: 'Responsável' };
+  async function renderTokenInvite(kind, token) {
+    AX.view = 'token-invite';
+    const recovery = kind === 'recuperar';
+    const frame = inner => axShell(`
+      <div class="ax-flow-head">
+        <button type="button" class="ax-back" data-ax="home">${axIco('left', 16)} Voltar</button>
+        <h2>${recovery ? 'Criar nova senha' : 'Aceitar convite'}</h2>
+      </div>${inner}`, {
+      kicker: recovery ? 'Recuperação de acesso · link de 72h' : 'Convite da academia · link de 72h',
+      heroTitle: recovery ? 'Volte ao tatame <em>com segurança.</em>' : 'Bem-vindo à <em>equipe.</em>',
+      heroLead: 'O link vale uma única vez. A senha é sua: a academia não a conhece.'
+    });
+    frame('<p class="muted">Conferindo o link…</p>');
+    let info;
+    try {
+      const r = await fetch('/api/invites/public/check?token=' + encodeURIComponent(token), { cache: 'no-store', credentials: 'same-origin' });
+      info = await r.json().catch(() => ({}));
+      if (r.status === 501) info = { status: 'indisponivel' };
+    } catch { info = { status: 'sem_rede' }; }
+    if (AX.view !== 'token-invite') return;
+    if (!info.valid) {
+      const m = info.status === 'sem_rede' ? 'Sem conexão com o servidor. Verifique sua internet e tente novamente.'
+        : info.status === 'indisponivel' ? 'Os convites por link ainda não estão disponíveis nesta instalação.' : (TK_STATUS_MSG[info.status] || TK_STATUS_MSG.invalido);
+      return frame(`${alertHtml('tk-err', 'err', m)}<button type="button" class="btn block ax-submit" data-ax="home">Ir para o login</button>`);
+    }
+    if (info.target_role === 'student' || info.target_role === 'guardian') { location.href = `/aluno/#/${kind}?token=${encodeURIComponent(token)}`; return; }
+    const until = new Date(info.expires_at).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
+    frame(`
+      <p class="muted" style="margin:0 0 12px">${recovery ? 'Link de nova senha' : 'Convite'} para <b>${esc(info.email)}</b> · ${esc(TK_ROLE[info.target_role] || '')} · válido até ${esc(until)}.</p>
+      ${alertHtml('tk-err', 'err', '')}
+      <form id="ax-token-form" class="stack ax-form" novalidate>
+        ${recovery ? '' : `<label class="field"><span>Seu nome</span><input class="input" name="name" maxlength="100" autocomplete="name" value="${esc(info.name || '')}" required></label>`}
+        <div>${pwInput('password', recovery ? 'Nova senha' : 'Crie sua senha', 'new-password', { min: 10, hint: 'mín. 10 caracteres' })}</div>
+        <div>${pwInput('password_confirm', 'Repita a senha', 'new-password', { min: 10 })}
+          <div class="ax-pw-rules"><span class="ax-pw-rule" data-rule="len">Pelo menos 10 caracteres</span><span class="ax-pw-rule" data-rule="match">As senhas conferem</span></div></div>
+        <button class="btn block ax-submit" type="submit">${recovery ? 'Salvar nova senha e entrar' : 'Aceitar convite e entrar'}</button>
+      </form>`);
+    const form = $('#ax-token-form');
     bindPwRules(form, 'password', 'password_confirm');
     form.onsubmit = async e => {
       e.preventDefault();
-      const b = formObj(e.target);
-      setAlert('inv-err', 'err', '');
-      const email = String(b.email || '').trim().toLowerCase();
-      const code = String(b.code || '').trim();
-      const password = String(b.password || '');
-      const confirm = String(b.password_confirm || '');
-      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return setAlert('inv-err', 'err', 'Informe o e-mail cadastrado na academia.');
-      if (!code) return setAlert('inv-err', 'err', 'Informe o código do convite.');
-      if (password.length < 10) return setAlert('inv-err', 'err', 'A senha precisa ter pelo menos 10 caracteres.');
-      if (password !== confirm) return setAlert('inv-err', 'err', 'As senhas não conferem.');
-
+      const b = formObj(e.target), password = String(b.password || ''), confirm = String(b.password_confirm || ''), name = b.name !== undefined ? String(b.name).trim() : undefined;
+      setAlert('tk-err', 'err', '');
+      if (name !== undefined && name.length < 2) return setAlert('tk-err', 'err', 'Informe o seu nome.');
+      if (password.length < 10) return setAlert('tk-err', 'err', 'A senha precisa ter pelo menos 10 caracteres.');
+      if (password !== confirm) return setAlert('tk-err', 'err', 'As senhas não conferem.');
       const btn = e.target.querySelector('button[type=submit]');
       btn.classList.add('loading'); btn.disabled = true;
       try {
-        const res = await fetch('/api/portal/activate', {
-          method: 'POST',
-          credentials: 'same-origin',
-          headers: { 'content-type': 'application/json', 'x-tatame': '1' },
-          body: JSON.stringify({ email, code, password, password_confirm: confirm })
-        });
+        const res = await fetch('/api/invites/public/consume', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json', 'x-tatame': '1' },
+          body: JSON.stringify({ token, password, ...(name !== undefined ? { name } : {}) }) });
         const data = await res.json().catch(() => ({}));
-        if (!res.ok) {
-          form.elements.password.value = '';
-          form.elements.password_confirm.value = '';
-          const msgErr = res.status === 400
-            ? (data.error || 'Convite inválido, expirado ou já utilizado. Peça um novo convite à academia.')
-            : res.status === 403
-              ? (data.error || 'O acesso ao portal não está disponível para esta conta. Fale com a academia.')
-              : (data.error || 'Não foi possível validar o convite. Tente novamente.');
-          setAlert('inv-err', 'err', msgErr);
-          return;
-        }
+        if (!res.ok) { form.elements.password.value = ''; form.elements.password_confirm.value = ''; return setAlert('tk-err', 'err', data.error || 'Não foi possível aceitar o convite. Tente novamente.'); }
         form.reset();
-        renderDone({
-          title: 'Acesso ativado!',
-          text: 'Seu convite foi validado e sua conta no Portal do Aluno está pronta. Clique abaixo para entrar na sua academia.',
-          ctaLabel: 'Abrir Portal do Aluno',
-          href: '/aluno/'
-        });
+        history.replaceState(null, '', location.pathname);   // o token não fica no endereço nem no histórico
+        location.reload();   // já com a sessão aberta pelo servidor
       } catch {
-        setAlert('inv-err', 'err', 'Sem conexão com o servidor. Verifique sua internet e tente novamente.');
-      } finally {
-        btn.classList.remove('loading'); btn.disabled = false;
-      }
+        setAlert('tk-err', 'err', 'Sem conexão com o servidor. Verifique sua internet e tente novamente.');
+      } finally { btn.classList.remove('loading'); btn.disabled = false; }
     };
   }
 
@@ -565,6 +557,8 @@
   // Sobrescreve os pontos de entrada de app.js mantendo compatibilidade total com init(), logout e 401.
   window.renderLogin = function (msg = '', setup = false) {
     S.setupNeeded = !!setup;
+    const tk = location.hash.match(/^#\/(convite|recuperar)\?token=([A-Za-z0-9%_-]{32,})/);
+    if (tk && !setup) return renderTokenInvite(tk[1], decodeURIComponent(tk[2]));
     if (setup) return renderSetup(msg);
     return renderEntry(msg, msg && /redefinida/i.test(msg) ? 'ok' : 'err');
   };

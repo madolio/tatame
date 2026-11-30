@@ -6,9 +6,10 @@
 import { fileURLToPath } from 'node:url';
 import { makeD1 } from './d1shim.mjs';
 import { generateCode, buildSetupSql } from '../tools/setup-token.mjs';
+import { comConviteLink } from './convite_link_adaptador.mjs';   // convite por código desativado: preparação pelo link de 72h
 
 const P = p => fileURLToPath(new URL(p, import.meta.url));
-const W = (await import('../web/_worker.js')).default;
+const W = comConviteLink((await import('../web/_worker.js')).default);
 const DB = makeD1(); DB.load(P('../db/schema.sql')); DB.load(P('../db/seed_tecnicas.sql'));
 const raw = DB.raw;
 const env = { DB, ASSETS: { fetch: () => new Response('static') } };
@@ -204,7 +205,7 @@ const inv = (await call(admin, 'POST', `/api/students/${ps}/portal/invite`, { ki
 const pck = (await call('', 'POST', '/api/portal/activate', { email: 'portal@x.com', code: inv.code, password: 'portal-senha-26', password_confirm: 'portal-senha-26' })).cookie;
 let portal = /^tatame_pid=/.test(pck); for (const [m, p, b] of routes) if ((await call(pck, m, p, b)).status !== 401) portal = false;
 ok(portal, 'sessão do Portal não abre nenhuma rota da retenção (401)');
-ok(one('SELECT count(*) n FROM portal_accounts').n === 1 && one("SELECT count(*) n FROM portal_invites").n === 1, 'retenção e reativação não criam conta nem convite no Portal');
+ok(one('SELECT count(*) n FROM portal_accounts').n === 1 && one("SELECT count(*) n FROM access_invites").n === 1, 'retenção e reativação não criam conta nem convite no Portal');
 
 console.log(fails ? `\n${fails} FALHA(S) NA RETENÇÃO` : '\nCRM RETENÇÃO OK');
 process.exit(fails ? 1 : 0);

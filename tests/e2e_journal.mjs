@@ -4,9 +4,10 @@ import { createRequire } from 'node:module';
 import fs from 'node:fs'; import path from 'node:path'; import os from 'node:os'; import assert from 'node:assert'; import { fileURLToPath } from 'node:url';
 import { makeD1 } from './d1shim.mjs';
 import { generateCode, buildSetupSql } from '../tools/setup-token.mjs';
+import { comConviteLink } from './convite_link_adaptador.mjs';   // convite por código desativado: preparação pelo link de 72h
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.TATAME_CHROME ? 'playwright-core' : 'playwright');
-const W = (await import('../web/_worker.js')).default;
+const W = comConviteLink((await import('../web/_worker.js')).default);
 const ROOT = fileURLToPath(new URL('..', import.meta.url)), WEB = path.join(ROOT, 'web'), SHOTS = path.join(os.tmpdir(), 'tatame-shots-diario');
 fs.rmSync(SHOTS, { recursive: true, force: true }); fs.mkdirSync(SHOTS, { recursive: true });
 const DB = makeD1(); DB.load(path.join(ROOT, 'db/schema.sql')); DB.load(path.join(ROOT, 'db/seed_tecnicas.sql')); const SETUP = generateCode(); DB.raw.exec(buildSetupSql(SETUP));
@@ -103,9 +104,9 @@ await step('professor: edição no desktop', async () => {
 // ================= aluno =================
 const A = await context({ width: 390, height: 844 }); cur = A.page;
 await step('aluna: Diário no portal com várias aulas, agrupadas por mês, mais recente primeiro', async () => {
-  await A.page.goto('https://tatame.test/aluno/#/ativar'); await A.page.waitForSelector('#f-act');
-  await A.page.fill('#f-act [name=email]', 'ana@x.test'); await A.page.fill('#f-act [name=code]', anaCode);
-  await A.page.fill('#f-act [name=password]', 'luta-limpa-2026'); await A.page.fill('#f-act [name=confirm]', 'luta-limpa-2026'); await A.page.click('#f-act button[type=submit]');
+  // convite por LINK de 72h (o código foi desativado): abre o link e cria a senha
+  await A.page.goto('https://tatame.test/aluno/#/convite?token=' + anaCode); await A.page.waitForSelector('#f-inv');
+  await A.page.fill('#f-inv [name=password]', 'luta-limpa-2026'); await A.page.fill('#f-inv [name=confirm]', 'luta-limpa-2026'); await A.page.click('#f-inv button[type=submit]');
   await A.page.waitForSelector('.hero'); await A.page.click('.nav a[href="#/diario"]'); await A.page.waitForSelector('.j-card');
   assert.equal(await A.page.locator('.j-card').count(), 5, '5 aulas publicadas em que a Ana esteve');
   const dates = await A.page.$$eval('.j-card', cs => cs.map(c => c.getAttribute('href')));
@@ -139,9 +140,9 @@ await step('aluna: desktop com lista e detalhe', async () => {
 });
 await step('outro aluno vê só as aulas dele; sem registros, estado vazio', async () => {
   const B = await context({ width: 390, height: 844 }); cur = B.page;
-  await B.page.goto('https://tatame.test/aluno/#/ativar'); await B.page.waitForSelector('#f-act');
-  await B.page.fill('#f-act [name=email]', 'bruno@x.test'); await B.page.fill('#f-act [name=code]', brunoCode);
-  await B.page.fill('#f-act [name=password]', 'luta-limpa-2026'); await B.page.fill('#f-act [name=confirm]', 'luta-limpa-2026'); await B.page.click('#f-act button[type=submit]');
+  // convite por LINK de 72h (o código foi desativado): abre o link e cria a senha
+  await B.page.goto('https://tatame.test/aluno/#/convite?token=' + brunoCode); await B.page.waitForSelector('#f-inv');
+  await B.page.fill('#f-inv [name=password]', 'luta-limpa-2026'); await B.page.fill('#f-inv [name=confirm]', 'luta-limpa-2026'); await B.page.click('#f-inv button[type=submit]');
   await B.page.waitForSelector('.hero'); await B.page.click('.nav a[href="#/diario"]'); await B.page.waitForSelector('.j-card');
   assert.equal(await B.page.locator('.j-card').count(), 1); assert.ok(!/Guarda fechada|Fuga de montada/.test(await B.page.textContent('#view-body')));
   await api(admin, 'PUT', `/api/lessons/${LB.id}/journal`, { content: 'Aula só do Bruno: queda de quadril.', published: false });

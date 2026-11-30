@@ -5,6 +5,7 @@ import assert from 'node:assert';
 import { fileURLToPath } from 'node:url';
 import { makeD1 } from './d1shim.mjs';
 import { generateCode, buildSetupSql } from '../tools/setup-token.mjs';
+import { comConviteLink } from './convite_link_adaptador.mjs';   // convite por código desativado: preparação pelo link de 72h
 
 const RealDate = Date;
 const TODAY = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new RealDate());
@@ -12,7 +13,7 @@ let NOW = RealDate.parse(TODAY + 'T15:00:00Z');                    // 12:00 na a
 const at = hm => { const [h, m] = hm.split(':').map(Number); NOW = RealDate.parse(TODAY + 'T00:00:00Z') + ((h + 3) * 60 + m) * 60000; };
 globalThis.Date = class extends RealDate { constructor(...a) { if (a.length === 0) super(NOW); else super(...a); } static now() { return NOW; } };
 
-const W = (await import('../web/_worker.js')).default;
+const W = comConviteLink((await import('../web/_worker.js')).default);
 const DB = makeD1();
 DB.load(fileURLToPath(new URL('../db/schema.sql', import.meta.url))); DB.load(fileURLToPath(new URL('../db/seed_tecnicas.sql', import.meta.url)));
 const env = { DB, ASSETS: { fetch: () => new Response('') } };

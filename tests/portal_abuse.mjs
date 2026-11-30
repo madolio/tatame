@@ -6,8 +6,9 @@ import { fileURLToPath } from 'node:url';
 import { makeD1 } from './d1shim.mjs';
 import { generateCode, buildSetupSql } from '../tools/setup-token.mjs';
 import { normalizeCode } from '../tools/reset-code.mjs';
+import { comConviteLink } from './convite_link_adaptador.mjs';   // convite por código desativado: preparação pelo link de 72h
 
-const W = (await import('../web/_worker.js')).default;
+const W = comConviteLink((await import('../web/_worker.js')).default);
 const DB = makeD1();
 DB.load(fileURLToPath(new URL('../db/schema.sql', import.meta.url))); DB.load(fileURLToPath(new URL('../db/seed_tecnicas.sql', import.meta.url)));
 const env = { DB, ASSETS: { fetch: () => new Response('') } };
@@ -50,9 +51,10 @@ console.log('-- enumeração de contas --');
   r.push(await login('mae@x.test', PW, ip));
   raw.prepare("UPDATE portal_accounts SET active = 1 WHERE email = 'mae@x.test'").run();
   ok(r.every(x => x.status === 401 && x.text === r[0].text), 'login: e-mail inexistente, senha errada, conta não ativada e conta desativada (com a senha certa) = mesma resposta 401'); }
-{ const ip = freshIp();
-  const r = [await activate('ninguem@x.test', betoCode, PW, ip), await activate('beto@x.test', 'ZZZZZ-ZZZZZ-ZZZZZ-ZZZZZ-ZZZZZ-Z', PW, ip), await activate('ana@x.test', anaCode, PW2, ip), await activate('ana@x.test', 'curto', PW, ip)];
-  ok(r.every(x => x.status === 400 && x.text === r[0].text), 'ativação: e-mail inexistente, código errado, convite já usado e código curto = mesma resposta 400'); }
+{ const r = [await call('GET', '/api/invites/public/check?token=' + 'f'.repeat(64)), await call('GET', '/api/invites/public/check?token=curto')];
+  const c = [await call('POST', '/api/invites/public/consume', { body: { token: 'f'.repeat(64), password: PW } }), await call('POST', '/api/invites/public/consume', { body: { token: 'curto', password: PW } })];
+  ok(r.every(x => x.status === 404 && !/@/.test(x.text)) && c[0].status === 404 && c[1].status === 400 && c.every(x => !/@/.test(x.text)),
+    'link de convite: token inexistente ou curto não revela nenhuma conta (sem e-mail na resposta)'); }
 { const nf = await call('GET', `/api/portal/students/${randomUUID()}`, { cookie: anaCk }), other = await call('GET', `/api/portal/students/${BETO}`, { cookie: anaCk });
   ok(nf.status === 404 && other.status === 404 && nf.text === other.text, 'aluno de outra conta e aluno inexistente = mesma resposta 404'); }
 
@@ -68,22 +70,20 @@ console.log('-- limites de tentativa --');
 { const ip = freshIp(); let last;
   for (let i = 0; i < 30; i++) last = await login(`x${i}@x.test`, 'qualquer-senha-1', ip);
   ok(last.status === 401 && (await login('ana@x.test', PW, ip)).status === 429, 'login: 30 erros da mesma rede, com e-mails variados, bloqueiam a rede (429)'); }
-{ const ip = freshIp(); let r;
-  for (let i = 0; i < 30; i++) r = await activate(`y${i}@x.test`, 'AAAAA-AAAAA-AAAAA-AAAAA-AAAAA-' + (i % 9), PW, ip);
-  ok((await activate('beto@x.test', betoCode, PW, ip)).status === 429, 'ativação: 30 erros da mesma rede bloqueiam a rede, nem o código certo passa (429)');
-  ok(count("SELECT count(*) n FROM portal_invites WHERE account_id = ? AND used_at IS NULL AND revoked_at IS NULL", accId('beto@x.test')) === 1, '...e o convite certo continua pendente'); }
-
 // ================= convites =================
-console.log('-- convites --');
-{ const old = (await issue(BETO, { account_id: accId('beto@x.test') })).code, neu = (await issue(BETO, { account_id: accId('beto@x.test') })).code;
-  ok((await activate('beto@x.test', old)).status === 400, 'convite substituído por outro: o código antigo não ativa');
-  ok((await activate('beto@x.test', neu)).status === 200, 'o código mais recente ativa');
-  ok((await activate('beto@x.test', neu, PW2)).status === 400, 'e não serve de novo (uso único)'); }
-{ const c = (await issue(BETO, { account_id: accId('beto@x.test') })).code;
-  raw.prepare('UPDATE portal_invites SET expires_at = ? WHERE account_id = ? AND used_at IS NULL AND revoked_at IS NULL').run(new Date(Date.now() - 1000).toISOString(), accId('beto@x.test'));
-  ok((await activate('beto@x.test', c, PW2)).status === 400, 'convite de recuperação vencido não troca a senha'); }
-{ const rows = raw.prepare('SELECT code_hash FROM portal_invites').all();
-  ok(rows.every(r => /^[0-9a-f]{64}$/.test(r.code_hash)) && rows.length >= 5, 'no banco, todo convite é só hash'); }
+console.log('-- convites por link (72h) --');
+const reissue = id => call('POST', `/api/admin/invites/${id}/reissue`, { cookie: admin, body: {} });
+const accept = (token, password = PW) => call('POST', '/api/invites/public/consume', { body: { token, password } });
+{ const first = (await call('POST', '/api/admin/invites', { cookie: admin, body: { kind: 'entry', target_role: 'student', email: 'beto@x.test', student_id: BETO } })).body;
+  const neu = (await reissue(first.invite.id)).body;
+  ok((await accept(first.token)).status === 410, 'link substituído por outro (reemissão): o antigo não serve');
+  ok((await accept(neu.token)).status === 200, 'o link mais recente funciona');
+  ok((await accept(neu.token, PW2)).status === 410, 'e não serve de novo (uso único)'); }
+{ const x = (await call('POST', '/api/admin/invites', { cookie: admin, body: { kind: 'recovery', target_role: 'student', email: 'beto@x.test' } })).body;
+  raw.prepare('UPDATE access_invites SET expires_at = ? WHERE id = ?').run(new Date(Date.now() - 1000).toISOString(), x.invite.id);
+  ok((await accept(x.token, PW2)).status === 410, 'link de recuperação vencido não troca a senha'); }
+{ const rows = raw.prepare('SELECT token_hash FROM access_invites').all();
+  ok(rows.every(r => /^[0-9a-f]{64}$/.test(r.token_hash)) && rows.length >= 5 && count('SELECT count(*) n FROM portal_invites') === 0, 'no banco, todo link é só hash (e nenhum código novo)'); }
 
 // ================= sessões =================
 console.log('-- sessões --');
@@ -141,20 +141,16 @@ console.log('-- respostas de erro --');
 // ================= auditoria =================
 console.log('-- auditoria --');
 // Negação de acesso: só acontece com credencial válida, mas quem tem a senha de uma conta barrada poderia repetir sem fim.
-{ const m = await stu('Mia Quinze', yearsAgo(15)); const acc = randomUUID(), code = 'MMMMM-MMMMM-MMMMM-MMMMM-MMMMM-M';
-  raw.prepare("INSERT INTO portal_accounts (id, kind, name, email) VALUES (?, 'student', 'Mia Quinze', 'mia@x.test')").run(acc);
-  raw.prepare("INSERT INTO portal_links (id, account_id, student_id, relation) VALUES (?, ?, ?, 'self')").run(randomUUID(), acc, m);
-  raw.prepare('INSERT INTO portal_invites (id, account_id, code_hash, expires_at) VALUES (?, ?, ?, ?)').run(randomUUID(), acc, createHash('sha256').update('tatame-portal-invite:' + normalizeCode(code)).digest('hex'), new Date(Date.now() + 3600e3).toISOString());
-  for (let i = 0; i < 25; i++) assert.equal((await activate('mia@x.test', code)).status, 403);
-  const n = count("SELECT count(*) n FROM audit_log WHERE event = 'portal_access_denied' AND json_extract(detail, '$.conta') = ?", acc);
-  ok(n === 1, `25 ativações barradas (política etária) com o código certo: 1 evento por 15 min, não 25 (gravados: ${n})`);
-  ok(count("SELECT count(*) n FROM portal_invites WHERE account_id = ? AND used_at IS NULL AND revoked_at IS NULL", acc) === 1, 'o convite continua pendente (a regra não consome o convite)'); }
+{ const m = await stu('Mia Quinze', yearsAgo(15));
+  const r = await call('POST', '/api/admin/invites', { cookie: admin, body: { kind: 'entry', target_role: 'student', email: 'mia@x.test', student_id: m } });
+  ok(r.status === 409 && !r.body.token, 'conta própria de menor: o convite nem é emitido (a política etária vale na emissão)'); }
 { for (let i = 0; i < 25; i++) await login('mae@x.test', PW);
   const n = count("SELECT count(*) n FROM audit_log WHERE event = 'portal_access_denied' AND json_extract(detail, '$.conta') = ? AND json_extract(detail, '$.etapa') = 'login'", accId('mae@x.test'));
   ok(n === 1, `25 logins de conta sem vínculo: 1 evento por 15 min (gravados: ${n})`); }
 { const evs = raw.prepare("SELECT event FROM audit_log WHERE event LIKE 'portal_%' GROUP BY event").all().map(r => r.event).sort();
-  for (const e of ['portal_activated', 'portal_activation_failed', 'portal_login_ok', 'portal_login_failed', 'portal_password_changed', 'portal_sessions_revoked', 'portal_access_denied', 'portal_invite_created', 'portal_link_created', 'portal_link_revoked'])
+  for (const e of ['portal_login_ok', 'portal_login_failed', 'portal_password_changed', 'portal_sessions_revoked', 'portal_access_denied', 'portal_link_revoked'])
     ok(evs.includes(e), 'evento registrado: ' + e); }
+ok(count("SELECT count(*) n FROM audit_log WHERE event = 'invite_entry_consumed'") >= 3, 'evento registrado: invite_entry_consumed (o acesso nasce do aceite do link)');
 { const all = JSON.stringify(raw.prepare('SELECT * FROM audit_log').all());
   const secrets = [PW, PW2, anaCode, normalizeCode(anaCode), betoCode, 'ana@x.test', 'mae@x.test', 'beto@x.test', 'Ana Adulta', 'Mia Quinze', anaCk.slice(11), ana2.slice(11)];
   const leaked = secrets.filter(s => all.includes(s));

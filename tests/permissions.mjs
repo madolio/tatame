@@ -173,7 +173,7 @@ const T = [
   ['PUT', `/api/staff/${staffId}`, { active: false }, [401, 403, 'skip']],
   ['GET', '/api/export/alunos.csv', null, [401, 403, 'ok']],
   // Portal do Aluno (P2): sessão própria (cookie tatame_pid). O cookie da EQUIPE nunca autentica no portal: professor e admin = 401.
-  ['POST', '/api/portal/activate', { email: 'nao@x.com', code: 'AAAAA-AAAAA-AAAAA-AAAAA-AAAAA-A', password: 'senhanova123' }, [400, 400, 400]],
+  ['POST', '/api/portal/activate', { email: 'nao@x.com', code: 'AAAAA-AAAAA-AAAAA-AAAAA-AAAAA-A', password: 'senhanova123' }, [410, 410, 410]],   // convite por código desativado
   ['POST', '/api/portal/login', { email: 'nao@x.com', password: 'senhaerrada' }, [401, 401, 401]],
   ['POST', '/api/portal/logout', null, ['ok', 'ok', 'ok']],
   ['GET', '/api/portal/me', null, [401, 401, 401]],
@@ -215,7 +215,7 @@ const T = [
   ['GET', `/api/portal/students/${stu.id}/checkin`, null, [401, 401, 401]],   // só a sessão do portal (cookie da equipe não serve)
   // Portal do Aluno (P3): administração pela equipe (sessão da equipe; o cookie do portal não serve aqui).
   ['GET', `/api/students/${stu.id}/portal`, null, [401, 'ok', 'ok']],
-  ['POST', `/api/students/${stu.id}/portal/invite`, { kind: 'outro' }, [401, 400, 400]],
+  ['POST', `/api/students/${stu.id}/portal/invite`, { kind: 'student', email: 'x@x.test' }, [401, 410, 410]],   // convite por código desativado (só sessão da equipe chega à resposta)
   ['POST', '/api/portal/links/00000000-0000-4000-8000-000000000000/revoke', null, [401, 404, 404]],
   ['POST', '/api/portal/accounts/00000000-0000-4000-8000-000000000000/revoke', null, [401, 404, 404]],
   // CRM (CRM-02): professor e administrador no dia a dia; exclusão definitiva só do administrador (e só sem conversão).

@@ -91,7 +91,11 @@ try {
   // Limite conhecido do rollback: a exclusão de aluno do código antigo não conhece o Portal (vínculo some em cascata e a conta
   // fica órfã e ativa). Por isso a janela de rollback deve ser curta e sem exclusões de aluno.
   const S2 = (await nc(nadm, 'POST', '/api/students', { name: 'Aluno Do Portal', birth_date: '1990-01-01', start_date: '2025-03-01' })).body.student.id;
-  ok((await nc(nadm, 'POST', `/api/students/${S2}/portal/invite`, { kind: 'student', email: 'portal@x.test' })).status === 200, 'código integrado: convite do Portal no banco migrado');
+  { // Convite por LINK de 72h (o convite por código foi desativado): a equipe emite e a pessoa aceita, criando a conta do Portal.
+    const inv = await nc(nadm, 'POST', '/api/admin/invites', { kind: 'entry', target_role: 'student', email: 'portal@x.test', student_id: S2, name: 'Aluno Do Portal' });
+    const acc = inv.status === 201 ? await nc('', 'POST', '/api/invites/public/consume', { token: inv.body.token, password: 'portal-senha-boa-2026' }) : { status: 0 };
+    ok(inv.status === 201 && acc.status === 200, 'código integrado: convite do Portal (link de 72h) no banco migrado');
+  }
   ok((await oc(adm, 'DELETE', `/api/students/${S2}`)).status === 200 && raw.prepare("SELECT count(*) n FROM portal_accounts WHERE email = 'portal@x.test' AND active = 1").get().n === 1,
     'limite do rollback (documentado): o código antigo exclui aluno com Portal e deixa a conta órfã ativa');
   ok(raw.prepare('PRAGMA foreign_key_check').all().length === 0, 'FKs limpas no fim');

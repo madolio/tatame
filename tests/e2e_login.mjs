@@ -11,10 +11,11 @@ import { createRequire } from 'node:module';
 import fs from 'node:fs'; import path from 'node:path'; import os from 'node:os'; import assert from 'node:assert'; import { fileURLToPath } from 'node:url';
 import { makeD1 } from './d1shim.mjs';
 import { generateCode, buildSetupSql } from '../tools/setup-token.mjs';
+import { comConviteLink } from './convite_link_adaptador.mjs';   // convite por código desativado: preparação pelo link de 72h
 
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.TATAME_CHROME ? 'playwright-core' : 'playwright');
-const W = (await import('../web/_worker.js')).default;
+const W = comConviteLink((await import('../web/_worker.js')).default);
 const ROOT = fileURLToPath(new URL('..', import.meta.url)), WEB = path.join(ROOT, 'web');
 const SHOTS = path.join(os.tmpdir(), 'tatame-shots-login'); fs.rmSync(SHOTS, { recursive: true, force: true }); fs.mkdirSync(SHOTS, { recursive: true });
 
@@ -114,7 +115,7 @@ for (const W_ of [360, 1280]) {
   await step(`recuperação, convite e "Sou aluno" (${W_}px) na entrada ativa`, async () => {
     await p.goto('https://tatame.test/#ajustes'); await p.click('[data-act=logout]'); await p.click('#sheet [data-x=ok]'); await p.waitForSelector('form#auth');
     await p.click('[data-ax=path-invite]'); await p.waitForSelector('#ax-invite-form');
-    assert.ok(await p.locator('#ax-invite-form input').count() >= 2, 'tela de convite sem campos'); assert.ok(await noHScroll(p)); await shot(p, `convite-${W_}`);
+    assert.equal(await p.locator('#ax-invite-form [name=link]').count(), 1, 'tela de convite sem o campo do link (convite por link de 72h)'); assert.equal(await p.locator('#ax-invite-form [name=code]').count(), 0, 'campo de código ainda na tela'); assert.ok(await noHScroll(p)); await shot(p, `convite-${W_}`);
     await p.goto('https://tatame.test/'); await p.waitForSelector('form#auth');
     await p.click('[data-ax=reset]'); await p.waitForSelector('form#reset');
     assert.ok(await p.locator('form#reset input').count() >= 2, 'tela de recuperação sem campos');

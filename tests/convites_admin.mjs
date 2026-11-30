@@ -76,15 +76,17 @@ await step('2. Emissão para os 4 perfis com validade estrita de 72h e sem simul
   guardianInvite = rGuard.body;
 });
 
-await step('3. Menores de 18 anos: exige vínculo de responsável ou guardian_email', async () => {
+// Política etária do Portal (portalAgeBlock): conta PRÓPRIA de menor de 18 anos não é liberada; o caminho é a conta do responsável.
+await step('3. Menores de 18 anos: conta própria recusada (409), mesmo com e-mail de responsável; convite do responsável funciona', async () => {
   const badMinor = await call(adminCk, 'POST', '/api/admin/invites', { kind: 'entry', target_role: 'student', name: 'Enzo Menor', email: 'enzo@conv.test', student_id: stuMinor.id });
-  assert.equal(badMinor.status, 400);
-
-  const okMinor = await call(adminCk, 'POST', '/api/admin/invites', {
+  assert.equal(badMinor.status, 409); assert.match(badMinor.body.error, /menores de 18/);
+  const withGuardianEmail = await call(adminCk, 'POST', '/api/admin/invites', {
     kind: 'entry', target_role: 'student', name: 'Enzo Menor', email: 'enzo@conv.test',
     student_id: stuMinor.id, guardian_name: 'Mãe do Enzo', guardian_email: 'mae.enzo@conv.test'
   });
-  assert.equal(okMinor.status, 201);
+  assert.equal(withGuardianEmail.status, 409, 'conta própria de menor não pode nascer de um convite (o Portal não a deixaria entrar)');
+  const guardian = await call(adminCk, 'POST', '/api/admin/invites', { kind: 'entry', target_role: 'guardian', name: 'Mãe do Enzo', email: 'mae.enzo@conv.test', student_id: stuMinor.id });
+  assert.equal(guardian.status, 201);
 });
 
 await step('4. Uso único: 1º consumo cria conta; 2º consumo do mesmo token retorna 410', async () => {

@@ -1084,8 +1084,11 @@ async function portalStaffView(db, student, me) {
       can_revoke_link: own(r.l_by, r.l_at), can_revoke_account: own(r.a_by, r.a_at) });
   }
   const selfBlock = student.status === 'inativo' ? 'aluno_inativo' : portalAgeBlock(student.birth_date);
+  // Convites por link (72h) ainda pendentes para este aluno, da Gestão de Convites. Nunca inclui token nem hash.
+  const link_invites = (await hasAccessInvites(db)) ? await all(db, `SELECT id, target_role, email, name, expires_at FROM access_invites
+    WHERE student_id = ? AND kind = 'entry' AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ${nowIsoSql} ORDER BY created_at DESC LIMIT 20`, student.id) : [];
   const any = st => accounts.some(a => a.state === st);
-  return { state: any('ativo') ? 'ativo' : any('convite_pendente') ? 'convite_pendente' : any('bloqueado') ? 'bloqueado' : 'sem_acesso',
+  return { state: any('ativo') ? 'ativo' : (any('convite_pendente') || link_invites.length) ? 'convite_pendente' : any('bloqueado') ? 'bloqueado' : 'sem_acesso', link_invites,
     self_invite: { allowed: !selfBlock && !rows.some(r => r.relation === 'self'), motivo: selfBlock }, guardian_invite: { allowed: student.status !== 'inativo' },
     invite_hours: PORTAL_INVITE_HOURS, accounts };
 }
@@ -1141,54 +1144,8 @@ async function portalRoute(req, rawDb, path, method, body, ctx, scopedTables = n
   let m;
 
   // ----- ativar (primeiro acesso ou nova senha com convite reemitido) -----
-  if (path === '/api/portal/activate' && method === 'POST') {
-    const b = await body();
-    const email = String(b.email || '').trim().toLowerCase().slice(0, 120), code = normalizeResetCode(b.code);
-    const pairKey = 'portal:ativ:email:' + email + '|ip:' + net, ipKey = 'portal:ativ:ip:' + net;
-    if (await rateLimited(rawDb, [[pairKey, LOGIN_LIMITS.pair], [ipKey, LOGIN_LIMITS.ip]])) throw new HttpError(429, PORTAL_LOCKED);
-    const pw = checkPassword(b.password, { email });   // política antes: não gasta tentativa nem revela nada
-    if (b.password_confirm !== undefined && b.password_confirm !== pw) bad('As senhas não conferem.');
-    const acc = await first(rawDb, 'SELECT * FROM portal_accounts WHERE email = ?', email);
-    const accDb = (hasAcad && acc && acc.academy_id) ? tenantDb(rawDb, acc.academy_id) : rawDb;
-    const inv = acc ? await first(accDb, 'SELECT * FROM portal_invites WHERE account_id = ? AND used_at IS NULL AND revoked_at IS NULL', acc.id) : null;
-    const given = await portalInviteHash(code);
-    const live = !!inv && Date.parse(inv.expires_at) > Date.now() && inv.attempts < PORTAL_INVITE_MAX_ATTEMPTS;
-    if (!(live && code.length >= 26 && safeEqual(given, inv.code_hash))) {
-      // Erro: contadores por (e-mail, rede) e por rede; e o convite pendente daquele e-mail perde uma tentativa (na 5ª é revogado).
-      const c = await first(rawDb, "SELECT (SELECT count(*) FROM login_attempts WHERE key = ? AND at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-15 minutes')) p, (SELECT count(*) FROM login_attempts WHERE key = ? AND at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-15 minutes')) i", pairKey, ipKey);
-      const burns = !!inv && inv.attempts + 1 >= PORTAL_INVITE_MAX_ATTEMPTS;
-      const reached = [...(c.p + 1 === LOGIN_LIMITS.pair ? ['par'] : []), ...(c.i + 1 === LOGIN_LIMITS.ip ? ['rede'] : []), ...(burns ? ['convite'] : [])];
-      await accDb.batch([
-        accDb.prepare('INSERT INTO login_attempts (key) VALUES (?)').bind(pairKey), accDb.prepare('INSERT INTO login_attempts (key) VALUES (?)').bind(ipKey),
-        accDb.prepare("DELETE FROM login_attempts WHERE at < strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 hour')"),
-        ...(inv ? [accDb.prepare(`UPDATE portal_invites SET attempts = attempts + 1, revoked_at = CASE WHEN attempts + 1 >= ? THEN ${nowIsoSql} ELSE revoked_at END
-          WHERE id = ? AND used_at IS NULL AND revoked_at IS NULL`).bind(PORTAL_INVITE_MAX_ATTEMPTS, inv.id)] : []),
-        ...(reached.length ? [audit(accDb, 'portal_activation_failed', { outcome: 'limit', detail: { limites: reached, rede: net, conta: inv ? acc.id : null } })] : [])
-      ]);
-      throw new HttpError(400, PORTAL_INVITE_BAD);
-    }
-    const elig = await portalEligibility(accDb, acc);
-    if (!elig.ok) { await portalDenied(accDb, acc, 'ativacao', elig.motivo); throw new HttpError(403, PORTAL_BLOCKED); }
-    if (pw.trim().toLowerCase() === String(acc.name).trim().toLowerCase()) bad('A senha não pode ser igual ao nome.');
-    const recovery = !!acc.pass_hash;
-    const { hash, salt } = await hashPassword(pw);
-    const s = await newPortalSession(accDb, acc.id);
-    const nowIso = new Date().toISOString();
-    // Atômico: cada comando só age se ESTE convite ainda está pendente, válido e com este hash; o consumo é o ÚLTIMO comando.
-    // Duas ativações simultâneas: a segunda encontra o convite usado e nada muda (nem senha, nem sessão, nem auditoria).
-    const pending = `EXISTS (SELECT 1 FROM portal_invites WHERE id = ? AND code_hash = ? AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ? AND attempts < ?)`;
-    const P = [inv.id, given, nowIso, PORTAL_INVITE_MAX_ATTEMPTS];
-    const res = await accDb.batch([
-      accDb.prepare(`UPDATE portal_accounts SET pass_hash = ?, pass_salt = ?, activated_at = coalesce(activated_at, ${nowIsoSql}) WHERE id = ? AND active = 1 AND ${pending}`).bind(hash, salt, acc.id, ...P),
-      accDb.prepare(`DELETE FROM portal_sessions WHERE account_id = ? AND ${pending}`).bind(acc.id, ...P),
-      accDb.prepare(`INSERT INTO portal_sessions (token_hash, account_id, expires_at) SELECT ?, ?, ? WHERE ${pending}`).bind(s.th, acc.id, s.exp, ...P),
-      accDb.prepare(`DELETE FROM login_attempts WHERE key = ? AND ${pending}`).bind(pairKey, ...P),
-      audit(accDb, 'portal_activated', { detail: { conta: acc.id, tipo: acc.kind, recuperacao: recovery, rede: net } }, { where: pending, params: P }),
-      accDb.prepare(`UPDATE portal_invites SET used_at = ${nowIsoSql} WHERE id = ? AND code_hash = ? AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ? AND attempts < ?`).bind(...P)
-    ]);
-    if (res?.[5]?.meta?.changes !== 1) throw new HttpError(400, PORTAL_INVITE_BAD);
-    return portalJson({ ok: true }, 200, s.cookie);
-  }
+  // Ativação por CÓDIGO (fluxo antigo): desativada. O acesso nasce só do convite por link de 72h (/api/invites/public/consume).
+  if (path === '/api/portal/activate' && method === 'POST') throw new HttpError(410, 'O convite por código foi desativado. A academia envia um link de convite (válido por 72 horas): abra o link para ativar o acesso.');
 
   // ----- entrar -----
   if (path === '/api/portal/login' && method === 'POST') {
@@ -1264,6 +1221,8 @@ async function portalRoute(req, rawDb, path, method, body, ctx, scopedTables = n
       db.prepare('UPDATE portal_accounts SET pass_hash = ?, pass_salt = ? WHERE id = ?').bind(hash, salt, me.id),
       db.prepare('DELETE FROM portal_sessions WHERE account_id = ?').bind(me.id),
       db.prepare(`UPDATE portal_invites SET revoked_at = ${nowIsoSql} WHERE account_id = ? AND used_at IS NULL AND revoked_at IS NULL`).bind(me.id),
+      // Link de recuperação (72h) ainda pendente desta conta também perde a validade: senão trocaria de novo a senha que a pessoa acabou de definir.
+      ...((await hasAccessInvites(db)) ? [db.prepare(`UPDATE access_invites SET revoked_at = ${nowIsoSql} WHERE kind = 'recovery' AND used_at IS NULL AND revoked_at IS NULL AND (portal_account_id = ? OR lower(email) = lower(?))`).bind(me.id, a.email)] : []),
       db.prepare('DELETE FROM login_attempts WHERE key = ?').bind(pwKey),
       audit(db, 'portal_password_changed', { detail: { conta: me.id, sessoes_encerradas: true, convites_invalidados: true } }),
       db.prepare('INSERT INTO portal_sessions (token_hash, account_id, expires_at) VALUES (?, ?, ?)').bind(s.th, me.id, s.exp)
@@ -7177,6 +7136,8 @@ async function studentDeleteSnapshot(db, id) {
     other_active_students: a.other_active, sessions: a.sessions, invites: a.invites
   }));
   const delAccs = affected.filter(a => a.action === 'delete');
+  const linkInvites = (await hasAccessInvites(db)) ? await all(db, `SELECT id FROM access_invites WHERE student_id = ?${delAccs.length ? ` OR portal_account_id IN (${delAccs.map(() => '?').join(', ')})` : ''} ORDER BY id`,
+    id, ...delAccs.map(a => a.id)) : [];
   const counts = {
     checkins: checkins.length,
     crm_interactions: interactions.length,
@@ -7186,7 +7147,7 @@ async function studentDeleteSnapshot(db, id) {
     portal_accounts_delete: delAccs.length,
     portal_accounts_preserve: affected.length - delAccs.length,
     portal_sessions: delAccs.reduce((t, a) => t + a.sessions, 0),
-    portal_invites: delAccs.reduce((t, a) => t + a.invites, 0),
+    portal_invites: delAccs.reduce((t, a) => t + a.invites, 0) + linkInvites.length,   // código (contas excluídas) + link de 72h
     crm_referrals: referrals.length,
     student_instructors: instructors.length
   };
@@ -7195,7 +7156,7 @@ async function studentDeleteSnapshot(db, id) {
     checkins, interactions: interactions.map(x => x.id),
     tasks: tasks.map(t => [t.id, !!t.done_at]),
     links: links.map(l => [l.id, l.account_id, !!l.revoked_at]),
-    affected, referrals: referrals.map(x => x.id), instructors: instructors.map(x => x.id)
+    affected, referrals: referrals.map(x => x.id), instructors: instructors.map(x => x.id), link_invites: linkInvites.map(x => x.id)
   }))).slice(0, 32);
   return { blockers, counts, affected, stateHash };
 }
@@ -7388,19 +7349,34 @@ async function route(req, env, url, ctx) {
         ];
         result = { ok: true, kind: 'entry', target_role: row.target_role, account_id: sid };
       } else {
-        const accGlobal = await first(rawDb, 'SELECT id, academy_id FROM portal_accounts WHERE lower(email) = lower(?)', row.email);
+        const accGlobal = await first(rawDb, 'SELECT id, academy_id, active, kind FROM portal_accounts WHERE lower(email) = lower(?)', row.email);
         if (accGlobal && hasAcad && accGlobal.academy_id && accGlobal.academy_id !== invAcademyId) {
           throw new HttpError(409, 'Já existe uma conta do portal com este e-mail em outra academia.');
+        }
+        // Conta desativada pela academia não volta por um link: só a equipe reativa (nunca um convite antigo ou reaproveitado).
+        if (accGlobal && accGlobal.active !== 1) throw new HttpError(409, 'Esta conta do portal foi desativada pela academia. Fale com a recepção.');
+        if (accGlobal && accGlobal.kind !== row.target_role) throw new HttpError(409, 'Este e-mail já é de uma conta do portal de outro tipo (aluno × responsável).');
+        if (row.target_role === 'student' && row.student_id && await first(invDb, `SELECT 1 x FROM portal_links l JOIN portal_accounts a ON a.id = l.account_id
+            WHERE l.student_id = ? AND l.relation = 'self' AND l.revoked_at IS NULL AND a.active = 1 AND a.id <> ?`, row.student_id, accGlobal ? accGlobal.id : '')) {
+          throw new HttpError(409, 'Este aluno já tem conta própria no portal.');
         }
         const accId = accGlobal ? accGlobal.id : uuid();
         stmts = [];
         if (!accGlobal) {
-          stmts.push(invDb.prepare('INSERT INTO portal_accounts (id, email, name, kind, pass_hash, pass_salt, active) VALUES (?, ?, ?, ?, ?, ?, 1)').bind(accId, row.email.toLowerCase(), name, row.target_role, hash, salt));
+          stmts.push(invDb.prepare(`INSERT INTO portal_accounts (id, email, name, kind, pass_hash, pass_salt, active, activated_at) VALUES (?, ?, ?, ?, ?, ?, 1, ${nowIsoSql})`).bind(accId, row.email.toLowerCase(), name, row.target_role, hash, salt));
         } else {
-          stmts.push(invDb.prepare('UPDATE portal_accounts SET pass_hash = ?, pass_salt = ?, active = 1 WHERE id = ?').bind(hash, salt, accId));
+          stmts.push(invDb.prepare(`UPDATE portal_accounts SET pass_hash = ?, pass_salt = ?, activated_at = coalesce(activated_at, ${nowIsoSql}) WHERE id = ? AND active = 1`).bind(hash, salt, accId));
         }
         if (row.student_id) {
           stmts.push(invDb.prepare('INSERT OR IGNORE INTO portal_links (id, account_id, student_id, relation) VALUES (?, ?, ?, ?)').bind(uuid(), accId, row.student_id, row.target_role === 'guardian' ? 'guardian' : 'self'));
+        }
+        // Um único acesso vale para todos os alunos convidados para este e-mail (ex.: responsável por dois filhos): os outros convites
+        // de entrada pendentes do mesmo e-mail e perfil, nesta academia, são aceitos junto (vínculos criados e convites marcados como usados).
+        const siblings = await all(invDb, `SELECT id, student_id FROM access_invites WHERE lower(email) = lower(?) AND kind = 'entry' AND target_role = ? AND id <> ?
+          AND student_id IS NOT NULL AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?`, row.email, row.target_role, row.id, nowIso);
+        for (const s of siblings) {
+          stmts.push(invDb.prepare('INSERT OR IGNORE INTO portal_links (id, account_id, student_id, relation) VALUES (?, ?, ?, ?)').bind(uuid(), accId, s.student_id, row.target_role === 'guardian' ? 'guardian' : 'self'));
+          stmts.push(invDb.prepare('UPDATE access_invites SET used_at = ? WHERE id = ? AND used_at IS NULL').bind(nowIso, s.id));
         }
         stmts.push(audit(invDb, 'invite_entry_consumed', { detail: { convite: row.id, perfil: row.target_role } }));
         result = { ok: true, kind: 'entry', target_role: row.target_role, account_id: accId };
@@ -7408,9 +7384,9 @@ async function route(req, env, url, ctx) {
     } else {
       if (row.target_role === 'admin' || row.target_role === 'professor') {
         const stf = row.staff_id
-          ? await first(invDb, 'SELECT id FROM staff WHERE id = ?', row.staff_id)
-          : await first(invDb, 'SELECT id FROM staff WHERE lower(email) = lower(?)', row.email);
-        if (!stf) throw new HttpError(404, 'Conta da equipe não encontrada para recuperação.');
+          ? await first(invDb, 'SELECT id FROM staff WHERE id = ? AND active = 1', row.staff_id)
+          : await first(invDb, 'SELECT id FROM staff WHERE lower(email) = lower(?) AND active = 1', row.email);
+        if (!stf) throw new HttpError(404, 'Conta da equipe ativa não encontrada para recuperação.');
         // Senha nova = fim de TODAS as sessões abertas da conta (mesmo padrão do portal e da troca de senha da equipe).
         stmts = [
           invDb.prepare('UPDATE staff SET pass_hash = ?, pass_salt = ? WHERE id = ?').bind(hash, salt, stf.id),
@@ -7420,11 +7396,12 @@ async function route(req, env, url, ctx) {
         result = { ok: true, kind: 'recovery', target_role: row.target_role, account_id: stf.id };
       } else {
         const acc = row.portal_account_id
-          ? await first(invDb, 'SELECT id FROM portal_accounts WHERE id = ?', row.portal_account_id)
-          : await first(invDb, 'SELECT id FROM portal_accounts WHERE lower(email) = lower(?)', row.email);
-        if (!acc) throw new HttpError(404, 'Conta do portal não encontrada para recuperação.');
+          ? await first(invDb, 'SELECT id FROM portal_accounts WHERE id = ? AND active = 1', row.portal_account_id)
+          : await first(invDb, 'SELECT id FROM portal_accounts WHERE lower(email) = lower(?) AND active = 1', row.email);
+        // Recuperação nunca reativa conta desativada pela academia (um link emitido antes da desativação não a traz de volta).
+        if (!acc) throw new HttpError(404, 'Conta do portal ativa não encontrada para recuperação.');
         stmts = [
-          invDb.prepare('UPDATE portal_accounts SET pass_hash = ?, pass_salt = ?, active = 1 WHERE id = ?').bind(hash, salt, acc.id),
+          invDb.prepare(`UPDATE portal_accounts SET pass_hash = ?, pass_salt = ?, activated_at = coalesce(activated_at, ${nowIsoSql}) WHERE id = ? AND active = 1`).bind(hash, salt, acc.id),
           invDb.prepare('DELETE FROM portal_sessions WHERE account_id = ?').bind(acc.id),
           audit(invDb, 'invite_recovery_consumed', { detail: { convite: row.id, perfil: row.target_role } })
         ];
@@ -7445,7 +7422,22 @@ async function route(req, env, url, ctx) {
       if (/UNIQUE constraint failed/i.test(String(e && e.message))) throw new HttpError(409, 'Já existe uma conta com este e-mail.');
       throw e;
     }
-    return json(result);
+    // 4) Quem aceita o convite já entra: equipe recebe a sessão da equipe; portal recebe a sessão do portal, se a regra de acesso
+    //    liberar a conta (aluno inativo, sem vínculo ou política etária: a conta fica pronta, mas sem sessão, e a resposta diz o motivo).
+    if (row.target_role === 'admin' || row.target_role === 'professor') {
+      const token = hex(crypto.getRandomValues(new Uint8Array(32)));
+      await run(rawDb, 'INSERT INTO auth_sessions (token_hash, staff_id, expires_at) VALUES (?, ?, ?)', await sha256(token), result.account_id, new Date(Date.now() + SESSION_DAYS * 864e5).toISOString());
+      const h = new Headers({ 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
+      h.append('set-cookie', sessionCookie(token, SESSION_DAYS * 86400));
+      h.append('set-cookie', await deviceCookie({ id: result.account_id, pass_hash: hash }));
+      return new Response(JSON.stringify({ ...result, session: true }), { status: 200, headers: h });
+    }
+    const pacc = await first(invDb, 'SELECT * FROM portal_accounts WHERE id = ?', result.account_id);
+    const elig = await portalEligibility(invDb, pacc);
+    if (!elig.ok) return json({ ...result, session: false, motivo: elig.motivo });
+    const ps = await newPortalSession(invDb, pacc.id);
+    await run(invDb, 'INSERT INTO portal_sessions (token_hash, account_id, expires_at) VALUES (?, ?, ?)', ps.th, pacc.id, ps.exp);
+    return portalJson({ ...result, session: true }, 200, ps.cookie);
   }
 
   if (path === '/api/status' && method === 'GET') {
@@ -7798,7 +7790,8 @@ async function route(req, env, url, ctx) {
 
       const ORPHAN = `SELECT DISTINCT l.account_id FROM portal_links l WHERE l.student_id = ? AND NOT EXISTS (SELECT 1 FROM portal_links o WHERE o.account_id = l.account_id AND o.student_id <> ? AND o.revoked_at IS NULL)`;
       const OP = [id, id];
-      const finOn = await hasFin(db);
+      const finOn = await hasFin(db), aiOn = await hasAccessInvites(db);
+      const AIP = aiOn ? [id, ...OP] : [];   // parâmetros da contagem de convites por link (016), quando a tabela existe
       const cond = `EXISTS (SELECT 1 FROM staff WHERE id = ? AND role = 'admin' AND active = 1)
         AND EXISTS (SELECT 1 FROM students WHERE id = ?)
         AND NOT EXISTS (SELECT 1 FROM attendance WHERE student_id = ?)
@@ -7823,14 +7816,14 @@ async function route(req, env, url, ctx) {
         AND (SELECT count(*) FROM portal_links WHERE student_id = ?) = ?
         AND (SELECT count(*) FROM portal_accounts WHERE id IN (${ORPHAN})) = ?
         AND (SELECT count(*) FROM portal_sessions WHERE account_id IN (${ORPHAN})) = ?
-        AND (SELECT count(*) FROM portal_invites WHERE account_id IN (${ORPHAN})) = ?
+        AND ((SELECT count(*) FROM portal_invites WHERE account_id IN (${ORPHAN}))${aiOn ? ` + (SELECT count(*) FROM access_invites WHERE student_id = ? OR portal_account_id IN (${ORPHAN}))` : ''}) = ?
         AND (SELECT count(*) FROM crm_leads WHERE referred_student_id = ?) = ?
         AND (SELECT count(*) FROM student_instructors WHERE student_id = ?) = ?`;
       const PP = [
         id, preview.checkins, id, preview.crm_interactions,
         id, preview.crm_tasks_open, id, preview.crm_tasks_done,
         id, preview.portal_links, ...OP, preview.portal_accounts_delete,
-        ...OP, preview.portal_sessions, ...OP, preview.portal_invites,
+        ...OP, preview.portal_sessions, ...OP, ...AIP, preview.portal_invites,
         id, preview.crm_referrals, id, preview.student_instructors
       ];
 
@@ -7844,18 +7837,18 @@ async function route(req, env, url, ctx) {
         'portal_vinculos', (SELECT count(*) FROM portal_links WHERE student_id = ?),
         'portal_contas', (SELECT count(*) FROM portal_accounts WHERE id IN (${ORPHAN})),
         'portal_sessoes', (SELECT count(*) FROM portal_sessions WHERE account_id IN (${ORPHAN})),
-        'portal_convites', (SELECT count(*) FROM portal_invites WHERE account_id IN (${ORPHAN})),
+        'portal_convites', (SELECT count(*) FROM portal_invites WHERE account_id IN (${ORPHAN}))${aiOn ? ` + (SELECT count(*) FROM access_invites WHERE student_id = ? OR portal_account_id IN (${ORPHAN}))` : ''},
         'indicacoes', (SELECT count(*) FROM crm_leads WHERE referred_student_id = ?),
         'professores', (SELECT count(*) FROM student_instructors WHERE student_id = ?)
       )`;
-      const hasEnr = await hasEnrollments(db), hasEv = await hasEvents(db), hasCm = await hasComm(db);
+      const hasEnr = await hasEnrollments(db), hasEv = await hasEvents(db), hasCm = await hasComm(db), hasAi = await hasAccessInvites(db);
       const evCond = hasEv ? ' AND NOT EXISTS (SELECT 1 FROM event_results WHERE student_id = ?) AND NOT EXISTS (SELECT 1 FROM event_registrations WHERE student_id = ? AND checked_in = 1)' : '';
       const evCP = hasEv ? [id, id] : [];
       const fullCond = `${cond}${evCond}`, fullCP = [...CP, ...evCP];
       const res = await db.batch([
         // 1. Auditoria com contagens reais calculadas DENTRO da transação, antes de qualquer remoção.
         audit(db, 'student_deleted', { actor: me.id, target: T }, {
-          detailSql, detailParams: [id, id, id, id, id, ...OP, ...OP, ...OP, id, id],
+          detailSql, detailParams: [id, id, id, id, id, ...OP, ...OP, ...OP, ...AIP, id, id],
           where: `${fullCond}${previewCond}`, params: [...fullCP, ...PP]
         }),
         // 2–6. Limpeza explícita dos registros auxiliares do aluno (sem depender de ON DELETE CASCADE/SET NULL).
@@ -7873,6 +7866,11 @@ async function route(req, env, url, ctx) {
         // 7–10. Limpeza explícita das contas órfãs do Portal (sessões, convites, referência em check-in de outro aluno, conta).
         db.prepare(`DELETE FROM portal_sessions WHERE account_id IN (${ORPHAN}) AND ${fullCond} AND ${audited}`).bind(...OP, ...fullCP, id),
         db.prepare(`DELETE FROM portal_invites WHERE account_id IN (${ORPHAN}) AND ${fullCond} AND ${audited}`).bind(...OP, ...fullCP, id),
+        // Convites por link (016) deste aluno ou das contas órfãs: a referência de reemissão é solta antes, e os convites saem (sem CASCADE).
+        ...(hasAi ? [
+          db.prepare(`UPDATE access_invites SET reissued_from_id = NULL WHERE reissued_from_id IN (SELECT id FROM access_invites WHERE student_id = ? OR portal_account_id IN (${ORPHAN})) AND ${fullCond} AND ${audited}`).bind(id, ...OP, ...fullCP, id),
+          db.prepare(`DELETE FROM access_invites WHERE (student_id = ? OR portal_account_id IN (${ORPHAN})) AND ${fullCond} AND ${audited}`).bind(id, ...OP, ...fullCP, id)
+        ] : []),
         db.prepare(`UPDATE checkin_requests SET account_id = NULL WHERE account_id IN (${ORPHAN}) AND ${fullCond} AND ${audited}`).bind(...OP, ...fullCP, id),
         db.prepare(`DELETE FROM portal_accounts WHERE id IN (${ORPHAN}) AND ${fullCond} AND ${audited}`).bind(...OP, ...fullCP, id),
         // 11. Vínculos do Portal: remove os deste aluno e eventuais vínculos revogados das contas órfãs recém-excluídas.
@@ -7939,59 +7937,8 @@ async function route(req, env, url, ctx) {
   }
   // Emitir convite. Corpo: { account_id } reemite para uma conta já vinculada a este aluno (primeiro acesso ou recuperação de senha);
   // { kind, email, name? } cria a conta (ou vincula uma conta de responsável já existente) e emite. O código só aparece nesta resposta.
-  if ((m = path.match(/^\/api\/students\/([0-9a-f-]{36})\/portal\/invite$/)) && method === 'POST') {
-    const b = await body();
-    const extra = Object.keys(b).filter(k => !['account_id', 'kind', 'email', 'name'].includes(k));
-    if (extra.length) bad('Campo não permitido: ' + extra[0].slice(0, 40) + '.');
-    const s = await first(db, 'SELECT id, name, status, birth_date FROM students WHERE id = ?', m[1]);
-    if (!s) throw new HttpError(404, 'Aluno não encontrado.');
-    if (s.status === 'inativo') throw new HttpError(409, PORTAL_STAFF_AGE_MSG.aluno_inativo);
-    let acc = null, newAccount = null, newLink = null;
-    if (b.account_id !== undefined) {
-      if (b.kind !== undefined || b.email !== undefined || b.name !== undefined) bad('Informe só a conta para reemitir o convite.');
-      if (typeof b.account_id !== 'string' || !/^[0-9a-f-]{36}$/.test(b.account_id)) bad('Conta inválida.');
-      acc = await first(db, 'SELECT a.* FROM portal_accounts a JOIN portal_links l ON l.account_id = a.id AND l.revoked_at IS NULL WHERE a.id = ? AND l.student_id = ?', b.account_id, s.id);
-      if (!acc) throw new HttpError(404, 'Conta do portal não encontrada para este aluno.');
-      if (acc.active !== 1) throw new HttpError(409, 'Esta conta do portal foi desativada.');
-    } else {
-      if (!['student', 'guardian'].includes(b.kind)) bad('Escolha o tipo de conta: do aluno ou de responsável.');
-      const email = String(b.email ?? '').trim().toLowerCase();
-      if (!(email.length >= 5 && email.length <= 120 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) bad('Informe um e-mail válido.');
-      const name = b.kind === 'student' ? s.name : String(b.name ?? '').trim();
-      if (name.length < 2 || name.length > 80) bad('Informe o nome do responsável (2 a 80 caracteres).');
-      const ex = await first(rawDb, 'SELECT * FROM portal_accounts WHERE email = ?', email);
-      if (ex && hasAcad && ex.academy_id && ex.academy_id !== academyId) throw new HttpError(409, 'Este e-mail já é usado por outra conta do portal.');
-      if (b.kind === 'student') {
-        if (await first(db, "SELECT 1 x FROM portal_links WHERE student_id = ? AND relation = 'self' AND revoked_at IS NULL", s.id)) throw new HttpError(409, 'Este aluno já tem conta própria no portal. Para nova senha, reemita o convite dessa conta.');
-        if (ex) throw new HttpError(409, 'Este e-mail já é usado por outra conta do portal.');
-      } else if (ex) {
-        if (ex.kind !== 'guardian' || ex.active !== 1) throw new HttpError(409, 'Este e-mail já é usado por outra conta do portal.');
-        if (await first(db, 'SELECT 1 x FROM portal_links WHERE account_id = ? AND student_id = ? AND revoked_at IS NULL', ex.id, s.id)) throw new HttpError(409, 'Este responsável já está vinculado ao aluno.');
-        acc = ex;
-      }
-      if (!acc) { newAccount = { id: uuid(), kind: b.kind, name, email }; acc = { ...newAccount, active: 1, activated_at: null }; }
-      newLink = { id: uuid(), relation: b.kind === 'student' ? 'self' : 'guardian' };
-    }
-    // Política etária: a conta própria do aluno não recebe convite enquanto a regra a barraria na ativação.
-    if (acc.kind === 'student') { const why = portalAgeBlock(s.birth_date); if (why) throw new HttpError(409, PORTAL_STAFF_AGE_MSG[why]); }
-    // Responsável já ativado ganhando mais um aluno: só o vínculo, sem convite (a senha dele continua valendo).
-    const wantsInvite = !(newLink && !newAccount && acc.activated_at);
-    const code = wantsInvite ? portalNewCode() : null, inviteId = uuid();
-    const expires = new Date(Date.now() + PORTAL_INVITE_HOURS * 3600e3).toISOString();
-    const hadPending = wantsInvite && !newAccount && !!(await first(db, 'SELECT 1 x FROM portal_invites WHERE account_id = ? AND used_at IS NULL AND revoked_at IS NULL', acc.id));
-    const T = ['student', s.id], stmts = [];
-    if (newAccount) stmts.push(db.prepare('INSERT INTO portal_accounts (id, kind, name, email, created_by) VALUES (?, ?, ?, ?, ?)').bind(newAccount.id, newAccount.kind, newAccount.name, newAccount.email, me.id));
-    if (newLink) stmts.push(db.prepare('INSERT INTO portal_links (id, account_id, student_id, relation, created_by) VALUES (?, ?, ?, ?, ?)').bind(newLink.id, acc.id, s.id, newLink.relation, me.id),
-      audit(db, 'portal_link_created', { actor: me.id, target: T, detail: { conta: acc.id, aluno: s.id, vinculo: newLink.id, relacao: newLink.relation, conta_nova: !!newAccount } }));
-    if (wantsInvite) stmts.push(
-      db.prepare(`UPDATE portal_invites SET revoked_at = ${nowIsoSql} WHERE account_id = ? AND used_at IS NULL AND revoked_at IS NULL`).bind(acc.id),
-      db.prepare('INSERT INTO portal_invites (id, account_id, code_hash, expires_at, created_by) VALUES (?, ?, ?, ?, ?)').bind(inviteId, acc.id, await portalInviteHash(code), expires, me.id),
-      audit(db, 'portal_invite_created', { actor: me.id, target: T, detail: { conta: acc.id, aluno: s.id, convite: inviteId, tipo: acc.kind, motivo: acc.activated_at ? 'recuperacao' : 'primeiro_acesso', anterior_revogado: hadPending } }));
-    try { await db.batch(stmts); }
-    catch (e) { if (/UNIQUE|vinculo_/i.test(String(e && e.message))) throw new HttpError(409, 'Outra pessoa acabou de alterar o acesso deste aluno. Recarregue e tente de novo.'); throw e; }
-    return json({ ...(await portalStaffView(db, s, me)), issued: { account_id: acc.id, code, expires_at: wantsInvite ? expires : null, recovery: wantsInvite && !!acc.activated_at } });
-  }
-  // Revogar um vínculo: o aluno sai daquela conta. Se a conta fica sem nenhum vínculo, as sessões e o convite pendente acabam também.
+  // Emissão de convite por CÓDIGO (fluxo antigo): desativada. Convites são emitidos pela Gestão de Convites (/api/admin/invites, link de 72h).
+  if ((m = path.match(/^\/api\/students\/([0-9a-f-]{36})\/portal\/invite$/)) && method === 'POST') throw new HttpError(410, 'O convite por código foi desativado. Use a Gestão de Convites (link de 72 horas).');
   if ((m = path.match(/^\/api\/portal\/links\/([0-9a-f-]{36})\/revoke$/)) && method === 'POST') {
     const l = await first(db, 'SELECT * FROM portal_links WHERE id = ?', m[1]);
     if (!l) throw new HttpError(404, 'Vínculo não encontrado.');
@@ -8021,7 +7968,9 @@ async function route(req, env, url, ctx) {
       db.prepare('UPDATE portal_accounts SET active = 0 WHERE id = ? AND active = 1').bind(a.id),
       db.prepare(`UPDATE portal_links SET revoked_at = ${nowIsoSql}, revoked_by = ? WHERE account_id = ? AND revoked_at IS NULL`).bind(me.id, a.id),
       db.prepare('DELETE FROM portal_sessions WHERE account_id = ?').bind(a.id),
-      db.prepare(`UPDATE portal_invites SET revoked_at = ${nowIsoSql} WHERE account_id = ? AND used_at IS NULL AND revoked_at IS NULL`).bind(a.id)
+      db.prepare(`UPDATE portal_invites SET revoked_at = ${nowIsoSql} WHERE account_id = ? AND used_at IS NULL AND revoked_at IS NULL`).bind(a.id),
+      // Links (72h) pendentes desta conta ou deste e-mail também caem: nenhum convite antigo reativa a conta desativada.
+      ...((await hasAccessInvites(db)) ? [db.prepare(`UPDATE access_invites SET revoked_at = ${nowIsoSql}, revoked_by = ? WHERE used_at IS NULL AND revoked_at IS NULL AND (portal_account_id = ? OR lower(email) = lower(?))`).bind(me.id, a.id, a.email)] : [])
     ]);
     if (res[1].meta?.changes !== 1) throw new HttpError(409, 'Esta conta do portal já está desativada.');
     return json({ ok: true });
@@ -10722,7 +10671,7 @@ async function route(req, env, url, ctx) {
     const kind = oneOf(b.kind, INVITE_KINDS, 'Tipo de convite', 'entry');
     const targetRole = oneOf(b.target_role, INVITE_ROLES, 'Perfil', 'student');
     const email = checkEmail(b.email).toLowerCase();
-    const name = b.name ? str(b.name, { min: 2, max: 100, field: 'Nome' }) : null;
+    let name = b.name ? str(b.name, { min: 2, max: 100, field: 'Nome' }) : null;
     const studentId = b.student_id ? String(b.student_id).trim() : null;
     const guardianName = b.guardian_name ? str(b.guardian_name, { min: 2, max: 100, field: 'Nome do responsável' }) : null;
     const guardianEmail = b.guardian_email ? checkEmail(b.guardian_email).toLowerCase() : null;
@@ -10733,12 +10682,41 @@ async function route(req, env, url, ctx) {
         if (!studentId) bad('Selecione o aluno vinculado ao convite.');
         const stu = await first(db, 'SELECT id, name, birth_date FROM students WHERE id = ?', studentId);
         if (!stu) throw new HttpError(404, 'Aluno não encontrado.');
-        // Regra de menores de 18 anos: podem ter conta individual respeitando vínculo com responsável
-        if (targetRole === 'student' && isMinorDate(stu.birth_date)) {
-          const hasGuardianLink = await first(db, `SELECT 1 x FROM portal_links l JOIN portal_accounts a ON a.id = l.account_id
-            WHERE l.student_id = ? AND a.kind = 'guardian' AND a.active = 1 AND l.revoked_at IS NULL`, studentId);
-          if (!hasGuardianLink && !guardianEmail) {
-            bad('Aluno menor de 18 anos precisa ter responsável vinculado (ou informe o e-mail do responsável no convite).');
+        if (targetRole === 'student' && !name) name = stu.name;   // conta própria: o nome do cadastro do aluno (como no convite antigo)
+        if ((await first(db, 'SELECT status FROM students WHERE id = ?', studentId)).status === 'inativo') throw new HttpError(409, PORTAL_STAFF_AGE_MSG.aluno_inativo);
+        // Conta PRÓPRIA do aluno segue a mesma política etária do Portal (portalAgeBlock): sem data de nascimento ou menor de 18 anos
+        // (enquanto PORTAL_MINOR_POLICY estiver desligada), o convite não é emitido — ele criaria uma conta que o Portal não deixa entrar.
+        // O caminho para menores é a conta do responsável. Aluno inativo não recebe convite.
+        if (targetRole === 'student') {
+          const st = await first(db, 'SELECT status FROM students WHERE id = ?', studentId);
+          const block = st && st.status === 'inativo' ? 'aluno_inativo' : portalAgeBlock(stu.birth_date);
+          if (block) throw new HttpError(409, PORTAL_STAFF_AGE_MSG[block] || 'Este aluno não pode ter conta própria no portal.');
+        }
+        // Conta do portal JÁ ATIVA com este e-mail nesta academia: vincula o aluno na hora. A pessoa já tem senha; um link de convite
+        // só a obrigaria a criar outra. Mesmo comportamento do convite antigo ("responsável vinculado; ele verá o aluno ao entrar").
+        const existing = await first(db, 'SELECT id, kind, active, activated_at FROM portal_accounts WHERE lower(email) = lower(?)', email);
+        if (existing && existing.active === 1 && existing.activated_at) {
+          if (existing.kind !== targetRole) throw new HttpError(409, 'Este e-mail já é de uma conta do portal de outro tipo (aluno × responsável). Use outro e-mail.');
+          const relation = targetRole === 'guardian' ? 'guardian' : 'self', linkId = uuid();
+          const r = await db.batch([
+            db.prepare('INSERT INTO portal_links (id, account_id, student_id, relation) SELECT ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM portal_links WHERE account_id = ? AND student_id = ? AND revoked_at IS NULL)')
+              .bind(linkId, existing.id, studentId, relation, existing.id, studentId),
+            audit(db, 'portal_link_created', { actor: me.id, target: ['student', studentId], detail: { conta: existing.id, aluno: studentId, vinculo: linkId, relacao: relation, conta_nova: false } },
+              { where: 'EXISTS (SELECT 1 FROM portal_links WHERE id = ?)', params: [linkId] })
+          ]);
+          return json({ linked: true, already_linked: r[0].meta?.changes !== 1, account_id: existing.id, invite: null }, 200);
+        }
+        if (existing && existing.active !== 1) throw new HttpError(409, 'Este e-mail pertence a uma conta do portal desativada. Use outro e-mail.');
+        if (existing && existing.kind !== targetRole) throw new HttpError(409, 'Este e-mail já é de uma conta do portal de outro tipo (aluno × responsável). Use outro e-mail.');
+        // Um aluno tem no máximo UMA conta própria: nem outra conta ativa, nem outro convite de conta própria pendente com e-mail diferente.
+        if (targetRole === 'student') {
+          if (await first(db, `SELECT 1 x FROM portal_links l JOIN portal_accounts a ON a.id = l.account_id WHERE l.student_id = ? AND l.relation = 'self' AND l.revoked_at IS NULL AND a.active = 1
+              AND lower(a.email) <> lower(?)`, studentId, email)) {
+            throw new HttpError(409, 'Este aluno já tem conta própria no portal.');
+          }
+          if (await first(db, `SELECT 1 x FROM access_invites WHERE student_id = ? AND kind = 'entry' AND target_role = 'student' AND used_at IS NULL AND revoked_at IS NULL
+              AND expires_at > ${nowIsoSql} AND lower(email) <> lower(?)`, studentId, email)) {
+            throw new HttpError(409, 'Já existe um convite de conta própria pendente para este aluno (com outro e-mail). Revogue-o ou reemita-o.');
           }
         }
       }
@@ -10800,6 +10778,11 @@ async function route(req, env, url, ctx) {
     // Convite já consumido não se reemite: a conta já existe (entrada) ou a senha já foi trocada (recuperação). Para um novo acesso,
     // emite-se um convite novo. Revogado ou expirado continuam reemitíveis (é para isso que a reemissão existe).
     if (old.used_at) throw new HttpError(409, 'Este convite já foi utilizado e não pode ser reemitido. Emita um novo convite, se necessário.');
+    if (old.kind === 'entry' && old.student_id) {
+      const s = await first(db, 'SELECT status, birth_date FROM students WHERE id = ?', old.student_id);
+      const block = !s ? null : s.status === 'inativo' ? 'aluno_inativo' : old.target_role === 'student' ? portalAgeBlock(s.birth_date) : null;
+      if (block) throw new HttpError(409, PORTAL_STAFF_AGE_MSG[block] || 'Este aluno não pode receber este convite.');
+    }
     const token = inviteGenToken();
     const tokenHash = await inviteHashToken(token);
     const newId = uuid();

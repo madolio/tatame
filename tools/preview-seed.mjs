@@ -141,8 +141,9 @@ export async function seed({ url, code, password = process.env.TATAME_PREVIEW_PA
 
   log('[seed] mural e Portal do Aluno');
   await call('admin', 'POST', '/api/notices', { title: 'Bem-vindo ao preview', body: 'Ambiente de demonstração com dados fictícios. Pode testar à vontade.', audience: 'todos', pinned: true });
-  const inv = (await call('admin', 'POST', `/api/students/${stu[0]}/portal/invite`, { kind: 'student', email: ACCOUNTS.aluno })).issued;
-  await call('aluno', 'POST', '/api/portal/activate', { email: ACCOUNTS.aluno, code: inv.code, password, password_confirm: password });
+  // Convite por LINK de 72h (o convite por código foi desativado): o administrador emite e a conta é ativada pelo aceite do link.
+  const inv = await call('admin', 'POST', '/api/admin/invites', { kind: 'entry', target_role: 'student', email: ACCOUNTS.aluno, student_id: stu[0] });
+  await call('aluno', 'POST', '/api/invites/public/consume', { token: inv.token, password });
 
   const summary = { techniques: techs.length, classes: CLASSES.length, students: STUDENTS.length, lessons, leads: leads.length, products: 2, grad_enrollments: enr.length, notices: 1, portal_accounts: 1 };
   return { summary, password, accounts: ACCOUNTS };
