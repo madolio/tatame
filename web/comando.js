@@ -103,9 +103,10 @@ function f360PortalHtml() {
   const p = F360.portal;
   if (!p) return ccSkel();
   if (p.err) return `<p class="muted xs">${esc(p.err)}</p>`;
-  const accs = p.d.accounts || [];
-  return accs.length
-    ? `<ul class="cc-list">${accs.map(a => `<li><span class="grow"><b class="ellipsis">${esc(a.name)}</b><span class="muted xs">${a.relation === 'self' ? 'Conta do próprio aluno' : 'Responsável'} · ${esc((PORTAL_STATE[a.state] || [a.state])[0])}</span></span></li>`).join('')}</ul>`
+  const accs = p.d.accounts || [], links = p.d.link_invites || [];   // convites por link (72h) ainda não aceitos também aparecem
+  const pend = links.map(i => `<li><span class="grow"><b class="ellipsis">${esc(i.name || i.email)}</b><span class="muted xs">${i.target_role === 'guardian' ? 'Responsável' : 'Conta do próprio aluno'} · convite por link pendente</span></span></li>`).join('');
+  return accs.length || links.length
+    ? `<ul class="cc-list">${pend}${accs.map(a => `<li><span class="grow"><b class="ellipsis">${esc(a.name)}</b><span class="muted xs">${a.relation === 'self' ? 'Conta do próprio aluno' : 'Responsável'} · ${esc((PORTAL_STATE[a.state] || [a.state])[0])}</span></span></li>`).join('')}</ul>`
     : '<p class="muted xs">Nenhuma conta do portal vinculada. Convide o aluno ou um responsável pela aba Portal.</p>';
 }
 function f360FinHtml() {

@@ -7,9 +7,10 @@ import { makeD1 } from './d1shim.mjs';
 import { generateCode, buildSetupSql } from '../tools/setup-token.mjs';
 import { dumpSql, loadSql } from '../tools/db/dump.mjs';
 import { anonymize, leakReport } from '../tools/db/anonymize.mjs';
+import { comConviteLink } from './convite_link_adaptador.mjs';   // convite por código desativado: preparação pelo link de 72h
 
 const P = p => fileURLToPath(new URL(p, import.meta.url));
-const W = (await import('../web/_worker.js')).default;
+const W = comConviteLink((await import('../web/_worker.js')).default);
 const DB = makeD1(); DB.load(P('../db/schema.sql')); DB.load(P('../db/seed_tecnicas.sql'));
 const raw = DB.raw;
 const env = { DB, ASSETS: { fetch: () => new Response('static') } };

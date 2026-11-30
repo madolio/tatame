@@ -9,10 +9,11 @@ import { createRequire } from 'node:module';
 import fs from 'node:fs'; import path from 'node:path'; import os from 'node:os'; import assert from 'node:assert'; import { fileURLToPath } from 'node:url';
 import { makeD1 } from './d1shim.mjs';
 import { generateCode, buildSetupSql } from '../tools/setup-token.mjs';
+import { comConviteLink } from './convite_link_adaptador.mjs';   // convite por código desativado: preparação pelo link de 72h
 
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.TATAME_CHROME ? 'playwright-core' : 'playwright');
-const W = (await import('../web/_worker.js')).default;
+const W = comConviteLink((await import('../web/_worker.js')).default);
 const ROOT = fileURLToPath(new URL('..', import.meta.url)), WEB = path.join(ROOT, 'web');
 const SHOTS = path.join(os.tmpdir(), 'tatame-shots-portal-fin'); fs.rmSync(SHOTS, { recursive: true, force: true }); fs.mkdirSync(SHOTS, { recursive: true });
 
@@ -113,7 +114,7 @@ for (const WID of [360, 1280]) {
   await step(`Família (${WID}px): cartão no Início e lista só do filho selecionado; alterna e não mistura`, async () => {
     await q.goto('https://tatame.test/aluno/#/inicio'); await q.waitForSelector('[aria-label=Mensalidades]');
     await q.click(`.kid-bar [data-act=switch-kid][data-id="${TEO}"]`); await q.waitForSelector('[aria-label=Mensalidades]:has-text("Teo")');
-    assert.match(await q.textContent('[aria-label=Mensalidades]'), /vencido/, 'Teo está com mensalidade vencida');
+    assert.match(await q.textContent('[aria-label=Mensalidades]'), /em atraso[\s\S]*vencida/, 'Teo está com mensalidade vencida (alerta de atraso em destaque, decisão 2A)');
     await q.click('[aria-label=Mensalidades] a.link-btn'); await q.waitForSelector('.pf-charge');
     let t = await body(q);
     assert.ok(/Mensalidade do Teo vencida/.test(t) && /Vencida/.test(t) && /R\$\s?150,00/.test(t), 'dados do Teo');

@@ -64,8 +64,8 @@ async function maLoad(cid, date) {
     if (MA.key !== key) return;
     const roster = new Map();
     const put = (sid, patch) => { const cur = roster.get(sid) || { sid, enrolled: false, present: false, checkin: null }; roster.set(sid, { ...cur, ...patch }); };
-    for (const e of enr) put(e.student_id, { enrolled: true, name: e.student_name, belt: e.student_belt, degrees: e.student_degrees });
-    for (const r of chk || []) { const prev = roster.get(r.student_id); if (!prev || !prev.checkin || prev.checkin.status !== 'pending') put(r.student_id, { checkin: r, name: r.student_name, belt: r.belt, degrees: r.degrees }); }
+    for (const e of enr) put(e.student_id, { enrolled: true, name: e.student_name, belt: e.student_belt, degrees: e.student_degrees, fin: !!e.fin_pending });
+    for (const r of chk || []) { const prev = roster.get(r.student_id); if (!prev || !prev.checkin || prev.checkin.status !== 'pending') put(r.student_id, { checkin: r, name: r.student_name, belt: r.belt, degrees: r.degrees, fin: (prev && prev.fin) || !!r.fin_pending }); }
     for (const sid of (lesson ? lesson.student_ids : [])) put(sid, { present: true });
     for (const v of roster.values()) { const s = stuById(v.sid); if (s) Object.assign(v, { name: v.name || s.name, belt: v.belt || s.belt, degrees: v.degrees ?? s.degrees }); }
     MA.data = { cls, date, lesson, checkinOn: chk !== null, rows: [...roster.values()].sort((a, b) => String(a.name).localeCompare(String(b.name), 'pt-BR')) };
@@ -75,7 +75,7 @@ async function maLoad(cid, date) {
 
 const maRank = v => v.belt ? `<span class="ma-belt">${belt(v.belt, v.degrees || 0)}</span>` : '';
 function maRow(v, kind, canDecide) {
-  const who = `<td class="ma-who"><div class="ma-stu">${maRank(v)}<span class="grow"><b class="ellipsis">${esc(v.name || 'Aluno')}</b>${v.enrolled ? '' : '<span class="muted xs">fora da turma fixa</span>'}</span></div></td>`;
+  const who = `<td class="ma-who"><div class="ma-stu">${maRank(v)}<span class="grow"><b class="ellipsis">${esc(v.name || 'Aluno')}</b>${v.enrolled ? '' : '<span class="muted xs">fora da turma fixa</span>'}${v.fin ? '<span class="tk-badge pending ma-fin" title="Pendência financeira: a recepção orienta o aluno. A presença segue liberada.">Pendência financeira</span>' : ''}</span></div></td>`;
   if (kind === 'pend') {
     const c = v.checkin;
     return `<tr>${who}<td class="ma-st"><span class="tk-badge pending">Check-in às ${new Date(c.requested_at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</span></td>

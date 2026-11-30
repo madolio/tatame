@@ -38,8 +38,10 @@
   }
 
   // ---------- roteamento (hash: funciona sem configuração no servidor) ----------
-  const PUBLIC = ['entrar', 'ativar'];
-  const route = () => (location.hash.replace(/^#\/?/, '') || '').split('/')[0];
+  const PUBLIC = ['entrar', 'ativar', 'convite', 'recuperar'];
+  // A rota ignora a query do hash: o link de convite chega como #/convite?token=… (ou #/recuperar?token=…).
+  const route = () => (location.hash.replace(/^#\/?/, '') || '').split('?')[0].split('/')[0];
+  const hashToken = () => new URLSearchParams(location.hash.split('?')[1] || '').get('token') || '';
   const routeArg = () => decodeURIComponent((location.hash.replace(/^#\/?/, '') || '').split('/')[1] || '');
   const go = r => { if (route() !== r) location.hash = '#/' + r; else render(); };
   window.addEventListener('hashchange', render);
@@ -697,6 +699,8 @@
   // ---------- renderização ----------
   async function render() {
     const r = route();
+    // O link de convite abre mesmo com outra sessão aberta: quem o recebeu cria a própria senha e entra com a conta do convite.
+    if (r === 'convite' || r === 'recuperar') return renderInviteLink(r);
     if (PUBLIC.includes(r)) { if (S.me) return go('inicio'); return r === 'ativar' ? renderActivate() : renderLogin(); }
     if (!S.me) return go('entrar');
     if (!VIEWS[r] || (r === 'familia' && !hasFamily(S.me))) return go('inicio');
@@ -731,7 +735,7 @@
         ${pwField('password', 'Senha', 'current-password')}
         <button class="btn" type="submit">Entrar</button></form>
       <p class="switch">Recebeu um convite da academia? <a class="link-btn" href="#/ativar">Ativar acesso</a></p>
-      <p class="switch" style="margin-top:6px"><span class="hint">Esqueceu a senha? Peça um novo convite à academia.</span></p>`);
+      <p class="switch" style="margin-top:6px"><span class="hint">Esqueceu a senha? Peça à academia um link de nova senha.</span></p>`);
     $('#f-login').onsubmit = async e => {
       e.preventDefault(); const f = e.target;
       const email = f.email.value.trim(), password = f.password.value;
@@ -743,33 +747,71 @@
     };
   }
 
+  // "Já tenho convite" sem link aberto: o acesso nasce só do LINK enviado pela academia (uso único, 72 horas). Quem tem o link em
+  // mãos pode colá-lo aqui; o convite por código foi desativado.
   function renderActivate() {
     document.title = 'Ativar acesso · Portal do Aluno';
-    authFrame(`<h1>Ative seu <em>acesso.</em></h1><p class="lead">Use o e-mail cadastrado na academia e o código do convite. Depois, crie sua senha.</p>
+    authFrame(`<h1>Ative seu <em>acesso.</em></h1><p class="lead">Abra o <b>link de convite</b> que a academia enviou para você. Ele vale uma única vez, por 72 horas.</p>
       ${noticeHtml()}<div id="err"></div>
-      <form class="form" id="f-act" novalidate>
-        <label class="field"><span>E-mail</span><input class="input" type="email" name="email" autocomplete="username" inputmode="email" required autofocus></label>
-        <label class="field"><span>Código do convite</span><input class="input code" name="code" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" maxlength="40" placeholder="XXXXX-XXXXX-XXXXX-XXXXX-XXXXX-X" required></label>
-        <p class="hint">O código vale uma única vez, por 72 horas. Se a academia emitiu mais de um, use o <b>mais recente</b>: cada código novo substitui o anterior.</p>
-        <p class="hint">Responsável por mais de um aluno? Um único acesso vale para todos os seus filhos vinculados.</p>
-        ${pwField('password', 'Crie uma senha', 'new-password', 'minlength="10" maxlength="128"')}
+      <form class="form" id="f-link" novalidate>
+        <label class="field"><span>Ou cole aqui o link do convite</span><input class="input" name="link" autocomplete="off" spellcheck="false" placeholder="https://…/aluno/#/convite?token=…" required autofocus></label>
+        <button class="btn" type="submit">Continuar</button></form>
+      <p class="hint">Responsável por mais de um aluno? Um único acesso vale para todos os seus filhos vinculados.</p>
+      <p class="switch">Já ativou? <a class="link-btn" href="#/entrar">Entrar</a></p>`, 'ativar');
+    $('#f-link').onsubmit = e => {
+      e.preventDefault();
+      const raw = e.target.link.value.trim(), m = raw.match(/#\/(convite|recuperar)\?token=([A-Za-z0-9%_-]{32,})/) || raw.match(/^()([A-Za-z0-9_-]{32,})$/);
+      if (!m) return showErr('Link de convite inválido. Copie o link completo enviado pela academia.');
+      location.hash = `#/${m[1] || 'convite'}?token=${m[2]}`;
+    };
+  }
+  const INV_STATUS_MSG = { invalido: 'Este link de convite não é válido. Confira se copiou o link completo ou peça um novo à academia.',
+    utilizado: 'Este link já foi usado (vale uma única vez). Se a conta já existe, entre com o seu e-mail e senha.',
+    revogado: 'Este link foi cancelado pela academia. Peça um novo convite.', expirado: 'Este link expirou (validade de 72 horas). Peça um novo convite à academia.' };
+  const INV_ROLE = { student: 'Aluno', guardian: 'Responsável', professor: 'Professor', admin: 'Administrador' };
+  async function renderInviteLink(kind) {
+    const token = hashToken();
+    if (!token) return renderActivate();
+    const recovery = kind === 'recuperar';
+    document.title = (recovery ? 'Criar nova senha' : 'Ativar acesso') + ' · Portal do Aluno';
+    authFrame(`<h1>${recovery ? 'Crie sua <em>nova senha.</em>' : 'Ative seu <em>acesso.</em>'}</h1><div id="inv-box"><p class="lead">Conferindo o link…</p></div>`, 'ativar');
+    let info;
+    try {
+      const r = await fetch('/api/invites/public/check?token=' + encodeURIComponent(token), { cache: 'no-store', credentials: 'same-origin' });
+      info = await r.json().catch(() => ({}));
+      if (r.status === 501) info = { status: 'indisponivel' };
+    } catch { info = { status: 'sem_rede' }; }
+    const box = $('#inv-box'); if (!box || hashToken() !== token) return;
+    if (!info.valid) {
+      const msg = info.status === 'sem_rede' ? 'Sem conexão. Verifique sua internet e tente de novo.' : info.status === 'indisponivel' ? 'Os convites por link ainda não estão disponíveis nesta academia.' : (INV_STATUS_MSG[info.status] || INV_STATUS_MSG.invalido);
+      box.innerHTML = `<div class="alert error" role="alert">${esc(msg)}</div><p class="switch"><a class="link-btn" href="#/entrar">Ir para o login</a></p>`;
+      return;
+    }
+    // Convite da equipe (professor/administrador) é aceito na entrada da equipe, não no Portal.
+    if (info.target_role === 'admin' || info.target_role === 'professor') { location.href = `/#/${kind}?token=${encodeURIComponent(token)}`; return; }
+    const until = new Date(info.expires_at).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
+    box.innerHTML = `<p class="lead">${recovery ? 'Link de nova senha' : 'Convite'} para <b>${esc(info.email)}</b> · ${esc(INV_ROLE[info.target_role] || '')} · válido até ${esc(until)}.</p>
+      <div id="err"></div>
+      <form class="form" id="f-inv" novalidate>
+        ${recovery ? '' : `<label class="field"><span>Seu nome</span><input class="input" name="name" maxlength="100" autocomplete="name" value="${esc(info.name || '')}" required></label>`}
+        ${pwField('password', recovery ? 'Nova senha' : 'Crie uma senha', 'new-password', 'minlength="10" maxlength="128"')}
         ${pwField('confirm', 'Repita a senha', 'new-password', 'maxlength="128"')}
         <p class="hint">De 10 a 128 caracteres. Evite senhas óbvias e não use seu e-mail ou nome.</p>
-        <button class="btn" type="submit">Ativar e entrar</button></form>
-      <p class="switch">Já ativou? <a class="link-btn" href="#/entrar">Entrar</a></p>`, 'ativar');
-    $('#f-act').onsubmit = async e => {
+        <button class="btn" type="submit">${recovery ? 'Salvar nova senha e entrar' : 'Ativar e entrar'}</button></form>`;
+    $('#f-inv').onsubmit = async e => {
       e.preventDefault(); const f = e.target;
-      const email = f.email.value.trim(), code = f.code.value.trim(), password = f.password.value, confirm = f.confirm.value;
-      if (!email || !code || !password) return showErr('Preencha e-mail, código e senha.');
+      const password = f.password.value, confirm = f.confirm.value, name = f.name ? f.name.value.trim() : undefined;
+      if (f.name && name.length < 2) return showErr('Informe o seu nome.');
       if (password.length < 10) return showErr('A senha precisa ter pelo menos 10 caracteres.');
       if (password !== confirm) return showErr('As senhas não conferem.');
       await submitting(f, async () => {
         try {
-          const r = await api('POST', '/api/portal/activate', { email, code, password, password_confirm: confirm });
-          f.reset();   // o código e a senha somem do formulário assim que o servidor aceita
-          S.notice = { kind: 'ok', text: r.recuperacao ? 'Senha nova criada. As outras sessões foram encerradas.' : 'Acesso ativado. Bem-vindo ao portal!' };
-          await enter();
-        } catch (err) { f.password.value = ''; f.confirm.value = ''; showErr(err.status === 403 ? blockedMsg(err) : err.message); }
+          const r = await api('POST', '/api/invites/public/consume', { token, password, ...(name ? { name } : {}) });
+          f.reset();   // a senha some do formulário assim que o servidor aceita
+          history.replaceState(null, '', location.pathname + '#/entrar');   // o token não fica no endereço nem no histórico
+          if (r.session) { S.notice = { kind: 'ok', text: recovery ? 'Senha nova criada. As outras sessões foram encerradas.' : 'Acesso ativado. Bem-vindo ao portal!' }; await enter(); }
+          else { S.notice = { kind: 'error', text: blockedMsg({ message: 'Sua conta foi criada, mas o acesso ao portal ainda não está liberado. Fale com a academia.' }) }; render(); }
+        } catch (err) { f.password.value = ''; f.confirm.value = ''; showErr(err.message); }
       });
     };
   }

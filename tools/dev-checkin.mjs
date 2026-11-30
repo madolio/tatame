@@ -154,15 +154,17 @@ const portalCall = async (m, p, b, cookie = '') => {
   const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(`${p}: ${JSON.stringify(j)}`);
   return { j, cookie: (r.headers.get('set-cookie') || '').split(';')[0] };
 };
+// Convite por LINK de 72h (o convite por código foi desativado): a administração emite e a pessoa aceita com a senha fictícia.
+// Se a conta já está ativa (responsável com outro filho), a emissão só vincula o aluno e não gera link.
 const conta = async (sid, kind, email, name) => {
-  const code = (await api('POST', `/api/students/${sid}/portal/invite`, { kind, email, name })).issued.code;
-  await portalCall('POST', '/api/portal/activate', { email, code, password: PORTAL_PASS, password_confirm: PORTAL_PASS }).catch(() => {});
+  const r = await api('POST', '/api/admin/invites', { kind: 'entry', target_role: kind === 'guardian' ? 'guardian' : 'student', email, student_id: sid, ...(name ? { name } : {}) });
+  if (r.token) await portalCall('POST', '/api/invites/public/consume', { token: r.token, password: PORTAL_PASS, ...(name ? { name } : {}) }).catch(() => {});
 };
 await conta(henrique, 'student', 'henrique@tatame.local');
 await conta(ids[0], 'student', 'ana@tatame.local');
 await conta(ids[1], 'student', 'bruno@tatame.local');
-await api('POST', `/api/students/${KIDS[0]}/portal/invite`, { kind: 'guardian', email: 'familia@tatame.local', name: 'Carla Lima' });
-await conta(KIDS[1], 'guardian', 'familia@tatame.local', 'Carla Lima');
+await conta(KIDS[0], 'guardian', 'familia@tatame.local', 'Carla Lima');
+await conta(KIDS[1], 'guardian', 'familia@tatame.local', 'Carla Lima');   // conta já ativa: só ganha o segundo filho
 // Dois alunos e uma responsável já avisaram que chegaram na aula de demonstração: o professor tem o que confirmar.
 for (const [email, sid] of [['ana@tatame.local', ids[0]], ['bruno@tatame.local', ids[1]], ['familia@tatame.local', KIDS[0]]]) {
   const { cookie } = await portalCall('POST', '/api/portal/login', { email, password: PORTAL_PASS });

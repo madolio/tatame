@@ -9,9 +9,10 @@ import { fileURLToPath } from 'node:url';
 import { readFileSync } from 'node:fs';
 import { makeD1 } from './d1shim.mjs';
 import { generateCode, buildSetupSql } from '../tools/setup-token.mjs';
+import { comConviteLink } from './convite_link_adaptador.mjs';   // convite por código desativado: preparação pelo link de 72h
 
 const P = p => fileURLToPath(new URL(p, import.meta.url));
-const W = (await import('../web/_worker.js')).default;
+const W = comConviteLink((await import('../web/_worker.js')).default);
 let fails = 0;
 const ok = (c, m) => { if (c) console.log('ok ', m); else { fails++; console.log('FAIL', m); } };
 function academy() {
@@ -117,7 +118,7 @@ console.log('-- recibos --');
 r = await get(pAna, ANA, `/receipts/${pFull.id}`);
 ok(r.status === 200 && r.body.receipt.number === pFull.receipt_no && r.body.receipt.academy === 'Academia Leão' && r.body.receipt.student_name === 'Ana Adulta' && r.body.receipt.amount_cents === 18000
   && r.body.receipt.method_label === 'Pix' && r.body.receipt.charge.description === 'Mensalidade paga' && r.body.receipt.charge_open_cents === 0, 'recibo: número, academia, aluno, valor, forma e cobrança');
-ok(Object.keys(r.body.receipt).sort().join() === 'academy,amount_cents,charge,charge_open_cents,issued_at,method_label,number,paid_at,student_name' && !/obs interna|staff|note/i.test(r.text), 'recibo sem equipe nem observação interna');
+ok(Object.keys(r.body.receipt).sort().join() === 'academy,amount_cents,charge,charge_open_cents,issued_at,method_label,number,paid_at,payer_name,payer_role,student_name' && !/obs interna|staff|note/i.test(r.text), 'recibo sem equipe nem observação interna');
 r = await get(pAna, ANA, `/receipts/${pPart.id}`);
 ok(r.status === 200 && r.body.receipt.charge_open_cents === 12000, 'recibo de pagamento parcial informa o saldo que continua em aberto');
 ok((await get(pAna, ANA, `/receipts/${pRev.id}`)).status === 404, 'recibo de pagamento estornado: 404');

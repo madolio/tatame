@@ -512,7 +512,7 @@ async function finReceiptSheet(id) {
   $('#fin-rc', w).innerHTML = `<article class="fin-rcpt">
       <header><b>${esc(d.receipt.academy)}</b><span>Recibo nº ${p.receipt_no}</span></header>
       ${p.reversed_at ? `<p class="fin-rcpt-rev">ESTORNADO em ${finWhen(p.reversed_at)}${p.reverse_reason ? ` · ${esc(p.reverse_reason)}` : ''}</p>` : ''}
-      <p>Recebemos de <b>${esc(p.student.name)}</b> a quantia de <b class="num">${brl(p.amount_cents)}</b>, referente a <b>${esc(c.description)}</b> (vencimento ${finDate(c.due_date)}).</p>
+      <p>Recebemos de <b>${esc(d.receipt.payer_name || p.student.name)}</b>${d.receipt.payer_role === 'responsavel' ? ' (responsável)' : ''} a quantia de <b class="num">${brl(p.amount_cents)}</b>, referente a <b>${esc(c.description)}${d.receipt.payer_role === 'responsavel' ? ` de ${esc(d.receipt.student_name || p.student.name)}` : ''}</b> (vencimento ${finDate(c.due_date)}).</p>
       <dl class="fin-dl"><div><dt>Data do pagamento</dt><dd>${finDate(p.paid_at)}</dd></div><div><dt>Forma</dt><dd>${FIN_METHOD[p.method]}</dd></div>
         <div><dt>Situação da cobrança</dt><dd>${c.status === 'paga' ? 'Quitada' : `Em aberto: ${brl(c.open_cents)}`}</dd></div>${p.note ? `<div><dt>Observação</dt><dd>${esc(p.note)}</dd></div>` : ''}</dl>
       <footer class="muted xs">Registrado por ${esc(p.staff ? p.staff.name : '—')} em ${finWhen(p.created_at)}. Pagamento registrado manualmente pela academia.</footer></article>

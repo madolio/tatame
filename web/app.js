@@ -921,8 +921,8 @@ function openStaff(id) {
 }
 
 // ---------- Acesso ao portal (aba "Portal" da ficha) ----------
-// A situação vem do servidor a cada abertura da aba. O código do convite aparece UMA vez, na folha da emissão, e não fica
-// guardado em lugar nenhum do app (nem em S, nem no armazenamento do navegador): fechou a folha, só reemitindo.
+// A situação vem do servidor a cada abertura da aba. O acesso nasce só do convite por LINK (72h, uso único) da Gestão de Convites
+// (convites.js, só administrador); o convite por código foi desativado. O link aparece uma vez, no modal da emissão.
 let portalInfo = null;   // { sid, data }
 const PORTAL_STATE = { sem_acesso: ['Sem acesso', ''], convite_pendente: ['Convite pendente', ''], ativo: ['Ativo', 'good'], bloqueado: ['Bloqueado', 'warn'] };
 const PORTAL_WHY = {
@@ -937,47 +937,32 @@ function loadPortal(sid) {
 }
 function portalPanel(s) {
   if (!portalInfo || portalInfo.sid !== s.id) { loadPortal(s.id); return '<div class="skeleton" style="height:120px"></div>'; }
-  const d = portalInfo.data;
+  const d = portalInfo.data, canInvite = isAdmin() && !!(window.TatameConvites && window.TatameConvites.openQuickModal);
   const acc = d.accounts.map(a => `<div class="item"><div class="grow"><b class="small">${esc(a.name)}</b> ${portalTag(a.state)}
       <div class="muted xs">${a.relation === 'self' ? 'Conta do próprio aluno' : 'Responsável'} · ${esc(a.email)}</div>
-      <div class="muted xs">${a.state === 'convite_pendente' ? `Convite válido até ${portalWhen(a.invite_expires_at)}` : ''}${a.state === 'ativo' && a.last_login_at ? `Último acesso ${ld(a.last_login_at.slice(0, 10))}` : ''}${a.motivo ? `Motivo: ${esc(PORTAL_WHY[a.motivo] || a.motivo)}` : ''}</div>
+      <div class="muted xs">${a.state === 'ativo' && a.last_login_at ? `Último acesso ${ld(a.last_login_at.slice(0, 10))}` : ''}${a.motivo ? `Bloqueado: ${esc(PORTAL_WHY[a.motivo] || a.motivo)}` : ''}</div>
       <div class="row" style="margin-top:8px;flex-wrap:wrap;gap:6px">
-        <button class="btn ghost sm" data-act="portal-reissue" data-id="${a.account_id}">${a.activated_at ? 'Nova senha (novo convite)' : 'Reemitir convite'}</button>
+        ${canInvite && a.activated_at ? `<button class="btn ghost sm" data-act="portal-recovery" data-email="${esc(a.email)}" data-kind="${a.kind}">Nova senha (link de 72h)</button>` : ''}
         ${a.can_revoke_link ? `<button class="btn ghost sm" data-act="portal-revoke-link" data-id="${a.link_id}">Desvincular</button>` : ''}
         ${a.can_revoke_account ? `<button class="btn ghost sm" data-act="portal-revoke-account" data-id="${a.account_id}">Desativar conta</button>` : ''}</div></div></div>`).join('');
+  const links = (d.link_invites || []).map(i => `<div class="item"><div class="grow"><b class="small">${esc(i.name || i.email)}</b> <span class="tag">Convite por link pendente</span>
+      <div class="muted xs">${i.target_role === 'guardian' ? 'Responsável' : 'Conta do próprio aluno'} · ${esc(i.email)} · válido até ${portalWhen(i.expires_at)}</div></div></div>`).join('');
   return `<div class="card"><div class="row between"><h3 style="margin:0">Acesso ao portal</h3>${portalTag(d.state)}</div>
-      <p class="muted xs" style="margin-bottom:0">O aluno ou o responsável ativa o acesso com o e-mail e o código do convite (uso único, válido por ${d.invite_hours} h). Não há cadastro público: o acesso só nasce aqui.</p></div>
-    <div class="list">${acc || '<div class="empty">Nenhuma conta do portal vinculada a este aluno.</div>'}</div>
-    <div class="row" style="margin-top:12px;flex-wrap:wrap;gap:8px">
-      ${d.self_invite.allowed ? '<button class="btn grow" data-act="portal-invite" data-kind="student">Convidar o aluno</button>' : ''}
-      ${d.guardian_invite.allowed ? '<button class="btn ghost grow" data-act="portal-invite" data-kind="guardian">Convidar responsável</button>' : ''}</div>
-    ${!d.self_invite.allowed && d.self_invite.motivo ? `<p class="muted xs">Conta própria indisponível: ${esc(PORTAL_WHY[d.self_invite.motivo] || d.self_invite.motivo)}.</p>` : ''}`;
+      <p class="muted xs" style="margin-bottom:0">O aluno ou o responsável recebe um <b>link de convite</b> (uso único, válido por 72 horas) e cria a própria senha ao abri-lo. Não há cadastro público: o acesso só nasce do convite.</p>
+    <div class="list">${acc || links ? acc + links : '<div class="empty">Nenhuma conta do portal vinculada a este aluno.</div>'}</div>
+    ${canInvite ? `<div class="row" style="margin-top:12px;flex-wrap:wrap;gap:8px">
+      ${d.self_invite.allowed ? '<button class="btn grow" data-act="portal-invite" data-kind="student">Convidar o aluno (link 72h)</button>' : ''}
+      ${d.guardian_invite.allowed ? '<button class="btn ghost grow" data-act="portal-invite" data-kind="guardian">Convidar responsável (link 72h)</button>' : ''}</div>`
+      : '<p class="muted xs" style="margin:12px 0 0">Os convites do portal são emitidos pelo administrador, na Gestão de convites.</p>'}
+    ${canInvite && !d.self_invite.allowed && d.self_invite.motivo ? `<p class="muted xs">Conta própria indisponível: ${esc(PORTAL_WHY[d.self_invite.motivo] || d.self_invite.motivo)}.</p>` : ''}`;
 }
-// Mostra o código recém-emitido. Ele só existe nesta folha; ao fechar, some.
-function portalShowCode(issued, data) {
-  portalInfo = { sid: portalInfo.sid, data };
-  if (!issued.code) { toast('Responsável vinculado. Ele já tem senha e verá o aluno ao entrar.', 'success'); render(); return; }
-  const w = sheet(`${sheetHead(issued.recovery ? 'Convite para nova senha' : 'Convite do portal')}
-    <p class="muted small" style="margin-top:0">Entregue este código pessoalmente ou por um canal de confiança. Ele <b>não será mostrado de novo</b> e vale uma única vez, até ${portalWhen(issued.expires_at)}.</p>
-    <div class="card tight" style="text-align:center"><code style="font-size:16px;letter-spacing:.5px;user-select:all;white-space:nowrap">${esc(issued.code)}</code></div>
-    <div class="row" style="margin-top:12px"><button class="btn ghost grow" data-x="copy">Copiar</button><button class="btn grow" data-x="done">Pronto</button></div>`, { onClose: () => render() });
-  w.querySelector('[data-x=copy]').onclick = () => (navigator.clipboard ? navigator.clipboard.writeText(issued.code) : Promise.reject()).then(() => toast('Código copiado.', 'success'), () => toast('Selecione e copie o código.', 'error'));
-  w.querySelector('[data-x=done]').onclick = () => closeSheet();
-}
+// Emissão pelo fluxo de link (convites.js): o modal já vem com o aluno e o perfil escolhidos. Ao emitir, a aba Portal recarrega.
 function openPortalInvite(kind) {
-  const sid = portalInfo.sid;
-  const w = sheet(`${sheetHead(kind === 'student' ? 'Convidar o aluno' : 'Convidar responsável')}<form id="pf" class="form-grid" novalidate>
-    ${kind === 'guardian' ? '<label class="field full"><span>Nome do responsável</span><input class="input" name="name" maxlength="80" required autofocus></label>' : ''}
-    <label class="field full"><span>E-mail de acesso</span><input class="input" type="email" name="email" maxlength="120" required ${kind === 'student' ? 'autofocus' : ''}></label>
-    <div class="err full" id="pf-err"></div><button class="btn full">Gerar convite</button></form>`);
-  $('#pf', w).onsubmit = async e => {
-    e.preventDefault();
-    const b = { kind, ...formObj(e.target) };
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(b.email || '').trim())) return $('#pf-err', w).textContent = 'Informe um e-mail válido.';
-    const r = await busy(e.target.querySelector('button'), () => api('POST', `/api/students/${sid}/portal/invite`, b));
-    if (!r) return; const { issued, ...data } = r; closeSheet(); portalShowCode(issued, data);
-  };
+  const s = detail && detail.student; if (!s || !window.TatameConvites) return;
+  window.TatameConvites.openQuickModal({ mode: 'entry', targetRole: kind === 'guardian' ? 'guardian' : 'student', studentId: s.id,
+    email: kind === 'guardian' ? '' : (s.email || ''), name: kind === 'guardian' ? '' : s.name });
 }
+document.addEventListener('tatame:invite-issued', () => { if (portalInfo && route()[0] === 'aluno' && S.ui.detailTab === 'portal') loadPortal(portalInfo.sid); });
 
 // =====================================================================
 // DIÁRIO DE AULAS (equipe)
@@ -1229,11 +1214,7 @@ const ACT = {
   'j-mov-del': el => { jEdit.mov.splice(Number(el.dataset.i), 1); render(); },
   'j-mov-add': () => { const i = $('#j-mov'); const v = (i ? i.value : '').trim().slice(0, 80); if (!v) return; if (jEdit.mov.length >= 20) return toast('Até 20 movimentos por aula.', 'error'); jEdit.mov.push(v); render(); const n = $('#j-mov'); if (n) n.focus(); },
   'portal-invite': el => openPortalInvite(el.dataset.kind),
-  'portal-reissue': async el => {
-    if (!(await confirmBox('Emitir novo convite?', 'O convite anterior deixa de valer. Se a conta já tem senha, o novo código serve para criar outra senha e, quando usado, encerra as sessões abertas.', 'Emitir', false))) return;
-    const r = await busy(null, () => api('POST', `/api/students/${portalInfo.sid}/portal/invite`, { account_id: el.dataset.id }));
-    if (r) { const { issued, ...data } = r; portalShowCode(issued, data); }
-  },
+  'portal-recovery': el => window.TatameConvites && window.TatameConvites.openQuickModal({ mode: 'recovery', targetRole: el.dataset.kind === 'guardian' ? 'guardian' : 'student', email: el.dataset.email }),
   'portal-revoke-link': async el => {
     if (!(await confirmBox('Desvincular do portal?', 'Esta conta deixa de ver este aluno na hora. Se não sobrar nenhum aluno vinculado, as sessões da conta são encerradas.', 'Desvincular'))) return;
     if (await busy(null, () => api('POST', `/api/portal/links/${el.dataset.id}/revoke`), 'Vínculo revogado.')) loadPortal(portalInfo.sid);

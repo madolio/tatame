@@ -72,7 +72,7 @@ await step('2. recuperação de senha da equipe encerra todas as sessões aberta
   const rec = await invite({ kind: 'recovery', target_role: 'professor', email: 'prof@fix.test' });
   const r = await consume(rec.token, 'senha-recuperada-99', 'Prof Lucas');
   assert.equal(r.status, 200); assert.equal(r.body.kind, 'recovery');
-  assert.equal(one('SELECT count(*) n FROM auth_sessions WHERE staff_id = ?', PROF).n, 0, 'sessões antigas continuam no banco');
+  assert.equal(one('SELECT count(*) n FROM auth_sessions WHERE staff_id = ?', PROF).n, 1, 'as sessões antigas deveriam sair; só fica a aberta pelo próprio aceite do link');
   assert.equal((await call(s1, 'GET', '/api/me')).status, 401, 'sessão 1 continuou valendo após a recuperação');
   assert.equal((await call(s2, 'GET', '/api/me')).status, 401, 'sessão 2 continuou valendo após a recuperação');
   assert.ok(![200, 201].includes((await call('', 'POST', '/api/login', { email: 'prof@fix.test', password: 'senha-antiga-42' })).status), 'senha antiga ainda entra');
