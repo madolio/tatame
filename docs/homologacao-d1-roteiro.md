@@ -208,3 +208,21 @@ Evidências: `C:\TatameEvidence\sprints-1-2-homologacao-2026-11-27.json` (na má
 
 Executado com autorização própria (fase B): `node tools\db.mjs migrate --env restore-test` (aplicou só a 016) e `check`. As rotas `/api/admin/invites`
 passam a responder nesse banco (sem sessão: 401; rota pública de convite sem token: 404). Produção (`tatame-db`) e staging não foram tocados.
+
+## 9. Migração 017, F4 autenticada e encerramento da F5 — APROVADO em 30/11/2026
+
+- **017 (multi-academia, planos e assinatura):** aplicada no `tatame-restore-test` antes de 30/11 (registro 000–017, sem pendentes).
+- **Versão homologada:** `main` em **`e18d342`** (inclui o PR #1: convites e Radar por turma), PWA **`tatame-pwa-32`**, publicada em
+  `tatame-homolog` em 30/11/2026 (deployment `9ad7bc85`). Antes do deploy: `check` ok, schema igual ao esperado da cadeia 000..017, 0 FK;
+  bookmark de volta `0000001f-00000000-00005133-248c782bf18b13c7fb5d85fbad13e6b8`.
+- **F4 (HTTP autenticada): 25/25 itens aprovados.** Conta de teste criada pelo fluxo normal (cadastro self-service): academia
+  `hom-f4-20261130t1330 Academia de Teste`, isolada da Academia Paridade. Cobertos: autenticação e sessão; multi-academia (isolamento e assinatura
+  em teste); permissões (professor 403 em Financeiro, Inteligência e Convites; 401 sem sessão); Portal e Família (dois filhos, vínculo revogado);
+  Financeiro (geração idempotente; pagamento acima do saldo recusado sem gravar nada; mensalidade no Portal só depois de ligada); check-in ≠ presença;
+  Comunicação sem credenciais externas bloqueada (nunca simulada); as quatro correções do PR #1 (convite não queima no 409, recuperação derruba
+  sessões, reemissão de convite usado recusada, Radar por turma) e a tela de Convites sem "Reemitir" no convite usado.
+- **Prova do banco:** a academia criada pelo site publicado existe no `tatame-restore-test` (lida pelo wrapper) e o "Aluno Homologacao" está na
+  academia padrão desse mesmo banco, invisível para a academia de teste (404). Integridade depois da F4: `quick_check` ok, 0 FK.
+- **F5 (encerramento): aprovada em 30/11/2026, por decisão do responsável.** O `tatame-restore-test` **fica como está** (sem Time Travel): a academia
+  de teste `hom-f4` e os dados da Academia Paridade permanecem. Evidências mantidas em `C:\TatameEvidence` (na máquina que executou):
+  `f4-resultado-20261130T1330.json`, `f4-convites-20261130T1330.png` e `f4-credenciais-hom-f4.json` (senhas da academia de teste; não vai ao repositório).
