@@ -7374,27 +7374,26 @@ async function route(req, env, url, ctx) {
     const invAcademyId = (hasAcad && row.academy_id) ? row.academy_id : DEFAULT_ACADEMY_ID;
     const invDb = hasAcad ? tenantDb(rawDb, invAcademyId) : rawDb;
 
-    // Marca como utilizado atomicamente (uso único + expiração estrita no banco)
-    const claim = await run(rawDb, 'UPDATE access_invites SET used_at = ? WHERE id = ? AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?', nowIso, row.id, nowIso);
-    if (claim?.meta?.changes !== 1) throw new HttpError(410, 'Este link não está mais disponível para uso.');
-
+    // 1) TODAS as validações que podem recusar o convite (409/404) acontecem ANTES de ele ser marcado como usado: um conflito
+    //    nunca "queima" o link. O resultado é um plano: as instruções a gravar e a resposta.
+    let stmts, result;
     if (row.kind === 'entry') {
       if (row.target_role === 'admin' || row.target_role === 'professor') {
         const existsStaff = await first(rawDb, 'SELECT id FROM staff WHERE lower(email) = lower(?)', row.email);
         if (existsStaff) throw new HttpError(409, 'Já existe uma conta da equipe com este e-mail.');
         const sid = uuid();
-        await invDb.batch([
+        stmts = [
           invDb.prepare('INSERT INTO staff (id, name, email, pass_hash, pass_salt, role, active) VALUES (?, ?, ?, ?, ?, ?, 1)').bind(sid, name, row.email.toLowerCase(), hash, salt, row.target_role),
           audit(invDb, 'invite_entry_consumed', { detail: { convite: row.id, perfil: row.target_role } })
-        ]);
-        return json({ ok: true, kind: 'entry', target_role: row.target_role, account_id: sid });
+        ];
+        result = { ok: true, kind: 'entry', target_role: row.target_role, account_id: sid };
       } else {
         const accGlobal = await first(rawDb, 'SELECT id, academy_id FROM portal_accounts WHERE lower(email) = lower(?)', row.email);
         if (accGlobal && hasAcad && accGlobal.academy_id && accGlobal.academy_id !== invAcademyId) {
           throw new HttpError(409, 'Já existe uma conta do portal com este e-mail em outra academia.');
         }
         const accId = accGlobal ? accGlobal.id : uuid();
-        const stmts = [];
+        stmts = [];
         if (!accGlobal) {
           stmts.push(invDb.prepare('INSERT INTO portal_accounts (id, email, name, kind, pass_hash, pass_salt, active) VALUES (?, ?, ?, ?, ?, ?, 1)').bind(accId, row.email.toLowerCase(), name, row.target_role, hash, salt));
         } else {
@@ -7404,8 +7403,7 @@ async function route(req, env, url, ctx) {
           stmts.push(invDb.prepare('INSERT OR IGNORE INTO portal_links (id, account_id, student_id, relation) VALUES (?, ?, ?, ?)').bind(uuid(), accId, row.student_id, row.target_role === 'guardian' ? 'guardian' : 'self'));
         }
         stmts.push(audit(invDb, 'invite_entry_consumed', { detail: { convite: row.id, perfil: row.target_role } }));
-        await invDb.batch(stmts);
-        return json({ ok: true, kind: 'entry', target_role: row.target_role, account_id: accId });
+        result = { ok: true, kind: 'entry', target_role: row.target_role, account_id: accId };
       }
     } else {
       if (row.target_role === 'admin' || row.target_role === 'professor') {
@@ -7413,24 +7411,39 @@ async function route(req, env, url, ctx) {
           ? await first(invDb, 'SELECT id FROM staff WHERE id = ?', row.staff_id)
           : await first(invDb, 'SELECT id FROM staff WHERE lower(email) = lower(?)', row.email);
         if (!stf) throw new HttpError(404, 'Conta da equipe não encontrada para recuperação.');
-        await invDb.batch([
+        stmts = [
           invDb.prepare('UPDATE staff SET pass_hash = ?, pass_salt = ? WHERE id = ?').bind(hash, salt, stf.id),
           audit(invDb, 'invite_recovery_consumed', { target: ['staff', stf.id], detail: { convite: row.id, perfil: row.target_role } })
-        ]);
-        return json({ ok: true, kind: 'recovery', target_role: row.target_role, account_id: stf.id });
+        ];
+        result = { ok: true, kind: 'recovery', target_role: row.target_role, account_id: stf.id };
       } else {
         const acc = row.portal_account_id
           ? await first(invDb, 'SELECT id FROM portal_accounts WHERE id = ?', row.portal_account_id)
           : await first(invDb, 'SELECT id FROM portal_accounts WHERE lower(email) = lower(?)', row.email);
         if (!acc) throw new HttpError(404, 'Conta do portal não encontrada para recuperação.');
-        await invDb.batch([
+        stmts = [
           invDb.prepare('UPDATE portal_accounts SET pass_hash = ?, pass_salt = ?, active = 1 WHERE id = ?').bind(hash, salt, acc.id),
           invDb.prepare('DELETE FROM portal_sessions WHERE account_id = ?').bind(acc.id),
           audit(invDb, 'invite_recovery_consumed', { detail: { convite: row.id, perfil: row.target_role } })
-        ]);
-        return json({ ok: true, kind: 'recovery', target_role: row.target_role, account_id: acc.id });
+        ];
+        result = { ok: true, kind: 'recovery', target_role: row.target_role, account_id: acc.id };
       }
     }
+
+    // 2) Marca como utilizado atomicamente (uso único + expiração estrita no banco): quem ganhar esta disputa grava.
+    const claim = await run(rawDb, 'UPDATE access_invites SET used_at = ? WHERE id = ? AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?', nowIso, row.id, nowIso);
+    if (claim?.meta?.changes !== 1) throw new HttpError(410, 'Este link não está mais disponível para uso.');
+
+    // 3) Grava. Se a gravação falhar (ex.: o mesmo e-mail cadastrado por outra via no meio do caminho), o convite é devolvido:
+    //    só a marcação feita por ESTA requisição é desfeita (mesmo used_at), e o erro original segue para quem chamou.
+    try {
+      await invDb.batch(stmts);
+    } catch (e) {
+      await run(rawDb, 'UPDATE access_invites SET used_at = NULL WHERE id = ? AND used_at = ?', row.id, nowIso).catch(() => {});
+      if (/UNIQUE constraint failed/i.test(String(e && e.message))) throw new HttpError(409, 'Já existe uma conta com este e-mail.');
+      throw e;
+    }
+    return json(result);
   }
 
   if (path === '/api/status' && method === 'GET') {
