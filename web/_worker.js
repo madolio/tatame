@@ -8072,7 +8072,8 @@ async function route(req, env, url, ctx) {
     for (const r of attRows) idSet.add(r.student_id);
     const C = await computeAll(db);
     const officialByStu = new Map();
-    const counts = await all(db, 'SELECT student_id, count(*) n FROM attendance GROUP BY student_id');
+    // Presenças oficiais NESTA turma (chamadas das aulas dela), não a soma de todas as turmas do aluno.
+    const counts = await all(db, 'SELECT a.student_id, count(*) n FROM attendance a JOIN lessons l ON l.id = a.lesson_id WHERE l.class_id = ? GROUP BY a.student_id', cid);
     for (const r of counts) officialByStu.set(r.student_id, r.n);
     const students = C.students
       .filter(s => idSet.has(s.id) && s.status !== 'inativo')
