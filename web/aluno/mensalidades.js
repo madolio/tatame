@@ -23,6 +23,12 @@
   const back = to => `<a class="link-btn ps-back" href="#/${to}">‹ ${to === 'inicio' ? 'Voltar ao Início' : 'Voltar às mensalidades'}</a>`;
 
   // Cartão do Início: uma linha de situação, sem tom de cobrança. Some sozinho se a academia não exibe (501) ou sem o módulo.
+  // Alerta de atraso (decisão 2A): valor em destaque, sem tom de cobrança; o pagamento continua sendo feito na academia.
+  function pfOverdueAlert(c, s) {
+    if (!s || !(s.overdue_cents > 0)) return '';
+    const quem = multi(c) ? ` de ${esc(first(c.student.name))}` : '';
+    return `<div class="pf-alert" role="status"><b>${brl(s.overdue_cents)} em atraso${quem}</b><span>${s.overdue_count === 1 ? '1 mensalidade vencida' : `${s.overdue_count} mensalidades vencidas`}. O pagamento é feito na academia; se já pagou, a recepção atualiza aqui.</span></div>`;
+  }
   window.TatamePortalFinanceCard = async function financeCard(c) {
     if (!c.me.finance) return '';   // desligado (padrão): nem pede à API
     let d;
@@ -35,7 +41,7 @@
       : s.open_cents > 0 ? `${brl(s.open_cents)} em aberto.` : 'Nenhuma mensalidade em aberto.';
     return `<section class="card" aria-label="Mensalidades">
       <div class="sec-head"><h2>Mensalidades${multi(c) ? ` de ${esc(first(c.student.name))}` : ''}</h2><a class="link-btn" href="#/mensalidades">Ver e recibos</a></div>
-      <p class="pf-line">${line}</p></section>`;
+      ${s.overdue_cents > 0 ? pfOverdueAlert(c, s) : `<p class="pf-line">${line}</p>`}</section>`;
   };
 
   function chargeRow(ch) {
@@ -58,7 +64,7 @@
   }
   function listBody(c) {
     const d = ST.data, s = d.summary, nome = esc(first(c.student.name));
-    return `${back('inicio')}
+    return `${back('inicio')}${pfOverdueAlert(c, s)}
       <section class="stats two" aria-label="Resumo">
         <div class="stat"><span class="stat-n">${brl(s.open_cents)}</span><span class="stat-l">em aberto</span></div>
         <div class="stat"><span class="stat-n${s.overdue_cents > 0 ? ' pf-bad' : ''}">${brl(s.overdue_cents)}</span><span class="stat-l">${s.overdue_cents > 0 ? `vencido${s.overdue_count > 1 ? 's' : ''} (${s.overdue_count})` : 'vencido'}</span></div>
@@ -78,7 +84,7 @@
     return `${back('mensalidades')}
       <article class="pf-receipt card" aria-label="Recibo">
         <header><b>${esc(r.academy)}</b><span>Recibo nº ${r.number}</span></header>
-        <p>Recebemos de <b>${esc(r.student_name)}</b> a quantia de <b class="pf-num">${brl(r.amount_cents)}</b>, referente a <b>${esc(r.charge.description)}</b> (vencimento ${dbr(r.charge.due_date)}).</p>
+        <p>Recebemos de <b>${esc(r.payer_name || r.student_name)}</b>${r.payer_role === 'responsavel' ? ' (responsável)' : ''} a quantia de <b class="pf-num">${brl(r.amount_cents)}</b>, referente a <b>${esc(r.charge.description)}${r.payer_role === 'responsavel' ? ` de ${esc(r.student_name)}` : ''}</b> (vencimento ${dbr(r.charge.due_date)}).</p>
         <dl class="pf-dl"><div><dt>Data do pagamento</dt><dd>${dbr(r.paid_at)}</dd></div><div><dt>Forma</dt><dd>${esc(r.method_label)}</dd></div>
           <div><dt>Situação da cobrança</dt><dd>${r.charge_open_cents === 0 ? 'Quitada' : `Em aberto: ${brl(r.charge_open_cents)}`}</dd></div></dl>
         <footer class="hint">Pagamento registrado pela academia.</footer>

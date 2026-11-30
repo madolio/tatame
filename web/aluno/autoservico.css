@@ -127,3 +127,9 @@
   body.pf-printing .pf-receipt, body.pf-printing .pf-receipt * { visibility: visible !important; color: #000 !important; }
   body.pf-printing .pf-receipt { position: absolute; left: 0; top: 0; width: 100%; background: #fff !important; border: 1px solid #999 !important; }
 }
+
+/* Decisão 2A: valor em atraso em destaque (sem tom de cobrança) */
+.pf-alert { display: flex; flex-direction: column; gap: 4px; margin: 10px 0 12px; padding: 12px 14px; border-radius: 12px;
+  background: rgba(255, 92, 108, .10); border: 1px solid rgba(255, 92, 108, .35); }
+.pf-alert b { color: #FF7B86; font-size: 15px; font-weight: 800; letter-spacing: -.01em; }
+.pf-alert span { color: var(--text-2, #BDBDC4); font-size: 12.5px; line-height: 1.45; }

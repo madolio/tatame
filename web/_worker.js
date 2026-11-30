@@ -3589,6 +3589,16 @@ async function finPortalView(db, sid) {
       next_due: nextDue ? { date: nextDue.due_date, cents: nextDue.open_cents, description: nextDue.description } : null },
     charges, payments: pays };
 }
+// Decisão 3A — em nome de quem sai o recibo. Aluno MENOR de idade na data do pagamento: no nome do responsável vinculado (conta de
+// responsável ativa no Portal; o vínculo mais antigo, se houver mais de um). Menor sem responsável: no nome do próprio aluno. Maior de
+// idade: sempre no próprio nome. Quando quem paga é o responsável, a referência cita o aluno ("Mensalidade 11/2026 de Teo").
+async function receiptPayer(db, studentId, onDate) {
+  const s = await first(db, 'SELECT name, birth_date FROM students WHERE id = ?', studentId);
+  const minor = !!(s && s.birth_date && isDate(s.birth_date) && ageOn(s.birth_date, onDate || todayStr()) < 18);
+  const g = minor ? await first(db, `SELECT a.name FROM portal_links l JOIN portal_accounts a ON a.id = l.account_id
+      WHERE l.student_id = ? AND l.relation = 'guardian' AND l.revoked_at IS NULL AND a.active = 1 ORDER BY l.created_at, a.name COLLATE NOCASE LIMIT 1`, studentId) : null;
+  return { payer_name: g ? g.name : (s ? s.name : ''), payer_role: g ? 'responsavel' : 'aluno', student_name: s ? s.name : '', minor };
+}
 async function finPortalReceipt(db, sid, payId) {
   const r = await first(db, `SELECT y.id, y.paid_at, y.amount_cents, y.method, y.receipt_no, y.created_at, c.description, c.due_date,
       (c.amount_cents - c.discount_cents + c.surcharge_cents) total, c.paid_cents, st.name student_name
@@ -3596,7 +3606,8 @@ async function finPortalReceipt(db, sid, payId) {
     WHERE y.id = ? AND y.student_id = ? AND y.reversed_at IS NULL`, payId, sid);
   if (!r) throw new HttpError(404, 'Recibo não encontrado.');
   const academy = (await first(db, "SELECT value FROM settings WHERE key = 'academy_name'"))?.value || 'Academia';
-  return { receipt: { number: r.receipt_no, academy, student_name: r.student_name, amount_cents: r.amount_cents, method_label: FIN_METHOD_LABEL[r.method],
+  const payer = await receiptPayer(db, sid, r.paid_at);
+  return { receipt: { number: r.receipt_no, academy, student_name: r.student_name, payer_name: payer.payer_name, payer_role: payer.payer_role, amount_cents: r.amount_cents, method_label: FIN_METHOD_LABEL[r.method],
     paid_at: r.paid_at, issued_at: r.created_at, charge: { description: r.description, due_date: r.due_date }, charge_open_cents: Math.max(0, r.total - r.paid_cents) } };
 }
 
@@ -3902,7 +3913,8 @@ async function finRoute({ db, me, path, method, url, body, admin }) {
     const r = await first(db, `${FIN_PAY_SEL} WHERE y.id = ?`, m[1]);
     if (!r) throw new HttpError(404, 'Pagamento não encontrado.');
     const academy = (await first(db, "SELECT value FROM settings WHERE key = 'academy_name'"))?.value || 'Academia';
-    return json({ payment: finPayOut(r), charge: finChargeOut(await charge(r.charge_id), today), receipt: { academy, number: r.receipt_no, issued_at: r.created_at } });
+    const payer = await receiptPayer(db, r.student_id, r.paid_at);
+    return json({ payment: finPayOut(r), charge: finChargeOut(await charge(r.charge_id), today), receipt: { academy, number: r.receipt_no, issued_at: r.created_at, payer_name: payer.payer_name, payer_role: payer.payer_role, student_name: payer.student_name } });
   }
   if ((m = path.match(/^\/api\/fin\/payments\/([0-9a-f-]{36})\/reverse$/)) && method === 'POST') {
     const r = await first(db, 'SELECT * FROM fin_payments WHERE id = ?', m[1]);
