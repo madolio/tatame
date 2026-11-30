@@ -10796,6 +10796,9 @@ async function route(req, env, url, ctx) {
     const oldId = m[1];
     const old = await first(db, 'SELECT * FROM access_invites WHERE id = ?', oldId);
     if (!old) throw new HttpError(404, 'Convite original não encontrado.');
+    // Convite já consumido não se reemite: a conta já existe (entrada) ou a senha já foi trocada (recuperação). Para um novo acesso,
+    // emite-se um convite novo. Revogado ou expirado continuam reemitíveis (é para isso que a reemissão existe).
+    if (old.used_at) throw new HttpError(409, 'Este convite já foi utilizado e não pode ser reemitido. Emita um novo convite, se necessário.');
     const token = inviteGenToken();
     const tokenHash = await inviteHashToken(token);
     const newId = uuid();

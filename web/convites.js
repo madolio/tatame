@@ -247,7 +247,7 @@
         <td class="mono">${fmtDateTime(it.expires_at)}</td>
         <td>
           <div class="tk-actions">
-            <button type="button" class="tk-btn secondary sm" data-act="inv-reissue" data-id="${esc(it.id)}">Reemitir</button>
+            ${it.status !== 'utilizado' ? `<button type="button" class="tk-btn secondary sm" data-act="inv-reissue" data-id="${esc(it.id)}">Reemitir</button>` : ''}
             ${canRevoke ? `<button type="button" class="tk-btn danger sm" data-act="inv-revoke" data-id="${esc(it.id)}">Revogar</button>` : ''}
           </div>
         </td>
