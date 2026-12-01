@@ -699,7 +699,7 @@ table.rules.rules-ro td.num.empty-val { color: var(--faint); font-weight: 400; }
 /* Tipografia (fonts/fonts.css): Cy Grotesk Grand Light nos títulos e números grandes; texto de interface em Plus Jakarta Sans.
    O Light é o único peso da Cy Grotesk Grand: sem negrito sintetizado, e o peso 300 é fixado aqui (as regras de cada tela pedem 600–800). */
 :root { font-synthesis: none; }
-.top h1, .stat-value, .cc-big, .ex-big, .tm-title, .tm-kpis b, .ck-head-main h2, .ax-hero h1, .ig-kpi b, .fin-stat b { font-family: var(--title); font-weight: 300 !important; letter-spacing: -.015em; }
+.top h1, .stat-value, .cc-big, .ex-big, .tm-title, .tm-kpis b, .ck-head-main h2, .ax-hero h1, .ig-kpi b, .fin-stat b { font-family: var(--title); font-weight: 700 !important; letter-spacing: -.015em; }
 
 /* Atalhos de WhatsApp (whatsapp.js): botão discreto em linhas de lista; no celular fica só o ícone quando a linha é estreita */
 .wa-btn { flex: none; color: var(--good); border-color: rgba(60,192,142,.35); }

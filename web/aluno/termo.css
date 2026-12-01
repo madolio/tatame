@@ -3,7 +3,7 @@
 .tm-card { max-width: 640px; margin: 0 auto; background: var(--surface, #121214); border: 1px solid var(--line, rgba(255,255,255,.1)); border-radius: 16px; padding: 18px 16px 22px; }
 .tm-brand { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; }
 .tm-brand b { display: block; font-size: 15px; line-height: 1.2; } .tm-brand small { color: var(--text-2, #CBD5E1); font-size: 12px; }
-.tm-card h1 { font-family: var(--title, inherit); font-weight: 300; font-size: 26px; line-height: 1.12; margin: 0 0 8px; letter-spacing: -.01em; }
+.tm-card h1 { font-family: var(--title, inherit); font-weight: 700; font-size: 26px; line-height: 1.12; margin: 0 0 8px; letter-spacing: -.01em; }
 .tm-lead, .tm-sub { color: var(--text-2, #CBD5E1); margin: 0 0 14px; font-size: 14px; }
 .tm-doc { border-top: 1px solid var(--line, rgba(255,255,255,.1)); padding-top: 12px; margin-bottom: 18px; }
 .tm-doc h2 { font-size: 13.5px; margin: 12px 0 2px; } .tm-doc p { margin: 0; color: var(--text-2, #CBD5E1); font-size: 13.5px; line-height: 1.5; }

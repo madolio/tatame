@@ -78,7 +78,7 @@
 }
 .ex-ob-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
 .ex-ob-kicker { display: block; font-size: 12px; font-weight: 600; color: #fca5a5; margin-bottom: 2px; }
-.ex-ob-head h2 { margin: 0; font-size: 18px; font-weight: 300; font-family: var(--title, inherit); }
+.ex-ob-head h2 { margin: 0; font-size: 18px; font-weight: 700; font-family: var(--title, inherit); }
 .ex-ob-bar { height: 5px; border-radius: 999px; background: rgba(255, 255, 255, 0.08); overflow: hidden; margin-bottom: 14px; }
 .ex-ob-bar i { display: block; height: 100%; background: var(--accent, #ef4444); transition: width .25s ease; }
 .ex-ob-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
