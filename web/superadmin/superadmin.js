@@ -21,7 +21,8 @@
     savingCfg: false,
     detail: null,
     detailLoading: false,
-    auditQ: ''
+    auditQ: '',
+    auditType: 'all'
   };
 
   function academyAlerts(a, plans) {
@@ -121,21 +122,46 @@
           <div class="sa-meta-box"><small>Equipe</small><b>${(d.staff || []).length}</b></div>
         </div>
         <h3>Equipe da academia</h3>
+        ${(() => {
+          const adminEmail = (d.staff || []).find(s => s.role === 'admin' && s.email)?.email || (d.staff || [])[0]?.email || '';
+          return adminEmail ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
+            <a class="sa-btn" href="mailto:${esc(adminEmail)}?subject=${encodeURIComponent(`Suporte Tatame · ${a.name}`)}">Enviar e-mail ao admin</a>
+            <button type="button" class="sa-btn" id="sa-copy-email" data-email="${esc(adminEmail)}">Copiar e-mail</button>
+          </div>` : '';
+        })()}
         ${(d.staff || []).length ? `<ul class="sa-list">${d.staff.map(s => `
           <li><span><b>${esc(s.name)}</b> <span class="sa-muted">(${esc(s.role)})</span><br><span class="sa-muted">${esc(s.email)}</span></span>
           <span class="sa-pill ${s.active ? 'active' : 'canceled'}">${s.active ? 'Ativo' : 'Inativo'}</span></li>`).join('')}</ul>` : '<p class="sa-muted">Nenhum membro cadastrado.</p>'}
         <h3>Auditoria recente (${(d.recent_audit || []).length})</h3>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">
+          ${[['all', 'Todos'], ['superadmin', 'Super-Admin'], ['login', 'Acesso']].map(([k, l]) =>
+            `<button type="button" class="sa-chip${STATE.auditType === k ? ' active' : ''}" data-audit-type="${k}">${l}</button>`).join('')}
+        </div>
         <input type="search" id="sa-audit-q" class="sa-search" style="width:100%;margin-bottom:10px" placeholder="Filtrar eventos de auditoria…" value="${esc(STATE.auditQ)}">
         ${(() => {
           const aq = STATE.auditQ.trim().toLowerCase();
-          const evs = (d.recent_audit || []).filter(ev => !aq || `${ev.event} ${fmtDate(ev.at)}`.toLowerCase().includes(aq));
-          return evs.length ? `<ul class="sa-list">${evs.map(ev => `
-            <li><span><b>${esc(ev.event)}</b></span><span class="sa-muted">${fmtDate(ev.at)}</span></li>`).join('')}</ul>` : '<p class="sa-muted">Nenhum evento para este filtro.</p>';
+          const evs = (d.recent_audit || []).filter(ev => {
+            if (STATE.auditType === 'superadmin' && !String(ev.event || '').startsWith('superadmin_')) return false;
+            if (STATE.auditType === 'login' && !String(ev.event || '').includes('login')) return false;
+            const detStr = ev.detail ? (typeof ev.detail === 'string' ? ev.detail : JSON.stringify(ev.detail)) : '';
+            return !aq || `${ev.event} ${detStr} ${fmtDate(ev.at)}`.toLowerCase().includes(aq);
+          });
+          return evs.length ? `<ul class="sa-list">${evs.map(ev => {
+            const detStr = ev.detail && typeof ev.detail === 'string' ? ev.detail : (ev.detail ? JSON.stringify(ev.detail) : '');
+            return `<li><span><b>${esc(ev.event)}</b>${detStr && detStr !== '{}' ? `<br><span class="sa-muted" style="font-size:11.5px">${esc(detStr)}</span>` : ''}</span><span class="sa-muted">${fmtDate(ev.at)}</span></li>`;
+          }).join('')}</ul>` : '<p class="sa-muted">Nenhum evento para este filtro.</p>';
         })()}
       </aside>`;
     }
     bg.addEventListener('click', e => {
-      if (e.target === bg || e.target.id === 'sa-close-drawer') { STATE.detail = null; STATE.detailLoading = false; STATE.auditQ = ''; bg.remove(); }
+      if (e.target === bg || e.target.id === 'sa-close-drawer') { STATE.detail = null; STATE.detailLoading = false; STATE.auditQ = ''; STATE.auditType = 'all'; bg.remove(); }
+    });
+    const cpBtn = bg.querySelector('#sa-copy-email');
+    if (cpBtn) cpBtn.onclick = async () => {
+      try { await navigator.clipboard.writeText(cpBtn.dataset.email || ''); showToast('E-mail copiado!'); } catch { showToast(cpBtn.dataset.email || ''); }
+    };
+    bg.querySelectorAll('[data-audit-type]').forEach(btn => {
+      btn.onclick = () => { STATE.auditType = btn.dataset.auditType; renderDrawer(); };
     });
     const aqInp = bg.querySelector('#sa-audit-q');
     if (aqInp) aqInp.oninput = e => {
@@ -257,7 +283,8 @@
               <button type="button" class="sa-btn" data-detail="${esc(a.id)}">Detalhes</button>
               <select class="sa-select" data-plan-for="${esc(a.id)}">${plans.map(p => `<option value="${esc(p.code)}"${p.code === a.plan_code ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}</select>
               <button type="button" class="sa-btn primary" data-act="activate" data-id="${esc(a.id)}" data-name="${esc(a.name)}">Ativar</button>
-              <button type="button" class="sa-btn" data-act="extend_trial" data-id="${esc(a.id)}" data-name="${esc(a.name)}" data-days="${a.days_remaining ?? 0}">+7d</button>
+              <select class="sa-select" data-days-for="${esc(a.id)}" aria-label="Dias de extensão"><option value="7">+7d</option><option value="14">+14d</option><option value="30">+30d</option></select>
+              <button type="button" class="sa-btn" data-act="extend_trial" data-id="${esc(a.id)}" data-name="${esc(a.name)}" data-days="${a.days_remaining ?? 0}">Estender</button>
               <button type="button" class="sa-btn danger" data-act="suspend" data-id="${esc(a.id)}" data-name="${esc(a.name)}">Suspender</button>
             </div></td>
           </tr>`;
@@ -410,8 +437,15 @@
       const planObj = (STATE.data?.plans || []).find(p => p.code === planCode);
       if (act === 'suspend' && !window.confirm(`Suspender a assinatura da academia "${name}"?`)) return;
       if (act === 'activate' && !window.confirm(`Confirmar ativação/troca de plano?\n\nAcademia: ${name}\nPlano: ${planObj ? `${planObj.name} (até ${planObj.max_students} alunos · ${brl(planObj.price_monthly_cents)}/mês)` : planCode}`)) return;
-      if (act === 'extend_trial' && !window.confirm(`Confirmar extensão de trial?\n\nAcademia: ${name}\nAção: +7 dias de trial (atual: ${b.dataset.days || 0}d restantes)`)) return;
       const payload = { action: act };
+      if (act === 'extend_trial') {
+        const daysSel = root.querySelector(`[data-days-for="${CSS.escape(id)}"]`);
+        const addDays = Number(daysSel ? daysSel.value : 7) || 7;
+        const reason = window.prompt(`Estender trial de "${name}" em +${addDays} dias (atual: ${b.dataset.days || 0}d).\nInforme o motivo para auditoria:`, 'Suporte comercial / onboarding');
+        if (reason === null) return;
+        payload.days = addDays;
+        payload.reason = reason.trim();
+      }
       if (act === 'activate' && planSel) payload.plan_code = planSel.value;
       b.disabled = true;
       const r = await api('POST', `/api/superadmin/academies/${encodeURIComponent(id)}/action`, payload);

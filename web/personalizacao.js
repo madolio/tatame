@@ -38,7 +38,7 @@
     ['atencao', 'Atenção']
   ];
 
-  const CZ = { data: null, loaded: false, saving: false, noteSaving: false, studentId: '', studentQuery: '', noteCat: 'geral', draft: null, dirty: false };
+  const CZ = { data: null, loaded: false, saving: false, noteSaving: false, studentId: '', studentQuery: '', noteFilter: 'all', noteCat: 'geral', noteRemind: false, draft: null, dirty: false };
 
   function ensureStyles() {
     if (document.getElementById('cz-styles')) return;
@@ -229,10 +229,22 @@
       const iconMeta = ICONS.find(([k]) => k === dr.staff_icon) || ICONS[1];
       const acadName = (S.settings && S.settings.academy_name) || 'Sua Academia';
       const studentsAll = (S.students || []).filter(s => s.status === 'ativo');
+      const noteMeta = (CZ.data && CZ.data.note_meta) || {};
       const q = (CZ.studentQuery || '').trim().toLowerCase();
-      const students = q ? studentsAll.filter(s => String(s.name || '').toLowerCase().includes(q)) : studentsAll;
+      const students = studentsAll.filter(s => {
+        if (q && !String(s.name || '').toLowerCase().includes(q)) return false;
+        const m = noteMeta[s.id];
+        if (CZ.noteFilter === 'attention') return Boolean(m && (m.remind_next_class || m.category === 'atencao'));
+        if (CZ.noteFilter === 'empty') return !String(s.notes || '').trim();
+        return true;
+      });
       const selStu = students.find(s => s.id === CZ.studentId) || students[0] || null;
-      if (selStu && CZ.studentId !== selStu.id) CZ.studentId = selStu.id;
+      if (selStu && CZ.studentId !== selStu.id) {
+        CZ.studentId = selStu.id;
+        const m = noteMeta[selStu.id];
+        CZ.noteCat = (m && m.category) || 'geral';
+        CZ.noteRemind = Boolean(m && m.remind_next_class);
+      }
       const rgbAccent = hexToRgb(dr.theme.accent_color) || [239, 68, 68];
       const lum = (0.299 * rgbAccent[0] + 0.587 * rgbAccent[1] + 0.114 * rgbAccent[2]) / 255;
       const btnTextCol = lum > 0.65 ? '#0a0a0b' : '#ffffff';
@@ -348,12 +360,19 @@
               </div>
               ${studentsAll.length ? `
                 <form id="cz-note-form">
+                  <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px">
+                    ${[['all', `Todos (${studentsAll.length})`], ['attention', 'Atenção / Lembrete'], ['empty', 'Sem nota']].map(([k, l]) => `<button type="button" data-cz-nfilter="${k}" style="padding:5px 10px;border-radius:999px;font-size:12px;font-weight:600;cursor:pointer;border:1px solid ${CZ.noteFilter === k ? 'var(--accent-line)' : 'var(--border)'};background:${CZ.noteFilter === k ? 'var(--accent-soft)' : 'transparent'};color:${CZ.noteFilter === k ? 'var(--accent-fg)' : 'var(--muted)'}">${l}</button>`).join('')}
+                  </div>
                   <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px">
                     <label class="field"><span>Buscar aluno pelo nome</span>
                       <input class="input" id="cz-stu-search" type="search" value="${esc(CZ.studentQuery)}" placeholder="Filtrar por nome…">
                     </label>
                     <label class="field"><span>Aluno (${students.length})</span>
-                      <select class="input" id="cz-stu-sel">${students.length ? students.map(s => `<option value="${esc(s.id)}"${selStu && s.id === selStu.id ? ' selected' : ''}>${esc(s.name)}</option>`).join('') : '<option value="">Nenhum aluno encontrado</option>'}</select>
+                      <select class="input" id="cz-stu-sel">${students.length ? students.map(s => {
+                        const m = noteMeta[s.id];
+                        const flag = m && (m.remind_next_class || m.category === 'atencao') ? ' 🔔' : '';
+                        return `<option value="${esc(s.id)}"${selStu && s.id === selStu.id ? ' selected' : ''}>${esc(s.name)}${flag}</option>`;
+                      }).join('') : '<option value="">Nenhum aluno encontrado</option>'}</select>
                     </label>
                   </div>
                   <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:12px">
@@ -361,6 +380,10 @@
                   </div>
                   <label class="field" style="margin-top:10px"><span>Observações privadas (${NOTE_CATS.find(([k]) => k === CZ.noteCat)?.[1] || 'Geral'})</span>
                     <textarea class="input" name="notes" rows="4" maxlength="2000" placeholder="Ex.: trabalhar passagem de guarda, cuidar do joelho esquerdo…">${esc(selStu?.notes || '')}</textarea>
+                  </label>
+                  <label style="display:flex;align-items:center;gap:8px;margin-top:10px;font-size:13px;cursor:pointer">
+                    <input type="checkbox" id="cz-note-remind"${CZ.noteRemind ? ' checked' : ''}>
+                    <span>Sinalizar lembrete de acompanhamento para a próxima aula</span>
                   </label>
                   <div style="margin-top:12px;display:flex;justify-content:flex-end">
                     <button type="submit" class="btn primary" ${CZ.noteSaving || !selStu ? 'disabled' : ''}>${CZ.noteSaving ? 'Salvando…' : 'Salvar notas do aluno'}</button>
@@ -493,21 +516,36 @@
             }
           };
 
+          el.querySelectorAll('[data-cz-nfilter]').forEach(btn => {
+            btn.onclick = () => { CZ.noteFilter = btn.dataset.czNfilter; render(); };
+          });
           const sSearch = el.querySelector('#cz-stu-search');
           if (sSearch) sSearch.oninput = () => { CZ.studentQuery = sSearch.value; render(); };
           el.querySelectorAll('[data-cz-ncat]').forEach(btn => {
             btn.onclick = () => { CZ.noteCat = btn.dataset.czNcat; render(); };
           });
+          const rCb = el.querySelector('#cz-note-remind');
+          if (rCb) rCb.onchange = () => { CZ.noteRemind = rCb.checked; };
           const sel = el.querySelector('#cz-stu-sel');
-          if (sel) sel.onchange = () => { CZ.studentId = sel.value; render(); };
+          if (sel) sel.onchange = () => {
+            CZ.studentId = sel.value;
+            const m = noteMeta[sel.value];
+            CZ.noteCat = (m && m.category) || 'geral';
+            CZ.noteRemind = Boolean(m && m.remind_next_class);
+            render();
+          };
           const nForm = el.querySelector('#cz-note-form');
           if (nForm && selStu) nForm.onsubmit = async e => {
             e.preventDefault();
             CZ.noteSaving = true; render();
             const notes = nForm.elements.notes.value;
             try {
-              await api('PUT', `/api/students/${encodeURIComponent(selStu.id)}/notes`, { notes, category: CZ.noteCat });
+              const res = await api('PUT', `/api/students/${encodeURIComponent(selStu.id)}/notes`, { notes, category: CZ.noteCat, remind_next_class: CZ.noteRemind });
               selStu.notes = notes;
+              if (CZ.data) {
+                CZ.data.note_meta = CZ.data.note_meta || {};
+                CZ.data.note_meta[selStu.id] = res.meta || { category: CZ.noteCat, remind_next_class: CZ.noteRemind };
+              }
               if (typeof toast === 'function') toast('Notas salvas (privadas à equipe)!', 'success');
             } catch (err) {
               if (typeof toast === 'function') toast(err.message || 'Erro ao salvar notas.', 'error');
