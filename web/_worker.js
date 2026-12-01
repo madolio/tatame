@@ -11412,6 +11412,17 @@ export default {
   async fetch(req, env) {
     const url = new URL(req.url);
     // Portal do Aluno: /aluno sem barra vira /aluno/ (os arquivos do portal são relativos a /aluno/). Sem query: nada de convite em URL.
+    const host = url.hostname.toLowerCase();
+    // Domínios oficiais: admin.madolio.com(.br) abre direto no /superadmin; /lp redireciona para a LP oficial; /app redireciona para /.
+    if ((host === 'admin.madolio.com.br' || host === 'admin.madolio.com') && url.pathname === '/') {
+      return new Response(null, { status: 302, headers: { location: '/superadmin', ...SECURITY_HEADERS } });
+    }
+    if (url.pathname === '/lp' || url.pathname.startsWith('/lp/')) {
+      return new Response(null, { status: 302, headers: { location: 'https://tatame-landing.sneakpeek.workers.dev/', ...SECURITY_HEADERS } });
+    }
+    if (url.pathname === '/app' || url.pathname === '/app/') {
+      return new Response(null, { status: 308, headers: { location: '/', ...SECURITY_HEADERS } });
+    }
     if (url.pathname === '/aluno') return new Response(null, { status: 308, headers: { location: '/aluno/', ...SECURITY_HEADERS } });
     if (!url.pathname.startsWith('/api/')) {
       if (req.method === 'GET' && /^\/[a-z0-9][a-z0-9-]{0,62}\/experimental\/?$/.test(url.pathname) && !RESERVED_SLUGS.has(url.pathname.split('/')[1])) {
