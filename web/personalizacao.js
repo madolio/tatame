@@ -109,13 +109,28 @@
     const rgb = hexToRgb(col);
     if (rgb) {
       const root = document.documentElement.style;
+      const dark = mixHex(col, [0, 0, 0], 0.16);
+      const hover = mixHex(col, [0, 0, 0], 0.08);
+      const fg = mixHex(col, [255, 255, 255], 0.28);
+      const soft = `rgba(${rgb[0]},${rgb[1]},${rgb[2]},.14)`;
+      const line = `rgba(${rgb[0]},${rgb[1]},${rgb[2]},.42)`;
+      const rgbStr = `${rgb[0]}, ${rgb[1]}, ${rgb[2]}`;
       root.setProperty('--accent', col);
-      root.setProperty('--accent-2', mixHex(col, [0, 0, 0], 0.16));
-      root.setProperty('--accent-hover', mixHex(col, [0, 0, 0], 0.08));
-      root.setProperty('--accent-fg', mixHex(col, [255, 255, 255], 0.28));
-      root.setProperty('--accent-soft', `rgba(${rgb[0]},${rgb[1]},${rgb[2]},.14)`);
-      root.setProperty('--accent-line', `rgba(${rgb[0]},${rgb[1]},${rgb[2]},.42)`);
+      root.setProperty('--accent-2', dark);
+      root.setProperty('--accent-hover', hover);
+      root.setProperty('--accent-fg', fg);
+      root.setProperty('--accent-soft', soft);
+      root.setProperty('--accent-line', line);
+      root.setProperty('--accent-rgb', rgbStr);
       root.setProperty('--red', col);
+      // Tokens do ui-kit.css (Painel, Comando, Executiva, Assinatura, Convites, Financeiro, Inteligência)
+      root.setProperty('--tk-red', col);
+      root.setProperty('--tk-red-dark', dark);
+      root.setProperty('--tk-red-hover', hover);
+      root.setProperty('--tk-red-fg', fg);
+      root.setProperty('--tk-red-soft', soft);
+      root.setProperty('--tk-red-line', line);
+      root.setProperty('--tk-ring', `0 0 0 2px #0A0A0B, 0 0 0 4px rgba(${rgbStr}, .65)`);
     }
     const logo = theme.logo_url || '';
     document.querySelectorAll('.side-brand .mark, .mob-brand .mark').forEach(el => {

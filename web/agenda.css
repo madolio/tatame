@@ -29,7 +29,7 @@
 .ag-item { --st: var(--line-3); display: grid; grid-template-columns: 78px minmax(0, 1fr) auto; align-items: center; gap: 4px 16px; width: 100%; padding: 14px 16px 14px 14px; text-align: left; background: var(--ag-card); border: 1px solid var(--ag-line); border-left: 3px solid var(--st); border-radius: var(--r-lg); color: var(--text); transition: border-color .15s, background .15s, transform .1s; }
 .ag-item:active { transform: scale(.995); }
 @media (hover: hover) { .ag-item:hover { background: var(--surface-2); border-color: var(--line-3); border-left-color: var(--st); } }
-.ag-item[data-k=live] { --st: var(--accent); background: linear-gradient(90deg, rgba(229,56,59,.14), var(--ag-card) 55%); }
+.ag-item[data-k=live] { --st: var(--accent); background: linear-gradient(90deg, rgba(var(--accent-rgb, 229, 56, 59),.14), var(--ag-card) 55%); }
 .ag-item[data-k=pending] { --st: var(--warn); }
 .ag-item[data-k=done] { --st: var(--good); }
 .ag-time { display: flex; flex-direction: column; line-height: 1.15; }

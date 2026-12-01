@@ -18,7 +18,7 @@
   padding: 6px 12px;
   border-radius: 999px;
   background: var(--tk-surface-2, #18181B);
-  border: 1px solid var(--tk-red-line, rgba(229, 56, 59, .38));
+  border: 1px solid var(--tk-red-line, rgba(var(--accent-rgb, 229, 56, 59), .38));
   color: var(--tk-text, #F4F4F5);
   font-family: var(--tk-font, 'Plus Jakarta Sans', sans-serif);
   font-size: 12.5px;
@@ -28,7 +28,7 @@
   transition: border-color .15s ease, background-color .15s ease;
 }
 .tk-trial-pill:hover {
-  background: rgba(229, 56, 59, .14);
+  background: rgba(var(--accent-rgb, 229, 56, 59), .14);
   border-color: var(--tk-red, #E5383B);
 }
 .tk-trial-dot {
@@ -36,7 +36,7 @@
   height: 7px;
   border-radius: 50%;
   background: var(--tk-red, #E5383B);
-  box-shadow: 0 0 0 3px rgba(229, 56, 59, .22);
+  box-shadow: 0 0 0 3px rgba(var(--accent-rgb, 229, 56, 59), .22);
   flex: none;
 }
 .tk-trial-pill.is-expired {
@@ -114,8 +114,8 @@
   position: relative;
 }
 .sub-plan-card.is-highlight {
-  border-color: var(--tk-red-line, rgba(229, 56, 59, .45));
-  background: linear-gradient(165deg, rgba(229, 56, 59, .09), rgba(18, 18, 20, 1) 46%);
+  border-color: var(--tk-red-line, rgba(var(--accent-rgb, 229, 56, 59), .45));
+  background: linear-gradient(165deg, rgba(var(--accent-rgb, 229, 56, 59), .09), rgba(18, 18, 20, 1) 46%);
 }
 .sub-plan-card.is-current {
   border-color: var(--tk-good-line, rgba(60, 192, 142, .45));
