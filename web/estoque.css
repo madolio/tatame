@@ -108,8 +108,8 @@ a.stk-k { text-decoration: none; }
 .stk-av-wrap.is-zero,
 .stk-p-wrap.is-zero,
 .stk-var.is-zero {
-  border-color: rgba(229, 56, 59, .42);
-  background: rgba(229, 56, 59, .06);
+  border-color: rgba(var(--accent-rgb, 229, 56, 59), .42);
+  background: rgba(var(--accent-rgb, 229, 56, 59), .06);
 }
 .stk-av-wrap.is-low,
 .stk-p-wrap.is-low,
