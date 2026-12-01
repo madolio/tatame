@@ -12,8 +12,8 @@
 // 2: portal.css mudou com o Diário de Aulas; a tela offline precisa do CSS novo.
 // 3: preparação do check-in: tela offline confere a volta pelo portal, faixa de conexão, abertura direta (?abrir=),
 //    manifest com atalho de check-in e launch_handler (pwa-aluno.js, pwa-aluno.css, offline.html e manifest mudaram).
-const VERSION = 'tatame-aluno-12';   // 12: ativação só pelo link de convite (72h), valor em atraso em destaque e recibo do menor no nome do responsável. 11: release de produção — Portal da Família (hub Meus filhos, barra de filhos, recados por filho) junto da revisão de ícones/seletores; 10: revisão global de ícones e seletores CSS (portal.css, aluno/checkin.css); 9: reformulação visual saas-ui-skills (portal.css, pwa-aluno.css) e integração do módulo Evolução/Diário/Eventos; 8: portal.css (Rotina da Semana, estados de check-in, Plus Jakarta Sans); 7: tela offline guardada sem redirecionamento (o Pages responde 308 a /aluno/offline.html); 6: atualização garantida (sw.js sem cache, demais arquivos revalidados, updateViaCache 'none'); 5: redesign da tela de entrada e ativação por convite (portal.css e portal.js)
-const SHELL = ['/aluno/offline.html', '/aluno/portal.css', '/aluno/pwa-aluno.css', '/aluno/pwa-aluno.js', '/aluno/manifest.webmanifest',
+const VERSION = 'tatame-aluno-13';   // 13: fontes do próprio app (Cy Grotesk Grand Light nos títulos, Plus Jakarta Sans no texto) no pré-cache, rótulos da barra inferior e atalhos da rotina sem corte. 12: ativação só pelo link de convite (72h), valor em atraso em destaque e recibo do menor no nome do responsável. 11: release de produção — Portal da Família (hub Meus filhos, barra de filhos, recados por filho) junto da revisão de ícones/seletores; 10: revisão global de ícones e seletores CSS (portal.css, aluno/checkin.css); 9: reformulação visual saas-ui-skills (portal.css, pwa-aluno.css) e integração do módulo Evolução/Diário/Eventos; 8: portal.css (Rotina da Semana, estados de check-in, Plus Jakarta Sans); 7: tela offline guardada sem redirecionamento (o Pages responde 308 a /aluno/offline.html); 6: atualização garantida (sw.js sem cache, demais arquivos revalidados, updateViaCache 'none'); 5: redesign da tela de entrada e ativação por convite (portal.css e portal.js)
+const SHELL = ['/fonts/fonts.css', '/fonts/cy-grotesk-grand-light.woff2', '/fonts/archivo-latin.woff2', '/fonts/plus-jakarta-sans-latin.woff2', '/fonts/plus-jakarta-sans-latin-ext.woff2', '/aluno/offline.html', '/aluno/portal.css', '/aluno/pwa-aluno.css', '/aluno/pwa-aluno.js', '/aluno/manifest.webmanifest',
   '/aluno/icons/icon-192.png', '/aluno/icons/apple-touch-icon.png'];
 
 // Tela offline. O Cloudflare Pages publica cada .html no endereço sem extensão e responde 308 a /aluno/offline.html
@@ -56,7 +56,7 @@ self.addEventListener('fetch', e => {
   const req = e.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
-  if (url.origin !== self.location.origin || !url.pathname.startsWith('/aluno/')) return;   // regra 1
+  if (url.origin !== self.location.origin || !(url.pathname.startsWith('/aluno/') || url.pathname.startsWith('/fonts/'))) return;   // regra 1 (as fontes do app também ficam offline no Portal)
   if (url.pathname === '/aluno/sw.js') return;
 
   if (req.mode === 'navigate') {

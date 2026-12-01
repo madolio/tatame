@@ -32,7 +32,7 @@ const BODY_MAX = 256 * 1024, LESSON_STUDENTS_MAX = 300, LESSON_TECHS_MAX = 40, S
 
 const SECURITY_HEADERS = {
   'x-content-type-options': 'nosniff', 'x-frame-options': 'DENY', 'referrer-policy': 'strict-origin-when-cross-origin',
-  'content-security-policy': "default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+  'content-security-policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
 };
 class HttpError extends Error { constructor(status, message) { super(message); this.status = status; } }
 const json = (data, status = 200, headers = {}) => new Response(JSON.stringify(data), {
@@ -3468,23 +3468,26 @@ async function finGenerate(db, me, comp, dry) {
 
 async function finOverview(db, from, to, today) {
   const one = async (sql, ...p) => (await first(db, sql, ...p)) || {};
-  const rec = await one('SELECT coalesce(sum(amount_cents), 0) v, count(*) n FROM fin_payments WHERE reversed_at IS NULL AND paid_at BETWEEN ? AND ?', from, to);
-  const exp = await one(`SELECT coalesce(sum(${FIN_TOTAL}), 0) total, coalesce(sum(c.paid_cents), 0) paid, coalesce(sum(${FIN_TOTAL} - c.paid_cents), 0) open, count(*) n
+  const endC = to.slice(0, 7), startC = compAdd(endC, -11), s0 = startC + '-01', s1 = compEnd(endC);
+  // As consultas são independentes: disparadas juntas (antes eram sequenciais; a Home Executiva espera por esta resposta).
+  const p_rec = one('SELECT coalesce(sum(amount_cents), 0) v, count(*) n FROM fin_payments WHERE reversed_at IS NULL AND paid_at BETWEEN ? AND ?', from, to);
+  const p_exp = one(`SELECT coalesce(sum(${FIN_TOTAL}), 0) total, coalesce(sum(c.paid_cents), 0) paid, coalesce(sum(${FIN_TOTAL} - c.paid_cents), 0) open, count(*) n
     FROM fin_charges c WHERE c.cancelled_at IS NULL AND c.due_date BETWEEN ? AND ?`, from, to);
-  const late = await one(`SELECT coalesce(sum(${FIN_TOTAL} - c.paid_cents), 0) v, count(*) n, count(DISTINCT c.student_id) students FROM fin_charges c
+  const p_late = one(`SELECT coalesce(sum(${FIN_TOTAL} - c.paid_cents), 0) v, count(*) n, count(DISTINCT c.student_id) students FROM fin_charges c
     WHERE c.cancelled_at IS NULL AND c.due_date < ? AND c.paid_cents < ${FIN_TOTAL}`, today);
-  const dueTill = await one(`SELECT coalesce(sum(${FIN_TOTAL}), 0) v FROM fin_charges c WHERE c.cancelled_at IS NULL AND c.due_date < ?`, today);
-  const ex = await one(`SELECT coalesce(sum(CASE WHEN paid_at BETWEEN ? AND ? THEN amount_cents END), 0) paid,
+  const p_dueTill = one(`SELECT coalesce(sum(${FIN_TOTAL}), 0) v FROM fin_charges c WHERE c.cancelled_at IS NULL AND c.due_date < ?`, today);
+  const p_ex = one(`SELECT coalesce(sum(CASE WHEN paid_at BETWEEN ? AND ? THEN amount_cents END), 0) paid,
     coalesce(sum(CASE WHEN cancelled_at IS NULL AND due_date BETWEEN ? AND ? THEN amount_cents END), 0) due,
     coalesce(sum(CASE WHEN cancelled_at IS NULL AND paid_at IS NULL AND due_date < ? THEN amount_cents END), 0) late FROM fin_expenses`, from, to, from, to, today);
-  const endC = to.slice(0, 7), startC = compAdd(endC, -11), s0 = startC + '-01', s1 = compEnd(endC);
   const map = rows => Object.fromEntries(rows.map(r => [r.m, r.v]));
-  const pm = map(await all(db, 'SELECT substr(paid_at, 1, 7) m, sum(amount_cents) v FROM fin_payments WHERE reversed_at IS NULL AND paid_at BETWEEN ? AND ? GROUP BY m', s0, s1));
-  const em = map(await all(db, 'SELECT substr(paid_at, 1, 7) m, sum(amount_cents) v FROM fin_expenses WHERE paid_at BETWEEN ? AND ? GROUP BY m', s0, s1));
-  const cmRows = await all(db, `SELECT substr(c.due_date, 1, 7) m, sum(${FIN_TOTAL}) v, sum(${FIN_TOTAL} - c.paid_cents) o FROM fin_charges c WHERE c.cancelled_at IS NULL AND c.due_date BETWEEN ? AND ? GROUP BY m`, s0, s1);
+  const p_pm = all(db, 'SELECT substr(paid_at, 1, 7) m, sum(amount_cents) v FROM fin_payments WHERE reversed_at IS NULL AND paid_at BETWEEN ? AND ? GROUP BY m', s0, s1);
+  const p_em = all(db, 'SELECT substr(paid_at, 1, 7) m, sum(amount_cents) v FROM fin_expenses WHERE paid_at BETWEEN ? AND ? GROUP BY m', s0, s1);
+  const p_cm = all(db, `SELECT substr(c.due_date, 1, 7) m, sum(${FIN_TOTAL}) v, sum(${FIN_TOTAL} - c.paid_cents) o FROM fin_charges c WHERE c.cancelled_at IS NULL AND c.due_date BETWEEN ? AND ? GROUP BY m`, s0, s1);
+  const p_subs = one("SELECT count(*) n, count(DISTINCT student_id) students FROM fin_subscriptions WHERE status = 'ativa'");
+  const [rec, exp, late, dueTill, ex, subs, pmRows, emRows, cmRows] = await Promise.all([p_rec, p_exp, p_late, p_dueTill, p_ex, p_subs, p_pm, p_em, p_cm]);
+  const pm = map(pmRows), em = map(emRows);
   const cm = map(cmRows), om = Object.fromEntries(cmRows.map(r => [r.m, r.o]));   // om: o que ainda está em aberto das mensalidades que vencem no mês (Home Executiva)
   const series = Array.from({ length: 12 }, (_, i) => { const m = compAdd(startC, i); return { month: m, received_cents: pm[m] || 0, expenses_cents: em[m] || 0, expected_cents: cm[m] || 0, open_cents: om[m] || 0, result_cents: (pm[m] || 0) - (em[m] || 0) }; });
-  const subs = await one("SELECT count(*) n, count(DISTINCT student_id) students FROM fin_subscriptions WHERE status = 'ativa'");
   return { period: { from, to }, today,
     received_cents: rec.v, payments: rec.n, expected_cents: exp.total, expected_paid_cents: exp.paid, open_cents: exp.open, charges: exp.n,
     overdue_cents: late.v, overdue_charges: late.n, overdue_students: late.students,
@@ -3631,12 +3634,14 @@ async function finRoute({ db, me, path, method, url, body, admin }) {
   // ----- painel -----
   if (path === '/api/fin/overview' && method === 'GET') {
     const [from, to] = range(monthStart, monthEnd);
-    const o = await finOverview(db, from, to, today);
+    // ?lite=1 (Home Executiva): só os números. As simulações de geração (pending_generation) são do Financeiro e custam duas rodadas de consultas.
+    const lite = q.get('lite') === '1';
     const cur = today.slice(0, 7), next = compAdd(cur, 1);
-    const [g1, g2] = [await finGenerate(db, me, cur, true), await finGenerate(db, me, next, true)];
-    o.pending_generation = [g1, g2].map(g => ({ competence: g.competence, charges: g.charges.created, charges_cents: g.charges.total_cents, expenses: g.expenses.created, expenses_cents: g.expenses.total_cents }));
-    o.upcoming = (await all(db, `${FIN_CHARGE_SEL} WHERE c.cancelled_at IS NULL AND c.paid_cents < ${FIN_TOTAL} AND c.due_date BETWEEN ? AND ? ORDER BY c.due_date, st.name COLLATE NOCASE LIMIT 8`,
-      today, today, addDays(today, 7))).map(r => finChargeOut(r, today));
+    const upcomingP = all(db, `${FIN_CHARGE_SEL} WHERE c.cancelled_at IS NULL AND c.paid_cents < ${FIN_TOTAL} AND c.due_date BETWEEN ? AND ? ORDER BY c.due_date, st.name COLLATE NOCASE LIMIT 8`, today, today, addDays(today, 7));
+    const [o, gens, upRows] = await Promise.all([finOverview(db, from, to, today), lite ? [] : Promise.all([finGenerate(db, me, cur, true), finGenerate(db, me, next, true)]), upcomingP]);
+    const [g1, g2] = lite ? [] : gens;
+    o.pending_generation = lite ? [] : [g1, g2].map(g => ({ competence: g.competence, charges: g.charges.created, charges_cents: g.charges.total_cents, expenses: g.expenses.created, expenses_cents: g.expenses.total_cents }));
+    o.upcoming = upRows.map(r => finChargeOut(r, today));
     return json(o);
   }
 

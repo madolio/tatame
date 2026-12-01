@@ -38,7 +38,7 @@ function exPanel() {
     </div></section>
   <div class="ex-row">
     <section class="ex-card" aria-label="Ações gerenciais"><div class="section-title"><h2>Ações gerenciais</h2><span class="muted xs">o que pede atenção agora</span></div>
-      <ul class="ex-alerts" id="ex-alerts">${exSkel(150)}</ul></section>
+      <ul class="ex-alerts" id="ex-alerts"></ul></section>
     <section class="ex-card" aria-label="Receita recebida e em aberto"><div class="section-title"><h2>Receita</h2><span class="muted xs">mensalidades por vencimento · 6 meses</span></div>
       <div id="ex-rev">${exSkel(170)}</div></section>
   </div>`;
@@ -62,45 +62,59 @@ function exRevChart(series) {
     <div class="ex-legend"><span><i class="paid"></i>Recebido ${exBrl(paidTot)}</span><span><i class="open"></i>Em aberto ${exBrl(openTot)}</span></div>`;
 }
 
+// Carregamento progressivo: a estrutura e os números locais (S.dashboard) aparecem na hora; cada bloco remoto se preenche assim que a
+// sua própria rota responde (o Financeiro é a mais lenta e não segura os demais).
 async function exLoad() {
   if (!isAdmin()) return;
   const my = ++EX.seq, stale = () => my !== EX.seq || route()[0] !== 'painel';
   const K = S.dashboard.kpis, soft = p => api('GET', p).then(d => ({ d }), e => ({ e }));
-  const [fin, stk, inv, ck] = await Promise.all([soft('/api/fin/overview'), soft('/api/stock/overview'), soft('/api/admin/invites'), soft('/api/checkin/requests?date=' + S.today)]);
-  if (stale()) return;
   const set = (id, html) => { const el = $('#' + id); if (el) el.innerHTML = html; };
   const off = r => r.e && r.e.status === 501 ? 'não habilitado nesta academia' : 'indisponível agora';
+  const order = { bad: 0, warn: 1, info: 2, ok: 3 }, A = new Map(); let waiting = 4;
+  const paint = () => set('ex-alerts', [...A.values()].sort((a, b) => order[a[1]] - order[b[1]]).map(exAlert).join('')
+    + (waiting > 0 ? '<li class="ex-al ex-al-wait" aria-hidden="true"><a><span class="ex-dot"></span><span class="grow muted">Conferindo financeiro, estoque e convites…</span></a></li>' : ''));
+  const put = (...a) => { A.set(a[0], a); }, done = () => { waiting--; if (!stale()) paint(); };
 
-  if (fin.d) {
-    const o = fin.d, pct = exPct(o.expected_paid_cents, o.expected_cents);
-    set('ex-receita', `<p class="ex-big">${exBrl(o.received_cents)}</p>
-      <p class="ex-sub">recebido · previsto ${exBrl(o.expected_cents)}</p>
-      <div class="ex-prog" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}" aria-label="Adimplência do mês"><i style="width:${pct}%"></i></div>
-      <p class="ex-sub"><b class="${pct >= 80 ? 'ex-good' : pct >= 50 ? 'ex-warn' : 'ex-bad'}">${pct}%</b> das mensalidades do mês pagas</p>`);
-    set('ex-inad', o.overdue_cents
-      ? `<p class="ex-big ex-bad">${exBrl(o.overdue_cents)}</p><p class="ex-sub">em atraso · <b>${exPl(o.overdue_students, 'aluno', 'alunos')}</b></p>
-         <p class="ex-sub">inadimplência ${String(o.delinquency_pct).replace('.', ',')}% do vencido</p>`
-      : '<p class="ex-big ex-good">R$ 0,00</p><p class="ex-sub">Nenhum aluno em atraso</p>');
-    set('ex-rev', exRevChart(o.series || []));
-  } else {
-    set('ex-receita', `<p class="ex-sub">Financeiro ${off(fin)}.</p>`); set('ex-inad', `<p class="ex-sub">Financeiro ${off(fin)}.</p>`);
-    set('ex-rev', `<div class="chart-empty">Financeiro ${off(fin)}</div>`);
-  }
-  const pend = ck.d ? ck.d.items.filter(r => r.status === 'pending').length : null;
-  set('ex-ck', pend == null ? 'Check-in pelo portal indisponível' : pend ? `<b class="ex-warn">${exPl(pend, 'check-in pendente', 'check-ins pendentes')}</b> hoje` : 'Nenhum check-in pendente hoje');
+  // Imediato (dados já carregados no app): risco de evasão e aptos à graduação.
+  put('risco', ...(K.at_risk ? ['warn', `<b>${exPl(K.at_risk, 'aluno', 'alunos')}</b> em risco de evasão (sem treinar há ${crmRiskDays()}+ dias)`, '#acompanhamento'] : ['ok', 'Nenhum aluno em risco de evasão', '#acompanhamento']));
+  put('graduacao', ...(K.ready ? ['info', `<b>${exPl(K.ready, 'aluno apto', 'alunos aptos')}</b> à graduação`, '#graduacao'] : ['ok', 'Nenhum aluno apto à graduação agora', '#graduacao']));
+  paint();
 
-  const A = [];
-  A.push(K.at_risk ? ['risco', 'warn', `<b>${exPl(K.at_risk, 'aluno', 'alunos')}</b> em risco de evasão (sem treinar há ${crmRiskDays()}+ dias)`, '#acompanhamento'] : ['risco', 'ok', 'Nenhum aluno em risco de evasão', '#acompanhamento']);
-  if (fin.d) {
-    const o = fin.d, up = (o.upcoming || []).length;
-    A.push(o.overdue_charges ? ['atraso', 'bad', `<b>${exPl(o.overdue_charges, 'mensalidade atrasada', 'mensalidades atrasadas')}</b> · ${exBrl(o.overdue_cents)}`, '#financeiro/inadimplencia'] : ['atraso', 'ok', 'Nenhuma mensalidade atrasada', '#financeiro/inadimplencia']);
-    if (up) A.push(['vencendo', 'info', `<b>${exPl(up, 'mensalidade vence', 'mensalidades vencem')}</b> nos próximos 7 dias`, '#financeiro/cobrancas']);
-  } else A.push(['atraso', 'info', `Mensalidades: financeiro ${off(fin)}`, '#financeiro']);
-  if (stk.d) { const n = (stk.d.kpis.baixo || 0) + (stk.d.kpis.zerado || 0);
-    A.push(n ? ['estoque', 'warn', `<b>${exPl(n, 'item', 'itens')}</b> com estoque baixo ou zerado`, '#estoque'] : ['estoque', 'ok', 'Estoque sem alertas', '#estoque']); }
-  A.push(K.ready ? ['graduacao', 'info', `<b>${exPl(K.ready, 'aluno apto', 'alunos aptos')}</b> à graduação`, '#graduacao'] : ['graduacao', 'ok', 'Nenhum aluno apto à graduação agora', '#graduacao']);
-  if (inv.d) { const n = inv.d.counts.pendente;
-    A.push(n ? ['convites', 'info', `<b>${exPl(n, 'convite pendente', 'convites pendentes')}</b> de aceite`, '#convites'] : ['convites', 'ok', 'Nenhum convite pendente', '#convites']); }
-  const order = { bad: 0, warn: 1, info: 2, ok: 3 };
-  set('ex-alerts', A.sort((a, b) => order[a[1]] - order[b[1]]).map(exAlert).join(''));
+  soft('/api/checkin/requests?date=' + S.today).then(ck => {
+    if (!stale()) { const pend = ck.d ? ck.d.items.filter(r => r.status === 'pending').length : null;
+      set('ex-ck', pend == null ? 'Check-in pelo portal indisponível' : pend ? `<b class="ex-warn">${exPl(pend, 'check-in pendente', 'check-ins pendentes')}</b> hoje` : 'Nenhum check-in pendente hoje'); }
+    done();
+  });
+  soft('/api/fin/overview?lite=1').then(fin => {
+    if (stale()) return done();
+    if (fin.d) {
+      const o = fin.d, pct = exPct(o.expected_paid_cents, o.expected_cents), up = (o.upcoming || []).length;
+      set('ex-receita', `<p class="ex-big">${exBrl(o.received_cents)}</p>
+        <p class="ex-sub">recebido · previsto ${exBrl(o.expected_cents)}</p>
+        <div class="ex-prog" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}" aria-label="Adimplência do mês"><i style="width:${pct}%"></i></div>
+        <p class="ex-sub"><b class="${pct >= 80 ? 'ex-good' : pct >= 50 ? 'ex-warn' : 'ex-bad'}">${pct}%</b> das mensalidades do mês pagas</p>`);
+      set('ex-inad', o.overdue_cents
+        ? `<p class="ex-big ex-bad">${exBrl(o.overdue_cents)}</p><p class="ex-sub">em atraso · <b>${exPl(o.overdue_students, 'aluno', 'alunos')}</b></p>
+           <p class="ex-sub">inadimplência ${String(o.delinquency_pct).replace('.', ',')}% do vencido</p>`
+        : '<p class="ex-big ex-good">R$ 0,00</p><p class="ex-sub">Nenhum aluno em atraso</p>');
+      set('ex-rev', exRevChart(o.series || []));
+      put('atraso', ...(o.overdue_charges ? ['bad', `<b>${exPl(o.overdue_charges, 'mensalidade atrasada', 'mensalidades atrasadas')}</b> · ${exBrl(o.overdue_cents)}`, '#financeiro/inadimplencia'] : ['ok', 'Nenhuma mensalidade atrasada', '#financeiro/inadimplencia']));
+      if (up) put('vencendo', 'info', `<b>${exPl(up, 'mensalidade vence', 'mensalidades vencem')}</b> nos próximos 7 dias`, '#financeiro/cobrancas');
+    } else {
+      set('ex-receita', `<p class="ex-sub">Financeiro ${off(fin)}.</p>`); set('ex-inad', `<p class="ex-sub">Financeiro ${off(fin)}.</p>`);
+      set('ex-rev', `<div class="chart-empty">Financeiro ${off(fin)}</div>`);
+      put('atraso', 'info', `Mensalidades: financeiro ${off(fin)}`, '#financeiro');
+    }
+    done();
+  });
+  soft('/api/stock/overview').then(stk => {
+    if (!stale() && stk.d) { const n = (stk.d.kpis.baixo || 0) + (stk.d.kpis.zerado || 0);
+      put('estoque', ...(n ? ['warn', `<b>${exPl(n, 'item', 'itens')}</b> com estoque baixo ou zerado`, '#estoque'] : ['ok', 'Estoque sem alertas', '#estoque'])); }
+    done();
+  });
+  soft('/api/admin/invites').then(inv => {
+    if (!stale() && inv.d) { const n = inv.d.counts.pendente;
+      put('convites', ...(n ? ['info', `<b>${exPl(n, 'convite pendente', 'convites pendentes')}</b> de aceite`, '#convites'] : ['ok', 'Nenhum convite pendente', '#convites'])); }
+    done();
+  });
 }

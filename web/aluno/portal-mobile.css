@@ -4,10 +4,10 @@
    ===================================================================== */
 
 /* ---------- Menu inferior com 7 abas (aluno) ou 8 (responsável) ----------
-   Todas as abas continuam visíveis sem corte em 360px usando Archivo condensada apenas nos rótulos mobile. */
+   Todas as abas continuam visíveis sem corte em 360px com rótulos curtos e tamanho reduzido nos rótulos mobile. */
 @media (max-width: 899px) {
   .nav.many a { min-width: 0; padding: 0; }
-  .nav.many a span { display: block; max-width: 100%; font-size: 11px; font-stretch: 75%; letter-spacing: 0; white-space: nowrap; overflow: hidden; }
+  .nav.many a span { display: block; max-width: 100%; font-size: 11px; font-stretch: 75%; letter-spacing: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: center; }
   .nav.many a svg { width: 20px; height: 20px; }
   .nav a:focus-visible { outline: 2px solid var(--red); outline-offset: -4px; border-radius: 10px; }
 }
@@ -145,5 +145,6 @@ button.cal-d.sel { background: rgba(60, 192, 142, .32); color: #fff; box-shadow:
 .kq-btn:focus-visible { outline: none; box-shadow: var(--ring); }
 @media (max-width: 360px) { .kid-quick { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
-/* Exceção funcional para caber 7–8 abas no celular sem cortar texto: Archivo condensada apenas nos rótulos da barra inferior. */
-@media (max-width: 899px) { .nav a span { font-family: 'Archivo', var(--font); } }
+/* Exceção funcional para caber 7–8 abas no celular sem cortar texto: rótulos curtos na barra inferior. */
+@media (max-width: 899px) { .nav a span { font-family: 'Archivo', var(--font); } }   /* Archivo condensada (fonts/fonts.css) só nos rótulos da barra inferior */
+/* (comentário antigo: tamanho menor e reticências já definidos acima) */

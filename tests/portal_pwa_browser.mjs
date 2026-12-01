@@ -145,7 +145,7 @@ for (const [tab, title] of [['checkin', 'Check-in'], ['agenda', 'Agenda'], ['dia
 await step('nenhuma resposta de /api/ e nenhum dado do aluno no cache', async () => {
   const k = await cacheKeys(); const all = Object.values(k).flat();
   assert.ok(!all.some(u => u.startsWith('/api/')), 'API no cache: ' + all.join());
-  const shell = ['/aluno/offline.html', '/aluno/portal.css', '/aluno/pwa-aluno.css', '/aluno/pwa-aluno.js', '/aluno/manifest.webmanifest', '/aluno/icons/icon-192.png', '/aluno/icons/apple-touch-icon.png'];
+  const shell = ['/fonts/fonts.css', '/fonts/cy-grotesk-grand-light.woff2', '/fonts/archivo-latin.woff2', '/fonts/plus-jakarta-sans-latin.woff2', '/fonts/plus-jakarta-sans-latin-ext.woff2', '/aluno/offline.html', '/aluno/portal.css', '/aluno/pwa-aluno.css', '/aluno/pwa-aluno.js', '/aluno/manifest.webmanifest', '/aluno/icons/icon-192.png', '/aluno/icons/apple-touch-icon.png'];
   assert.deepEqual([...(k[CUR] || [])].sort(), [...shell].sort(), 'cache do portal além da tela offline: ' + k[CUR]);
   // nenhum corpo em cache contém o nome da aluna
   const leak = await page.evaluate(async n => { for (const c of await caches.keys()) for (const r of await (await caches.open(c)).keys()) { const t = await (await caches.match(r)).text().catch(() => ''); if (t.includes(n)) return r.url; } return ''; }, NAME);

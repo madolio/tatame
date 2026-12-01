@@ -1,0 +1,4 @@
+Plus Jakarta Sans — Copyright 2020 The Plus Jakarta Sans Project Authors (https://github.com/tokotype/PlusJakartaSans)
+Licenciada sob a SIL Open Font License, Version 1.1: https://openfontlicense.org
+Cy Grotesk Grand Light: fonte fornecida pelo responsável do produto (licença de uso web é dele).
+Arquivos distribuídos pelo Google Fonts (variable, eixo de peso 200–800), subconjuntos latin e latin-ext.
