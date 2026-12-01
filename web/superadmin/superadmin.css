@@ -10,7 +10,8 @@
   --ok: #22c55e;
   --warn: #f59e0b;
   --bad: #f87171;
-  --font: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  --title: 'Archivo', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font: 'Inclusive Sans', 'Plus Jakarta Sans', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
 }
 * { box-sizing: border-box; }
 body {
@@ -51,7 +52,7 @@ a { color: inherit; text-decoration: none; }
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
   gap: 14px; padding-bottom: 16px; border-bottom: 1px solid var(--border); margin-bottom: 20px;
 }
-.sa-top h1 { margin: 0; font-weight: 700; font-size: 22px; letter-spacing: -0.02em; }
+.sa-top h1 { margin: 0; font-family: var(--title); font-weight: 700; font-size: 22px; letter-spacing: -0.02em; }
 .sa-muted { color: var(--muted); }
 .sa-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin-bottom: 20px; }
 .sa-kpi {

@@ -20,9 +20,9 @@
   --good: #3CC08E; --warn: #E8B44C; --bad: #FF5C6C;
   --good-soft: rgba(60,192,142,.12); --warn-soft: rgba(232,180,76,.12); --bad-soft: rgba(255,92,108,.12);
   --r-xs: 5px; --r-sm: 7px; --r: 10px; --r-lg: 14px;
-  --font: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font: 'Inclusive Sans', 'Plus Jakarta Sans', system-ui, sans-serif;
   --display: 'Plus Jakarta Sans', -apple-system, 'Segoe UI', sans-serif;
-  --title: 'Cy Grotesk Grand', 'Plus Jakarta Sans', -apple-system, 'Segoe UI', sans-serif;   /* títulos e números grandes (só Light: fonts/fonts.css) */
+  --title: 'Archivo', 'Inclusive Sans', system-ui, sans-serif;   /* títulos e números grandes (só Light: fonts/fonts.css) */
   --ease: cubic-bezier(.2,.8,.2,1);
   --nav-h: 62px;
   color-scheme: dark;
