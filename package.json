@@ -45,10 +45,21 @@
     "test:e2e:login": "node tests/e2e_login.mjs",
     "test:preflight": "node tests/staging_preflight.mjs && node tests/homologacao_roteiro.mjs",
     "homologacao:deploy": "node tools/homologacao-deploy.mjs",
-    "test:e2e:portal-financeiro": "node tests/e2e_portal_financeiro.mjs"
+    "test:e2e:portal-financeiro": "node tests/e2e_portal_financeiro.mjs",
+    "cap:sync": "npx cap sync",
+    "cap:android": "npx cap open android"
   },
   "devDependencies": {
+    "@capacitor/android": "^9.0.0",
+    "@capacitor/cli": "^9.0.0",
+    "@capacitor/ios": "^9.0.0",
     "playwright-core": "^1.50.0",
     "wrangler": "4.155.0"
+  },
+  "dependencies": {
+    "@capacitor/app": "^9.0.2",
+    "@capacitor/core": "^9.0.0",
+    "@capacitor/splash-screen": "^9.0.2",
+    "@capacitor/status-bar": "^9.0.2"
   }
 }
