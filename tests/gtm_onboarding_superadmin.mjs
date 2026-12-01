@@ -139,6 +139,7 @@ const ckSA = regSA.ck;
 const saOv = await call(ckSA, 'GET', '/api/superadmin/overview');
 assert.equal(saOv.status, 200, '200 para Super-Admin autorizado via SUPERADMIN_EMAILS');
 assert.ok(saOv.j.kpis.total_academies >= 3, 'lista múltiplas academias');
+assert.equal(typeof saOv.j.kpis.ticket_medio_cents, 'number', 'overview devolve ticket_medio_cents');
 const alphaRow = saOv.j.academies.find(a => a.name === 'Academia Alpha');
 assert.ok(alphaRow && alphaRow.active_students >= 1 && alphaRow.active_staff >= 1, 'contagens reais de alunos ativos e equipe');
 const betaRow = saOv.j.academies.find(a => a.name === 'Academia Beta');
