@@ -39,16 +39,22 @@ Pré-requisitos: Java 17+ e Android Studio / Android SDK instalados.
   *(Configure a chave de assinatura `keystore` em `android/app/build.gradle` ou via Android Studio → Build → Generate Signed Bundle / APK.)*
 
 ## 3. Build iOS (App Store / TestFlight) via macOS ou GitHub Actions
-O build iOS exige macOS + Xcode (15+).
+O projeto `ios/App/App.xcodeproj` usa **Swift Package Manager (`CapApp-SPM`)** (não precisa de CocoaPods) e exige macOS + Xcode 15+.
 
-- **Em um Mac local:**
-  ```bash
-  npm run cap:sync
-  npx cap open ios
-  ```
-  No Xcode, selecione o Team da Apple Developer Account e use **Product → Archive** para enviar ao TestFlight / App Store Connect.
+### Em um Mac local
+```bash
+npm run cap:sync
+npx cap open ios
+```
+No Xcode, selecione o Team da Apple Developer Account em *Signing & Capabilities* e use **Product → Archive** para enviar ao TestFlight / App Store Connect.
 
-- **Via GitHub Actions (`macos-latest`):**
-  1. Checkout do repositório + `npm ci` + `npm run cap:sync`.
-  2. `cd ios/App && pod install` (se usar CocoaPods) ou `xcodebuild -workspace App.xcworkspace -scheme App -configuration Release archive`.
-  3. Exportar `.ipa` com certificado Distribution + Provisioning Profile nos Secrets do GitHub e enviar com `xcrun altool` ou `fastlane pilot`.
+### Via GitHub Actions (`macos-latest`)
+O workflow [`.github/workflows/ios-build.yml`](../.github/workflows/ios-build.yml) roda automaticamente em pushes/PRs em `ios/`, `web/` ou `capacitor.config.json`, ou manualmente via **Actions → iOS Build (Simulator & IPA) → Run workflow**:
+- **Sem secrets Apple cadastrados (modo padrão de CI):** compila o app sem assinatura para o iOS Simulator e publica o artifact **`tatame-ios-simulator-app`** (`App.app`) para validar a compilação.
+- **Com secrets Apple cadastrados (gera `.ipa` assinado):** cadastre em *Settings → Secrets and variables → Actions*:
+  - `APPLE_CERT_P12_BASE64`: certificado Apple Distribution (`.p12`) codificado em base64.
+  - `APPLE_CERT_PASSWORD`: senha do certificado `.p12`.
+  - `APPLE_PROVISIONING_PROFILE_BASE64`: Provisioning Profile (`.mobileprovision`) para `br.com.tatame.app` em base64.
+  - `APPLE_TEAM_ID`: Team ID da conta Apple Developer.
+  - `APPLE_EXPORT_METHOD` *(opcional)*: `app-store-connect` (padrão), `ad-hoc` ou `development`.
+  - O workflow gera e publica o artifact **`tatame-ios-ipa`** (`*.ipa`).
