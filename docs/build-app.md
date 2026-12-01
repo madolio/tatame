@@ -9,7 +9,15 @@ Sempre que alterar arquivos em `web/`, rode:
 npm run cap:sync
 ```
 
-## 2. Build Android (.apk de teste e .aab para Google Play)
+## 2. Build Android (.apk de teste via GitHub Actions, ou local)
+
+### Via GitHub Actions (sem precisar de Android Studio local)
+O workflow [`.github/workflows/android-apk.yml`](../.github/workflows/android-apk.yml) gera o `app-debug.apk` automaticamente:
+1. Acesse no GitHub a aba **Actions → Android APK (Debug)**.
+2. O workflow roda automaticamente em pushes/PRs que alterem `web/`, `android/` ou `capacitor.config.json`, ou pode ser disparado manualmente clicando em **Run workflow**.
+3. Ao concluir, abra o run e baixe o artifact **`tatame-android-debug-apk`** (`app-debug.apk`) para instalar direto no celular Android.
+
+### Localmente (Android Studio / Gradle)
 Pré-requisitos: Java 17+ e Android Studio / Android SDK instalados.
 
 - **Abrir no Android Studio:**
