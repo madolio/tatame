@@ -75,7 +75,12 @@
         </section>
         <section class="ax-panel" aria-live="polite">${panelHtml}</section>
       </div>
-      <footer class="ax-foot">Tatame · Plataforma multi-academia com isolamento estrito por academia.</footer>
+      <footer class="ax-foot">
+        <span>Tatame · Plataforma multi-academia com isolamento estrito por academia.</span>
+        <nav class="ax-foot-links" aria-label="Links institucionais e legais">
+          <a href="/site">Apresentação</a> · <a href="/privacidade">Privacidade</a> · <a href="/termos">Termos</a> · <a href="/suporte">Suporte</a>
+        </nav>
+      </footer>
     </div></div>`;
 
     bindAxCommon();
@@ -559,6 +564,7 @@
     S.setupNeeded = !!setup;
     const tk = location.hash.match(/^#\/(convite|recuperar)\?token=([A-Za-z0-9%_-]{32,})/);
     if (tk && !setup) return renderTokenInvite(tk[1], decodeURIComponent(tk[2]));
+    if (!setup && location.hash === '#criar-academia') return renderRegisterAcademy(msg);
     if (setup) return renderSetup(msg);
     return renderEntry(msg, msg && /redefinida/i.test(msg) ? 'ok' : 'err');
   };
