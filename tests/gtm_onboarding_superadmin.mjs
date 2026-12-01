@@ -151,6 +151,15 @@ assert.equal(saDet.status, 200, 'Super-Admin consulta detalhes da academia');
 assert.ok(Array.isArray(saDet.j.staff) && saDet.j.staff.length >= 2, 'detalhes trazem equipe da academia');
 assert.ok(Array.isArray(saDet.j.recent_audit), 'detalhes trazem auditoria recente');
 
+// Configurações da plataforma (/api/superadmin/config)
+assert.equal((await call(ckAlpha, 'GET', '/api/superadmin/config')).status, 403, 'config bloqueada para Admin comum');
+const saCfgGet = await call(ckSA, 'GET', '/api/superadmin/config');
+assert.equal(saCfgGet.status, 200);
+assert.equal(saCfgGet.j.config.style.brand_name, 'Tatame');
+const saCfgPut = await call(ckSA, 'PUT', '/api/superadmin/config', { section: 'offers', offers: { promo_banner: '20% OFF Anual' } });
+assert.equal(saCfgPut.status, 200);
+assert.equal(saCfgPut.j.config.offers.promo_banner, '20% OFF Anual');
+
 // Ações de suporte + auditoria
 const ext = await call(ckSA, 'POST', `/api/superadmin/academies/${betaRow.id}/action`, { action: 'extend_trial' });
 assert.equal(ext.status, 200);
