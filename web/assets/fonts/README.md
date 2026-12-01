@@ -1,19 +1,17 @@
 # Fontes locais do Tatame (`web/assets/fonts/`)
 
-Coloque os arquivos de fonte nos diretórios abaixo (o `@font-face` em `web/fonts/fonts.css` já está configurado para carregar `.woff2` com fallback `.ttf`/`.otf`):
+Os `@font-face` em `web/fonts/fonts.css` apontam diretamente para os arquivos `.ttf` versionados abaixo:
 
 ## 1. Inclusive Sans (Corpo e interface do Admin `/superadmin/` e Apps `/` + `/aluno/` + Capacitor)
 Pasta: `web/assets/fonts/inclusive-sans/`
-- `inclusive-sans-regular.woff2` (ou `.ttf`) — weight `400`
-- `inclusive-sans-medium.woff2` (ou `.ttf`) — weight `500`
-- `inclusive-sans-semibold.woff2` (ou `.ttf`) — weight `600`
-- `inclusive-sans-bold.woff2` (ou `.ttf`) — weight `700`
+- `InclusiveSans-VariableFont_wght.ttf` — normal `300 700` (usada no `@font-face`)
+- `InclusiveSans-Italic-VariableFont_wght.ttf` — itálico `300 700` (usada no `@font-face`)
+- Pesos estáticos disponíveis na pasta: `Light`, `Regular`, `Medium`, `SemiBold`, `Bold` (+ variantes `Italic`).
 
-> **Títulos do Admin e Apps (`h1`–`h6`):** usam **Archivo** (grotesk limpa, sem `Cy Grotesk`), já servida em `web/fonts/archivo-latin.woff2`.
+> **Títulos do Admin e Apps (`h1`–`h6`):** usam **Archivo** (`web/fonts/archivo-latin.woff2`), sem `Cy Grotesk`.
 
 ## 2. Saqtah (Landing Page `/lp` e `/site`, combinada com `Cy Grotesk Grand`)
 Pasta: `web/assets/fonts/saqtah/`
-- `saqtah-regular.woff2` (ou `.otf` / `.ttf`) — weight `400`
-- `saqtah-bold.woff2` (ou `.otf` / `.ttf`) — weight `700`
+- `SAQTAH-Trial-BF649bd03bcb40e.ttf` — `400 700` (usada no `@font-face`)
 
 > **Títulos da Landing Page:** usam **Cy Grotesk Grand** (`web/fonts/cy-grotesk-grand-dark.otf`).
