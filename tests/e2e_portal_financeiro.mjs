@@ -124,7 +124,7 @@ for (const WID of [360, 1280]) {
     t = await body(q);
     assert.ok(/Mensalidade da Lu paga/.test(t) && /Paga/.test(t) && /A vencer/.test(t) && !/Mensalidade do Teo/.test(t), 'dados da Lu, sem o Teo');
     assert.ok(/recibo nº/.test(t), 'pagamento com número de recibo');
-    assert.equal(await q.locator('button:has-text("Pagar"), a:has-text("Pagar")').count(), 0, 'botão de pagar no Portal');
+    assert.ok(await q.locator('button:has-text("Pagar com Pix")').count() >= 1, 'botão Pagar com Pix na cobrança em aberto');
     assert.ok(await noHScroll(q)); await shot(q, `familia-lu-${WID}`);
   });
   await step(`recibo (${WID}px): número, academia, aluna, valor e forma; imprimir; voltar`, async () => {
