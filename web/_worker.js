@@ -693,7 +693,12 @@ async function getSettings(db) {
 function cookieOf(req, name) {
   const c = req.headers.get('cookie') || '';
   const m = c.match(new RegExp('(?:^|;\\s*)' + name + '=([^;]+)'));
-  return m ? m[1] : null;
+  if (m) return m[1];
+  if (name === COOKIE || name === 'tatame_pid') {
+    const hTok = req.headers.get('x-tatame-token');
+    if (hTok && /^[a-f0-9]{64}$/i.test(hTok.trim())) return hTok.trim();
+  }
+  return null;
 }
 const sessionCookie = (token, maxAge) => `${COOKIE}=${token}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${maxAge}`;
 
@@ -11480,19 +11485,48 @@ export default {
       if (cc) h.set('cache-control', cc);
       return new Response(res.body, { status: res.status, statusText: res.statusText, headers: h });
     }
+    const CAPACITOR_ORIGINS = new Set(['capacitor://localhost', 'https://localhost', 'http://localhost']);
+    const reqOrigin = req.headers.get('origin') || '';
+    const capOrigin = CAPACITOR_ORIGINS.has(reqOrigin) ? reqOrigin : '';
+    const withCapCors = (res) => {
+      if (!capOrigin) return res;
+      const h = new Headers(res.headers);
+      h.set('access-control-allow-origin', capOrigin);
+      h.set('access-control-allow-credentials', 'true');
+      h.set('access-control-expose-headers', 'x-tatame-token');
+      h.set('vary', 'Origin');
+      for (const sc of res.headers.getSetCookie()) {
+        const mTok = sc.match(/^(?:tatame_sid|tatame_pid)=([a-f0-9]{64});/i);
+        if (mTok) h.set('x-tatame-token', mTok[1]);
+      }
+      return new Response(res.body, { status: res.status, statusText: res.statusText, headers: h });
+    };
+    if (url.pathname.startsWith('/api/') && req.method === 'OPTIONS' && capOrigin) {
+      return new Response(null, {
+        status: 204,
+        headers: {
+          'access-control-allow-origin': capOrigin,
+          'access-control-allow-credentials': 'true',
+          'access-control-allow-methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
+          'access-control-allow-headers': 'content-type, x-tatame, x-tatame-token',
+          'access-control-max-age': '86400',
+          'vary': 'Origin'
+        }
+      });
+    }
     try {
       const ctx = {};
       const res = await route(req, env, url, ctx);
-      if (!ctx.cookie || res.headers.has('set-cookie')) return res;
+      if (!ctx.cookie || res.headers.has('set-cookie')) return withCapCors(res);
       const h = new Headers(res.headers); h.append('set-cookie', ctx.cookie);
-      return new Response(res.body, { status: res.status, headers: h });
+      return withCapCors(new Response(res.body, { status: res.status, headers: h }));
     } catch (e) {
-      if (e instanceof HttpError) return json({ error: e.message }, e.status);
+      if (e instanceof HttpError) return withCapCors(json({ error: e.message }, e.status));
       const msg = String(e && e.message || e);
-      if (/UNIQUE constraint/i.test(msg)) return json({ error: 'Esse registro já existe.' }, 409);
-      if (/CHECK constraint|FOREIGN KEY/i.test(msg)) return json({ error: 'Algum valor está fora do permitido.' }, 400);
+      if (/UNIQUE constraint/i.test(msg)) return withCapCors(json({ error: 'Esse registro já existe.' }, 409));
+      if (/CHECK constraint|FOREIGN KEY/i.test(msg)) return withCapCors(json({ error: 'Algum valor está fora do permitido.' }, 400));
       console.error(e);
-      return json({ error: 'Erro interno. Tente de novo.' }, 500);
+      return withCapCors(json({ error: 'Erro interno. Tente de novo.' }, 500));
     }
   }
 };
