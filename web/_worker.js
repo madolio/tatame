@@ -11174,6 +11174,7 @@ async function route(req, env, url, ctx) {
       }
       const churnDenom = active + canceled;
       const churnPct = churnDenom > 0 ? Math.round((canceled / churnDenom) * 1000) / 10 : 0;
+      const ticketMedioCents = active > 0 ? Math.round(mrrCents / active) : 0;
       return json({
         kpis: {
           total_academies: academies.length,
@@ -11182,6 +11183,7 @@ async function route(req, env, url, ctx) {
           expired,
           canceled,
           mrr_cents: mrrCents,
+          ticket_medio_cents: ticketMedioCents,
           churn_pct: churnPct,
           new_last_30d: newLast30d
         },
