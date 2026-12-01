@@ -11582,7 +11582,7 @@ export default {
     if (url.pathname.startsWith('/lp/')) {
       return proxyLanding(url.pathname.slice(3));
     }
-    if (url.pathname.startsWith('/assets/') || url.pathname.startsWith('/telas/')) {
+    if ((url.pathname.startsWith('/assets/') && !url.pathname.startsWith('/assets/fonts/')) || url.pathname.startsWith('/telas/')) {
       return proxyLanding(url.pathname);
     }
     if (url.pathname === '/app' || url.pathname === '/app/') {
