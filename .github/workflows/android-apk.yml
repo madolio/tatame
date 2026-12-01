@@ -23,10 +23,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup Node.js 20
+      - name: Setup Node.js 24
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '24'
           cache: 'npm'
 
       - name: Setup Java 21 (Temurin)
@@ -36,10 +36,11 @@ jobs:
           java-version: '21'
           cache: 'gradle'
 
-      - name: Accept Android SDK licenses
+      - name: Accept Android SDK licenses and ensure platform-tools
         run: |
           SDKM=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager | head -n 1)
           yes | "$SDKM" --licenses > /dev/null || true
+          "$SDKM" "platform-tools" "platforms;android-37"
 
       - name: Install dependencies
         run: npm ci
