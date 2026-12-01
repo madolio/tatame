@@ -29,6 +29,7 @@ const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '
 const env = { DB, ASSETS: { fetch: async req => {
   let p = decodeURIComponent(new URL(req.url).pathname); if (p.endsWith('/')) p += 'index.html';
   let f = path.normalize(path.join(WEB, p)); if (!f.startsWith(WEB)) return new Response('nf', { status: 404 });
+  if (!fs.existsSync(f) && fs.existsSync(f + '.html')) f += '.html';   // o Pages publica cada .html no endereço sem extensão (/experimental, /privacidade…)
   if (!fs.existsSync(f) || !fs.statSync(f).isFile() || f.endsWith('_worker.js')) f = path.join(WEB, 'index.html');
   return new Response(fs.readFileSync(f), { headers: { 'content-type': TYPES[path.extname(f)] || 'application/octet-stream', 'cache-control': 'no-cache' } });
 } } };
@@ -255,6 +256,27 @@ for (const [email, password, sid] of [[LOGINS.aluno.email, LOGINS.aluno.password
   await call(cookie, 'POST', `/api/portal/students/${sid}/checkin`, { slot: 'c:' + demo }).catch(e => console.warn('check-in de exemplo não criado:', e.message));
 }
 
+// ---------- Termo de Responsabilidade e PAR-Q (migração 018) ----------
+// A exigência fica LIGADA nesta academia. Ana (login de aluno) e Carla (login de família) ficam com o aceite PENDENTE para você ver a tela
+// do primeiro acesso; as demais contas do Portal já aceitaram (uma delas com restrição de saúde), e isso aparece na Ficha 360° do aluno.
+await api('PUT', '/api/settings/terms', { required: true });
+const TERMS_VERSION = (await call('', 'POST', '/api/portal/login', { email: 'bruno@tatame.local', password: PORTAL_PASS }).then(async r => (await call(r.cookie, 'GET', '/api/portal/terms')).j.version));
+const aceitar = async (email, password, studentIds, answers, notes) => {
+  const { cookie } = await call('', 'POST', '/api/portal/login', { email, password });
+  await call(cookie, 'POST', '/api/portal/terms/accept', { version: TERMS_VERSION, student_ids: studentIds, answers, notes, agree: true });
+};
+const NAO = [false, false, false, false, false, false, false];
+await aceitar('bruno@tatame.local', PORTAL_PASS, [byName('Bruno Alves').id], NAO);
+await aceitar('henrique@tatame.local', PORTAL_PASS, [byName('Henrique Madolio').id], [false, false, false, false, true, false, false], 'Operei o joelho direito em 2024; liberado pelo ortopedista para treinar sem queda de impacto.');
+await aceitar('dias@tatame.local', PORTAL_PASS, [byName('Pedro Henrique Dias').id, byName('Laura Dias').id], NAO);
+await aceitar('moreira@tatame.local', PORTAL_PASS, [byName('Davi Moreira').id], [false, false, false, false, false, false, true], 'Asma leve; usa bombinha antes do treino.');
+
+// ---------- Aula Experimental: pedidos pela página pública (/<slug>/experimental) ----------
+const SLUG = one('SELECT slug FROM academies LIMIT 1').slug;
+const turmaExp = TURMAS.find(x => x.name === 'Fundamentos noite');
+for (const [name, phone, objective, class_id] of [['Rodrigo Menezes', '(11) 98123-4567', 'Condicionamento', turmaExp.id], ['Aline Barros', '(11) 97654-3210', 'Defesa pessoal', undefined], ['Thiago Pires', '(21) 99876-5432', 'Competir', turmaExp.id]])
+  await call('', 'POST', `/api/public/academies/${SLUG}/experimental`, { name, phone, objective, class_id });
+
 // ---------- estoque: categorias, produtos, movimentações e 2 itens em estoque baixo ----------
 const cat = async n => (await api('POST', '/api/stock/categories', { name: n })).category.id;
 const [cQ, cF, cR, cP] = [await cat('Quimonos'), await cat('Faixas'), await cat('Rashguards'), await cat('Proteção')];
@@ -308,6 +330,14 @@ if (CHECK) {
   ok(jN >= 10, `diário de aulas (${jN})`); ok(K.ready >= 3, `alunos aptos à graduação (${K.ready})`);
   ok(stk.kpis.baixo === 2 && stk.kpis.produtos >= 6 && one('SELECT count(*) n FROM stock_movements').n > 20, `estoque com movimentações e 2 itens baixos (${stk.kpis.baixo})`);
   ok(inv.counts.pendente >= 3 && inv.counts.utilizado >= 3 && inv.counts.expirado >= 2, 'convites pendentes, aceitos e expirados');
+  const tp = one('SELECT count(*) n, sum(health_status = \'com_restricao\') r FROM terms_acceptances');
+  ok(tp.n >= 5 && tp.r >= 2, `termo/PAR-Q: aceites registrados, com restrição de saúde (${tp.n} aceites, ${tp.r} com restrição)`);
+  { const r = await W.fetch(new Request(HOST + '/api/portal/login', { method: 'POST', headers: { 'content-type': 'application/json', 'x-tatame': '1' }, body: JSON.stringify({ email: LOGINS.aluno.email, password: LOGINS.aluno.password }) }), env);
+    const m = await W.fetch(new Request(HOST + '/api/portal/me', { headers: { cookie: r.headers.getSetCookie().map(c => c.split(';')[0]).join('; ') } }), env);
+    ok((await m.json()).terms.pending === 1, 'login de aluno (Ana): termo pendente, a tela de aceite aparece no primeiro acesso'); }
+  const lx = one("SELECT count(*) n FROM crm_leads WHERE source = 'site' AND source_detail LIKE 'Aula experimental%'").n;
+  ok(lx >= 3, `aula experimental: pedidos da página pública no CRM (${lx})`);
+  ok((await W.fetch(new Request(HOST + '/' + SLUG + '/experimental'), env)).status === 200, 'página pública /' + SLUG + '/experimental responde 200');
   ok(one('SELECT count(*) n FROM comm_campaigns').n >= 2 && one('SELECT count(*) n FROM notices').n >= 2, 'comunicados e avisos publicados');
   for (const [k, l] of Object.entries(LOGINS)) {
     const r = await W.fetch(new Request(HOST + (k === 'aluno' || k === 'familia' ? '/api/portal/login' : '/api/login'), { method: 'POST', headers: { 'content-type': 'application/json', 'x-tatame': '1' }, body: JSON.stringify({ email: l.email, password: l.password }) }), env);
@@ -335,6 +365,8 @@ Tatame DEMO rodando em ${HOST}  (banco em memória; nada é enviado a produção
   Portal ............. ${HOST}/aluno/
     Aluno:      ${LOGINS.aluno.email}       senha: ${LOGINS.aluno.password}   (Ana Souza)
     Família:    ${LOGINS.familia.email}     senha: ${LOGINS.familia.password}   (Teo e Luísa Lima)
+  Termo e PAR-Q: Ana e Carla entram com o aceite PENDENTE (tela do primeiro acesso); as demais contas já aceitaram.
+  Aula experimental (pública): ${HOST}/${SLUG}/experimental
 
 Para parar: Ctrl+C (os dados são recriados na próxima vez).
 `));

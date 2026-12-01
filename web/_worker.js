@@ -238,6 +238,7 @@ const TENANT_CHILD_PREDICATES = {
   skill_history: aid => `student_id IN (SELECT id FROM students WHERE academy_id = '${aid}')`,
   promotions: aid => `student_id IN (SELECT id FROM students WHERE academy_id = '${aid}')`,
   portal_links: aid => `student_id IN (SELECT id FROM students WHERE academy_id = '${aid}')`,
+  terms_acceptances: aid => `student_id IN (SELECT id FROM students WHERE academy_id = '${aid}')`,
   portal_invites: aid => `account_id IN (SELECT id FROM portal_accounts WHERE academy_id = '${aid}')`,
   student_instructors: aid => `student_id IN (SELECT id FROM students WHERE academy_id = '${aid}')`,
   lesson_journal: aid => `lesson_id IN (SELECT id FROM lessons WHERE academy_id = '${aid}')`,
@@ -492,6 +493,8 @@ function tenantDb(rawDb, academyId, scopedTables = null) {
   };
 }
 
+// Prefixos de URL do próprio app: nenhuma academia pode ter um deles como slug (a página pública é /<slug>/experimental).
+const RESERVED_SLUGS = new Set(['api', 'aluno', 'fonts', 'icons', 'site', 'apresentacao', 'privacidade', 'termos', 'suporte', 'superadmin', 'experimental', 'offline', 'assets', 'admin']);
 function slugifyAcademy(name) {
   const s = String(name || '')
     .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
@@ -773,7 +776,7 @@ const DENY_ACTIONS = ['student_delete', 'student_graduation_fix', 'promotion_und
   'invites_list', 'invites_create', 'invites_revoke', 'invites_reissue', 'subscription_manage'];
 const INTEL_REPORT_TYPES = ['operacional', 'retencao', 'frequencia', 'turmas', 'comercial', 'eventos', 'financeiro', 'radar'];
 const TARGET_ID = { staff: AUD_ID, student: AUD_ID, lesson: AUD_ID, promotion: AUD_ID, class: AUD_ID, technique: v => typeof v === 'string' && /^\d{1,10}$/.test(v),
-  rules: v => v === null, settings: AUD_ONE('academy_name', 'risk_days'), export: AUD_ONE('alunos.csv', 'crm_relatorio.csv', 'inteligencia.csv', 'financeiro.csv') };
+  rules: v => v === null, settings: AUD_ONE('academy_name', 'risk_days', 'portal_terms_required'), export: AUD_ONE('alunos.csv', 'crm_relatorio.csv', 'inteligencia.csv', 'financeiro.csv') };
 const PROMO = { aluno: AUD_ID, tipo: AUD_ONE('grau', 'faixa'), de_faixa: AUD_ONE(...BELTS), de_graus: AUD_INT(0, 6), para_faixa: AUD_ONE(...BELTS), para_graus: AUD_INT(0, 6) };
 //  target: tipos de alvo aceitos (null = sem alvo); outcomes: resultados aceitos; anon: aceita ator nulo; detail: allowlist;
 //  text: texto fixo do formato anterior (sem detail); max: tamanho máximo do JSON (padrão 1024 bytes).
@@ -845,6 +848,9 @@ const AUDIT_EVENTS = {
   // ----- Portal do Aluno (P3): administração pela equipe. actor_id = quem da equipe fez. NUNCA o código do convite, e-mail ou nome. -----
   portal_invite_created: { target: ['student'], outcomes: ['ok'], detail: { conta: AUD_ID, aluno: AUD_ID, convite: AUD_ID, tipo: AUD_ONE('student', 'guardian'),
     motivo: AUD_ONE('primeiro_acesso', 'recuperacao'), anterior_revogado: AUD_BOOL } },
+  terms_accepted: { target: ['student'], outcomes: ['ok'], anon: true, detail: { conta: AUD_ID, versao: AUD_TXT(20), papel: AUD_ONE('aluno', 'responsavel'), saude: AUD_ONE('sem_restricao', 'com_restricao') } },
+  crm_lead_public: { target: [null], outcomes: ['ok'], anon: true, detail: { lead: AUD_ID, origem: AUD_ONE('site') } },   // pedido da página pública de Aula Experimental (sem equipe logada)
+  terms_setting_updated: { target: ['settings'], outcomes: ['ok'], detail: { ativo: AUD_BOOL } },
   portal_link_created: { target: ['student'], outcomes: ['ok'], detail: { conta: AUD_ID, aluno: AUD_ID, vinculo: AUD_ID, relacao: AUD_ONE('self', 'guardian'), conta_nova: AUD_BOOL } },
   portal_link_revoked: { target: ['student'], outcomes: ['ok'], detail: { conta: AUD_ID, aluno: AUD_ID, vinculo: AUD_ID, relacao: AUD_ONE('self', 'guardian'),
     sessoes_encerradas: AUD_BOOL, convites_invalidados: AUD_BOOL } },
@@ -1197,7 +1203,34 @@ async function portalRoute(req, rawDb, path, method, body, ctx, scopedTables = n
 
   if (path === '/api/portal/me' && method === 'GET') {
     // Projeção fechada: nome e tipo da conta; dos alunos, só id e nome. Nada de e-mail, contato, observações ou dados de equipe.
-    return json({ account: { name: me.name, kind: me.kind }, students: me.students.map(({ id, name }) => ({ id, name })), finance: await finPortalEnabled(db) });   // finance: só o interruptor da academia (o Portal não pede as mensalidades se estiver desligado)
+    return json({ account: { name: me.name, kind: me.kind }, students: me.students.map(({ id, name }) => ({ id, name })), finance: await finPortalEnabled(db), terms: await portalTermsView(db, me).then(v => ({ required: v.required, pending: v.pending })) });   // finance: só o interruptor da academia (o Portal não pede as mensalidades se estiver desligado)
+  }
+
+  if (path === '/api/portal/terms' && method === 'GET') return json(await portalTermsView(db, me));
+  if (path === '/api/portal/terms/accept' && method === 'POST') {
+    if (!(await hasTerms(db))) throw new HttpError(501, 'O termo digital ainda não está disponível nesta academia.');
+    const b = await body();
+    if (b.agree !== true) bad('Marque que você leu e concorda com o termo.');
+    if (b.version !== TERMS_VERSION) throw new HttpError(409, 'O termo foi atualizado. Recarregue a página e leia a versão atual.');
+    if (!Array.isArray(b.answers) || b.answers.length !== TERMS_DOC.parq.length || !b.answers.every(x => typeof x === 'boolean')) bad('Responda todas as perguntas de saúde (sim ou não).');
+    const notes = str(b.notes, { max: 500, field: 'Observações de saúde' });
+    const any = b.answers.some(Boolean);
+    if (any && (!notes || notes.length < 3)) bad('Você respondeu "sim" a alguma pergunta: descreva em Observações para a equipe saber como cuidar do treino.');
+    const ids = Array.isArray(b.student_ids) ? [...new Set(b.student_ids)] : [];
+    if (!ids.length || ids.length > 20 || !ids.every(i => typeof i === 'string')) bad('Escolha quem está sendo cadastrado no termo.');
+    const mine = new Set(me.students.map(s => s.id));
+    if (!ids.every(i => mine.has(i))) throw new HttpError(404, 'Aluno não encontrado.');
+    const view = await portalTermsView(db, me), pend = new Set(view.items.filter(i => !i.accepted).map(i => i.student_id));
+    const todo = ids.filter(i => pend.has(i));
+    if (!todo.length) throw new HttpError(409, 'O termo já foi aceito para este aluno.');
+    const papel = me.kind === 'guardian' ? 'responsavel' : 'aluno', saude = any ? 'com_restricao' : 'sem_restricao';
+    const stmts = [];
+    for (const sid of todo) stmts.push(
+      db.prepare('INSERT INTO terms_acceptances (id, student_id, account_id, accepted_name, accepted_role, terms_version, parq_answers, health_status, health_notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .bind(uuid(), sid, me.id, String(me.name).slice(0, 80), papel, TERMS_VERSION, JSON.stringify(b.answers), saude, any ? notes : null),
+      audit(db, 'terms_accepted', { target: ['student', sid], detail: { conta: me.id, versao: TERMS_VERSION, papel, saude } }));
+    await db.batch(stmts);
+    return json(await portalTermsView(db, me), 201);
   }
 
   if (path === '/api/portal/password' && method === 'POST') {
@@ -6771,6 +6804,52 @@ async function commStudentHistoryView(db, studentId) {
 }
 
 // ---------- Caixa de mensagens internas no Portal (projeção fechada) ----------
+// ---------- Termo de Responsabilidade e PAR-Q digital (migração 018) ----------
+// O aceite é por aluno e fica registrado (quem aceitou, quando, versão, respostas). Aluno adulto aceita por si; para o menor, quem
+// aceita é o responsável, na conta Família. Só é exigido quando o administrador liga a exigência (Ajustes); academias novas já nascem
+// com ela ligada. Sem a tabela (banco ainda na 017), tudo isto é ignorado: nada quebra.
+const TERMS_VERSION = '2026-12';
+const TERMS_DOC = {
+  version: TERMS_VERSION,
+  title: 'Termo de Responsabilidade e Declaração de Saúde',
+  intro: 'Para treinar, precisamos que você leia, responda e aceite. É rápido e fica registrado na ficha do aluno.',
+  sections: [
+    { h: 'Participação voluntária', p: 'O treino de jiu-jitsu envolve contato físico, quedas, torções e finalizações. A participação é voluntária e há riscos inerentes à prática, como lesões leves ou graves, que podem ocorrer mesmo com todos os cuidados da academia.' },
+    { h: 'Saúde e aptidão', p: 'Declaro que as informações de saúde abaixo são verdadeiras e que me comprometo a avisar a academia sobre qualquer mudança (lesão, cirurgia, gravidez, uso de medicação ou nova restrição médica). Recomenda-se avaliação médica antes de iniciar atividade física intensa.' },
+    { h: 'Regras e cuidados', p: 'Vou seguir as orientações dos professores, respeitar os colegas, manter unhas aparadas e higiene, usar o equipamento adequado e interromper o treino e avisar o professor ao sentir dor ou mal-estar.' },
+    { h: 'Menores de idade', p: 'Quando o aluno é menor de 18 anos, quem aceita é o responsável legal, que declara ter autoridade para isso, autoriza a participação e assume as obrigações deste termo em nome do menor.' },
+    { h: 'Seus dados', p: 'Os dados de saúde são usados apenas para a segurança do treino e ficam visíveis só para a equipe da academia, conforme a Política de Privacidade.' }
+  ],
+  parq: [
+    'Algum médico já disse que você possui algum problema de coração e que só deveria praticar atividade física com orientação médica?',
+    'Você sente dor no peito quando pratica atividade física?',
+    'No último mês, você sentiu dor no peito quando não estava praticando atividade física?',
+    'Você perde o equilíbrio por causa de tontura ou já perdeu a consciência?',
+    'Você tem algum problema ósseo ou articular que poderia piorar com a atividade física?',
+    'Algum médico receita medicamentos para a sua pressão arterial ou para o seu coração?',
+    'Você conhece alguma outra razão pela qual não deveria praticar atividade física?'
+  ]
+};
+const termsSeen = new WeakSet();
+async function hasTerms(db) {
+  if (termsSeen.has(db)) return true;
+  const r = await first(db, "SELECT 1 x FROM sqlite_master WHERE type = 'table' AND name = 'terms_acceptances'");
+  if (r) termsSeen.add(db);
+  return !!r;
+}
+const termsRequired = async db => (await first(db, "SELECT value FROM settings WHERE key = 'portal_terms_required'"))?.value === '1';
+async function portalTermsView(db, me) {
+  if (!(await hasTerms(db))) return { available: false, required: false, version: TERMS_VERSION, pending: 0, items: [], document: TERMS_DOC };
+  const sids = me.students.map(s => s.id), today = todayStr();
+  const rows = sids.length ? await all(db, 'SELECT student_id, accepted_at FROM terms_acceptances WHERE terms_version = ? AND student_id IN (SELECT value FROM json_each(?))', TERMS_VERSION, JSON.stringify(sids)) : [];
+  const by = new Map(rows.map(r => [r.student_id, r.accepted_at]));
+  const births = new Map((sids.length ? await all(db, 'SELECT id, birth_date FROM students WHERE id IN (SELECT value FROM json_each(?))', JSON.stringify(sids)) : []).map(r => [r.id, r.birth_date]));
+  const minorOf = id => { const a = ageOn(births.get(id), today); return a !== null && a < 18; };
+  const items = me.students.map(s => ({ student_id: s.id, name: s.name, minor: minorOf(s.id), accepted: by.has(s.id), accepted_at: by.get(s.id) || null }));
+  const required = await termsRequired(db);
+  return { available: true, required, version: TERMS_VERSION, pending: required ? items.filter(i => !i.accepted).length : 0, items, document: TERMS_DOC };
+}
+
 async function portalMessagesView(db, me) {
   const sids = me.students.map(s => s.id);
   const sidsJson = JSON.stringify(sids);
@@ -7295,7 +7374,7 @@ async function route(req, env, url, ctx) {
     const academyId = uuid();
     const staffId = uuid();
     let slug = slugifyAcademy(academyName);
-    if (await first(rawDb, 'SELECT id FROM academies WHERE lower(slug) = lower(?)', slug)) {
+    if (RESERVED_SLUGS.has(slug) || await first(rawDb, 'SELECT id FROM academies WHERE lower(slug) = lower(?)', slug)) {
       slug = `${slug.slice(0, 68)}-${academyId.slice(0, 6)}`;
     }
     const { hash, salt } = await hashPassword(pw);
@@ -7311,6 +7390,7 @@ async function route(req, env, url, ctx) {
         rawDb.prepare(`INSERT INTO academies (id, name, slug, primary_modality, plan_code, subscription_status, billing_cycle, trial_ends_at, created_at, updated_at)
           VALUES (?, ?, ?, ?, 'pro', 'trialing', 'monthly', ?, ?, ?)`).bind(academyId, academyName, slug, primaryModality, trialEndsAt, nowIso, nowIso),
         rawDb.prepare(`INSERT INTO academy_settings (academy_id, key, value, updated_at) VALUES (?, 'academy_name', ?, ?)`).bind(academyId, academyName, nowIso),
+        rawDb.prepare(`INSERT INTO academy_settings (academy_id, key, value, updated_at) VALUES (?, 'portal_terms_required', '1', ?)`).bind(academyId, nowIso),
         rawDb.prepare(`INSERT INTO staff (id, name, email, pass_hash, pass_salt, role, belt, active, academy_id)
           VALUES (?, ?, ?, ?, ?, 'admin', ?, 1, ?)`).bind(staffId, name, email, hash, salt, belt, academyId),
         rawDb.prepare('INSERT INTO auth_sessions (token_hash, staff_id, expires_at) VALUES (?, ?, ?)').bind(await sha256(token), staffId, sessExp),
@@ -7337,6 +7417,44 @@ async function route(req, env, url, ctx) {
       academy: acadOut,
       me: { id: staffId, name, email, role: 'admin', belt, academy_id: academyId }
     }), { status: 201, headers: h });
+  }
+
+  // ---------- Aula Experimental (página pública /<slug>/experimental) ----------
+  // Sem login: o interessado escolhe a turma e deixa nome e WhatsApp; o pedido cai no CRM (Interessados) da academia do slug.
+  // Só expõe nome da academia, modalidade e a grade (turma, dia, horário). Nada de dado de aluno nem de professor.
+  let mx = path.match(/^\/api\/public\/academies\/([a-z0-9][a-z0-9-]{0,62})\/experimental$/);
+  if (mx && (method === 'GET' || method === 'POST')) {
+    if (!hasAcad) throw new HttpError(501, 'Aula experimental ainda não disponível neste banco.');
+    const acad = await first(rawDb, 'SELECT * FROM academies WHERE lower(slug) = lower(?)', mx[1]);
+    const gone = !acad || acad.subscription_status === 'canceled' || academyTrialMetrics(acad).trial_expired;
+    if (gone) throw new HttpError(404, 'Esta página não está disponível.');
+    const sdb = tenantDb(rawDb, acad.id);
+    const classes = await all(sdb, 'SELECT id, name, weekday, start_time, end_time, modality, level FROM classes WHERE active = 1 ORDER BY weekday, start_time, name COLLATE NOCASE LIMIT 60');
+    if (method === 'GET') return json({ academy: { name: acad.name, slug: acad.slug, modality: acad.primary_modality }, classes }, 200);
+    const net = networkOf(req.headers.get('cf-connecting-ip')), ipKey = 'exp:ip:' + net, slugKey = 'exp:slug:' + acad.id;
+    if (await rateLimited(rawDb, [[ipKey, 6], [slugKey, 80]])) throw new HttpError(429, 'Muitos pedidos em pouco tempo. Tente de novo em alguns minutos.');
+    const b = await body();
+    if (typeof b.website === 'string' && b.website.trim()) return json({ ok: true }, 201);   // isca para robôs: parece sucesso e não grava nada
+    const name = str(b.name, { min: 2, max: 80, field: 'Nome', required: true });
+    const ph = crmPhone(b.phone); if (!ph.phone) bad('Informe o seu WhatsApp com DDD.');
+    if (ph.phone_digits.length < 10 || ph.phone_digits.length > 13) bad('WhatsApp inválido: use DDD e número (ex.: 11 91234-5678).');
+    const objective = str(b.objective, { max: 80, field: 'Objetivo' });
+    const classId = b.class_id ? idOf(b.class_id, 'Turma') : null;
+    const cls = classId ? classes.find(c => c.id === classId) : null;
+    if (classId && !cls) bad('Turma não encontrada.');
+    const wd = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
+    const detail = ('Aula experimental (página pública)' + (cls ? ` · ${cls.name}, ${wd[cls.weekday]} ${cls.start_time}` : '')).slice(0, 120);
+    const stage = await first(sdb, "SELECT id FROM crm_stages WHERE active = 1 AND outcome = 'aberto' ORDER BY position, id LIMIT 1");
+    if (!stage) throw new HttpError(503, 'A academia ainda não está recebendo pedidos por aqui. Fale com ela pelo WhatsApp.');
+    const dup = await first(sdb, "SELECT id FROM crm_leads WHERE phone_digits = ? AND status = 'aberto' LIMIT 1", ph.phone_digits);
+    const id = dup ? dup.id : uuid();
+    const stmts = [rawDb.prepare('INSERT INTO login_attempts (key) VALUES (?)').bind(ipKey), rawDb.prepare('INSERT INTO login_attempts (key) VALUES (?)').bind(slugKey)];
+    if (!dup) stmts.push(
+      sdb.prepare(`INSERT INTO crm_leads (id, name, phone, phone_digits, interest, contact_relation, source, source_detail, stage_id, owner_id, created_by)
+        VALUES (?, ?, ?, ?, ?, 'proprio', 'site', ?, ?, NULL, NULL)`).bind(id, name, ph.phone, ph.phone_digits, objective, detail, stage.id),
+      audit(sdb, 'crm_lead_public', { detail: { lead: id, origem: 'site' } }));
+    await sdb.batch(stmts);   // o batch do banco com escopo aceita as consultas cruas (login_attempts) e as com escopo
+    return json({ ok: true, academy: acad.name, repeated: !!dup }, 201);
   }
 
   // ---------- Rotas públicas de validação e consumo de convite/recuperação (72h, uso único) ----------
@@ -7877,7 +7995,7 @@ async function route(req, env, url, ctx) {
         'indicacoes', (SELECT count(*) FROM crm_leads WHERE referred_student_id = ?),
         'professores', (SELECT count(*) FROM student_instructors WHERE student_id = ?)
       )`;
-      const hasEnr = await hasEnrollments(db), hasEv = await hasEvents(db), hasCm = await hasComm(db), hasAi = await hasAccessInvites(db);
+      const hasEnr = await hasEnrollments(db), hasEv = await hasEvents(db), hasCm = await hasComm(db), hasAi = await hasAccessInvites(db), hasTe = await hasTerms(db);
       const evCond = hasEv ? ' AND NOT EXISTS (SELECT 1 FROM event_results WHERE student_id = ?) AND NOT EXISTS (SELECT 1 FROM event_registrations WHERE student_id = ? AND checked_in = 1)' : '';
       const evCP = hasEv ? [id, id] : [];
       const fullCond = `${cond}${evCond}`, fullCP = [...CP, ...evCP];
@@ -7894,6 +8012,7 @@ async function route(req, env, url, ctx) {
         ] : []),
         ...(hasEv ? [db.prepare(`DELETE FROM event_registrations WHERE student_id = ? AND checked_in = 0 AND ${fullCond} AND ${audited}`).bind(id, ...fullCP, id)] : []),
         ...(hasEnr ? [db.prepare(`DELETE FROM class_enrollments WHERE student_id = ? AND ${fullCond} AND ${audited}`).bind(id, ...fullCP, id)] : []),
+        ...(hasTe ? [db.prepare(`DELETE FROM terms_acceptances WHERE student_id = ? AND ${fullCond} AND ${audited}`).bind(id, ...fullCP, id)] : []),
         db.prepare(`DELETE FROM checkin_requests WHERE student_id = ? AND ${fullCond} AND ${audited}`).bind(id, ...fullCP, id),
         db.prepare(`DELETE FROM crm_interactions WHERE student_id = ? AND ${fullCond} AND ${audited}`).bind(id, ...fullCP, id),
         db.prepare(`DELETE FROM crm_tasks WHERE student_id = ? AND ${fullCond} AND ${audited}`).bind(id, ...fullCP, id),
@@ -9346,6 +9465,26 @@ async function route(req, env, url, ctx) {
     throw new HttpError(404, 'Rota não encontrada.');
   }
   // Materiais recebidos pelo aluno (entregas e as correções delas). Separado de presença, tarefas e CRM.
+  if ((m = path.match(/^\/api\/students\/([0-9a-f-]{36})\/terms$/)) && method === 'GET') {
+    const stu = await first(db, 'SELECT id, name, birth_date FROM students WHERE id = ?', m[1]);
+    if (!stu) throw new HttpError(404, 'Aluno não encontrado.');
+    const required = await termsRequired(db);
+    if (!(await hasTerms(db))) return json({ available: false, required: false, version: TERMS_VERSION, accepted: null, history: [] });
+    const rows = await all(db, 'SELECT terms_version, accepted_name, accepted_role, health_status, health_notes, parq_answers, accepted_at FROM terms_acceptances WHERE student_id = ? ORDER BY accepted_at DESC LIMIT 10', m[1]);
+    const out = r => ({ version: r.terms_version, accepted_by: r.accepted_name, role: r.accepted_role, health_status: r.health_status, health_notes: r.health_notes, answers: JSON.parse(r.parq_answers), accepted_at: r.accepted_at });
+    const cur = rows.find(r => r.terms_version === TERMS_VERSION);
+    return json({ available: true, required, version: TERMS_VERSION, minor: ageOn(stu.birth_date, todayStr()) !== null && ageOn(stu.birth_date, todayStr()) < 18, accepted: cur ? out(cur) : null, history: rows.map(out), questions: TERMS_DOC.parq });
+  }
+  if (path === '/api/settings/terms' && method === 'PUT') {
+    await admin('settings_update', ['settings', 'portal_terms_required']);
+    const b = await body();
+    if (typeof b.required !== 'boolean') bad('Informe se o termo é exigido (verdadeiro ou falso).');
+    await db.batch([
+      db.prepare("INSERT INTO settings (key, value) VALUES ('portal_terms_required', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").bind(b.required ? '1' : '0'),
+      audit(db, 'terms_setting_updated', { actor: me.id, target: ['settings', 'portal_terms_required'], detail: { ativo: b.required } })
+    ]);
+    return json({ required: b.required });
+  }
   if ((m = path.match(/^\/api\/students\/([0-9a-f-]{36})\/materials$/)) && method === 'GET') {
     if (!(await first(db, 'SELECT 1 x FROM students WHERE id = ?', m[1]))) throw new HttpError(404, 'Aluno não encontrado.');
     const rows = await all(db, `${STK_MOV_SELECT} WHERE m.student_id = ? ORDER BY m.occurred_at DESC, m.id DESC LIMIT 200`, m[1]);
@@ -10885,6 +11024,11 @@ export default {
     // Portal do Aluno: /aluno sem barra vira /aluno/ (os arquivos do portal são relativos a /aluno/). Sem query: nada de convite em URL.
     if (url.pathname === '/aluno') return new Response(null, { status: 308, headers: { location: '/aluno/', ...SECURITY_HEADERS } });
     if (!url.pathname.startsWith('/api/')) {
+      if (req.method === 'GET' && /^\/[a-z0-9][a-z0-9-]{0,62}\/experimental\/?$/.test(url.pathname) && !RESERVED_SLUGS.has(url.pathname.split('/')[1])) {
+        const page = await env.ASSETS.fetch(new Request(new URL('/experimental', url), { method: 'GET', headers: req.headers }));
+        const h0 = new Headers(page.headers); for (const [k, v] of Object.entries(SECURITY_HEADERS)) h0.set(k, v); h0.set('cache-control', 'no-cache');
+        return new Response(page.body, { status: page.status, statusText: page.statusText, headers: h0 });
+      }
       const res = await env.ASSETS.fetch(req);
       const h = new Headers(res.headers);
       for (const [k, v] of Object.entries(SECURITY_HEADERS)) h.set(k, v);

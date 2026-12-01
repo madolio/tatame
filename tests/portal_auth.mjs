@@ -117,7 +117,7 @@ console.log('-- login --');
 // ================= sessão e isolamento =================
 console.log('-- sessão --');
 { const m = await me(anaCk);
-  ok(m.status === 200 && JSON.stringify(Object.keys(m.body).sort()) === '["account","finance","students"]' && m.body.finance === false && JSON.stringify(Object.keys(m.body.account).sort()) === '["kind","name"]'
+  ok(m.status === 200 && JSON.stringify(Object.keys(m.body).sort()) === '["account","finance","students","terms"]' && m.body.finance === false && JSON.stringify(m.body.terms) === '{"required":false,"pending":0}'   /* 018: só o resumo do termo (exigido? quantos aceites pendentes), nada de dado de saúde */ && JSON.stringify(Object.keys(m.body.account).sort()) === '["kind","name"]'
     && m.body.students.length === 1 && JSON.stringify(Object.keys(m.body.students[0]).sort()) === '["id","name"]' && m.body.students[0].id === ANA, '/api/portal/me: só nome e tipo da conta e id/nome do próprio aluno (projeção fechada)');
   ok(!JSON.stringify(m.body).includes('@'), '/api/portal/me não devolve e-mail'); }
 ok((await me(staffCk)).status === 401, 'cookie da equipe não autentica no portal');

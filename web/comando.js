@@ -84,12 +84,14 @@ ACT['cc-invite'] = () => {
 ACT['cc-open-portal'] = el => { closeSheet(); S.ui.nextTab = 'portal'; location.hash = 'aluno/' + el.dataset.id; };
 
 // ---------- Ficha 360° (aba "Visão 360°") ----------
-const F360 = { sid: null, portal: null, fin: null };
+const F360 = { sid: null, portal: null, fin: null, terms: null };
 // Estados do check-in com as etiquetas do UI Kit (ui-kit.css): pendente / utilizado / revogado / expirado têm as mesmas cores dos convites.
 const CHK = { pending: ['Aguardando', 'pending'], confirmed: ['Confirmado', 'used'], rejected: ['Recusado', 'revoked'], cancelled: ['Cancelado', 'expired'] };
 
 function f360Load(sid) {
-  F360.sid = sid; F360.portal = null; F360.fin = null;
+  F360.sid = sid; F360.portal = null; F360.fin = null; F360.terms = null;
+  // Termo de Responsabilidade e PAR-Q (018): situação do aceite, visível para a equipe toda (o professor precisa saber das restrições de saúde).
+  api('GET', `/api/students/${sid}/terms`).then(d => { if (F360.sid === sid) { F360.terms = { d }; f360Paint('terms'); } }).catch(() => { if (F360.sid === sid) { F360.terms = { err: true }; f360Paint('terms'); } });
   api('GET', `/api/students/${sid}/portal`).then(d => { if (F360.sid === sid) { F360.portal = { d }; f360Paint('portal'); } })
     .catch(e => { if (F360.sid === sid) { F360.portal = { err: e.status === 403 ? 'Sem permissão para ver os vínculos.' : e.status === 501 ? 'Portal não habilitado nesta instalação.' : 'Não foi possível carregar os vínculos.' }; f360Paint('portal'); } });
   if (!isAdmin()) return;
@@ -98,7 +100,19 @@ function f360Load(sid) {
 }
 function f360Paint(which) {
   const el = $('#f360-' + which); if (!el || F360.sid !== route()[1]) return;
-  el.innerHTML = which === 'portal' ? f360PortalHtml() : f360FinHtml();
+  el.innerHTML = which === 'portal' ? f360PortalHtml() : which === 'terms' ? f360TermsHtml() : f360FinHtml();
+}
+function f360TermsHtml() {
+  const t = F360.terms;
+  if (!t) return ccSkel();
+  if (t.err || !t.d.available) return '<p class="muted xs">O termo digital ainda não está disponível nesta academia.</p>';
+  const a = t.d.accepted, when = iso => { const d = new Date(iso); return d.toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' }) + ' às ' + d.toLocaleTimeString('pt-BR', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit' }); };
+  if (!a) return `<p class="muted xs" style="margin:0"><span class="tag warn">Pendente</span> ${t.d.required ? 'O aceite é exigido no primeiro acesso ao Portal.' : 'A academia ainda não exige o aceite no Portal.'}</p>`;
+  const sim = a.answers.filter(Boolean).length;
+  return `<p class="small" style="margin:0"><span class="tag good">${I('check', 12)} Aceito</span> em ${when(a.accepted_at)}</p>
+    <p class="muted xs" style="margin:6px 0 0">Por ${esc(a.accepted_by)} (${a.role === 'responsavel' ? 'responsável legal' : 'o próprio aluno'}) · versão ${esc(a.version)}</p>
+    <p class="small" style="margin:8px 0 0">${a.health_status === 'com_restricao' ? `<span class="tag warn">Com restrição de saúde</span> ${sim} resposta${sim === 1 ? '' : 's'} “Sim”` : '<span class="tag good">Sem restrição declarada</span>'}</p>
+    ${a.health_notes ? `<p class="muted xs" style="margin:6px 0 0">“${esc(a.health_notes)}”</p>` : ''}`;
 }
 function f360PortalHtml() {
   const p = F360.portal;
@@ -160,6 +174,9 @@ function f360Section(s, detail) {
 
     <article class="card"><div class="row between"><h3 style="margin:0">Vínculos familiares</h3><span class="row" style="gap:8px">${isAdmin() ? (window.TatameConvites?.renderStudentActionButton(s) || '') : ''}<button class="link-btn" data-act="detail-tab" data-id="portal">Portal</button></span></div>
       <div id="f360-portal" style="margin-top:8px">${f360PortalHtml()}</div></article>
+
+    <article class="card"><div class="row between"><h3 style="margin:0">Termo e PAR-Q</h3></div>
+      <div id="f360-terms" style="margin-top:8px">${f360TermsHtml()}</div></article>
 
     ${adm ? `<article class="card"><div class="row between"><h3 style="margin:0">Financeiro</h3><button class="link-btn" data-act="detail-tab" data-id="financeiro">Abrir</button></div>
       <div id="f360-fin" style="margin-top:8px">${f360FinHtml()}</div></article>` : ''}

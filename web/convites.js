@@ -208,6 +208,8 @@
         <code>${esc(res.invite_link)}</code>
         <button type="button" class="tk-btn primary sm" id="tk-inv-copy-now">Copiar link</button>
       </div>
+      ${window.TatameWA ? `<a class="tk-btn secondary" id="tk-inv-wa" href="${esc(TatameWA.forInvite(res.invite, res.invite_link))}" target="_blank" rel="noopener noreferrer">${I('send', 15)} Enviar por WhatsApp</a>
+      <p class="tk-sub" style="margin:6px 0 0">Abre o seu WhatsApp com a mensagem pronta. O Tatame não envia nada sozinho.</p>` : ''}
       <div class="tk-modal-foot">
         <button type="button" class="tk-btn secondary" data-inv-close>Fechar</button>
       </div>
@@ -216,6 +218,20 @@
     document.body.appendChild(wrap);
     $('#tk-inv-copy-now', wrap).onclick = () => copyText(res.invite_link);
   }
+
+  // Link público da Aula Experimental (/<slug>/experimental): para a bio do Instagram, status do WhatsApp e o site da academia.
+  // Quem preenche cai em Interessados (CRM) desta academia, com origem "site" e a turma escolhida.
+  const expUrl = () => { const slug = S.academyInfo && S.academyInfo.slug; return slug ? location.origin + '/' + slug + '/experimental' : ''; };
+  const expBox = () => {
+    const u = expUrl(); if (!u) return '';
+    const wa = window.TatameWA ? TatameWA.link('', `Quer conhecer o jiu-jitsu na ${(S.settings && S.settings.academy_name) || 'nossa academia'}? Agende sua aula experimental pelo link:
+${u}`) : '';
+    return `<div class="inv-result-box" id="exp-box" data-exp-url="${esc(u)}">
+      <div class="row between"><b style="font-size:13px">Link da Aula Experimental</b><span class="tk-badge">Público</span></div>
+      <div class="tk-copy-box"><code>${esc(u)}</code><button type="button" class="tk-btn primary sm" data-act="exp-copy">Copiar link</button>${wa ? `<a class="tk-btn secondary sm" href="${esc(wa)}" target="_blank" rel="noopener noreferrer">${I('send', 14)} WhatsApp</a>` : ''}</div>
+      <div class="tk-sub">Divulgue no Instagram (bio), no status do WhatsApp ou no site. Os pedidos chegam em <a href="#acompanhamento">Interessados</a>.</div>
+    </div>`;
+  };
 
   VIEWS.convites = () => {
     if (!isAdmin()) {
@@ -239,6 +255,7 @@
       <div class="tk-copy-box">
         <code>${esc(INV.lastIssued.invite_link)}</code>
         <button type="button" class="tk-btn primary sm" data-act="inv-copy-last">Copiar link</button>
+        ${window.TatameWA ? `<a class="tk-btn secondary sm" data-wa="invite" href="${esc(TatameWA.forInvite(INV.lastIssued.invite, INV.lastIssued.invite_link))}" target="_blank" rel="noopener noreferrer">${I('send', 14)} WhatsApp</a>` : ''}
       </div>
       <div class="tk-sub">Envio externo não simulado: copie o link acima e envie manualmente pelo canal oficial da academia.</div>
     </div>` : '';
@@ -280,6 +297,7 @@
           <div class="tk-kpi accent"><span class="tk-kpi-lbl">Expirados / Revogados</span><span class="tk-kpi-val">${c.expirado + c.revogado}</span></div>
         </div>
         ${!INV.externalConfigured ? `<div class="inv-notice"><div><b>Modo de cópia manual ativo:</b> as credenciais externas (<code>COMM_*</code>) não estão configuradas neste ambiente. Nenhum e-mail ou WhatsApp é simulado; cada emissão gera o link pronto para cópia manual.</div></div>` : ''}
+        ${expBox()}
         ${lastBox}
         ${INV.err ? `<div class="tk-card" style="margin-bottom:12px;border-color:rgba(255,92,108,.4);color:var(--tk-bad)">${esc(INV.err)}</div>` : ''}
         <div class="inv-filters">
@@ -315,6 +333,7 @@
   Object.assign(ACT, {
     'inv-new-entry': () => openInviteModal({ mode: 'entry' }),
     'inv-new-recovery': () => openInviteModal({ mode: 'recovery' }),
+    'exp-copy': () => { const u = expUrl(); if (u) copyText(u); },
     'inv-copy-last': () => { if (INV.lastIssued?.invite_link) copyText(INV.lastIssued.invite_link); },
     'inv-revoke': async el => {
       const id = el.dataset.id;

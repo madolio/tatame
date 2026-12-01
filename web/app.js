@@ -852,6 +852,7 @@ VIEWS.ajustes = () => {
   return {
     html: `<div class="top"><div><h1>Ajustes</h1><div class="sub">${esc(S.me.name)} · ${S.me.role === 'admin' ? 'Administrador' : 'Professor'}</div></div><button class="icon-btn" data-act="logout" aria-label="Sair">${I('logout', 18)}</button></div>
     ${adm ? `<form id="acad" class="card row" novalidate><label class="field grow"><span>Nome da academia</span><input class="input" name="academy_name" maxlength="80" value="${esc(S.settings.academy_name || '')}"></label><button class="btn" style="align-self:flex-end">Salvar</button></form>
+    ${adm ? `<label class="card row" id="terms-toggle">${I('check', 20)}<span class="grow"><b>Termo de Responsabilidade e PAR-Q no Portal</b><span class="muted xs" style="display:block">Exigir o aceite no primeiro acesso (aluno ou responsável). Fica registrado na ficha do aluno.</span></span><input type="checkbox" id="terms-required" ${S.settings.portal_terms_required === '1' ? 'checked' : ''} aria-label="Exigir o termo no Portal"></label>` : ''}
     <a class="card row stk-entry ig-entry" href="#inteligencia">${I('list', 20)}<span class="grow"><b>Dashboard gerencial e inteligência</b><span class="muted xs" style="display:block">Indicadores executivos, retenção, frequência, turmas, funil comercial, eventos e relatórios CSV</span></span>${I('right', 16)}</a>` : ''}
     ${adm ? `<a class="card row fin-entry" href="#financeiro">${I('money', 20)}<span class="grow"><b>Financeiro</b><span class="muted xs" style="display:block">Planos, mensalidades, pagamentos, inadimplência, despesas e fluxo de caixa</span></span>${I('right', 18)}</a>` : ''}
     <a class="card row stk-entry tm-entry" href="#turmas">${I('users', 20)}<span class="grow"><b>Turmas e matrículas</b><span class="muted xs" style="display:block">Capacidade máxima, vagas disponíveis, alunos matriculados e lista de espera</span></span>${I('right', 16)}</a>
@@ -884,6 +885,7 @@ VIEWS.ajustes = () => {
     <div class="row" style="flex-wrap:wrap">${adm ? `<a class="btn ghost grow" href="/api/export/alunos.csv" download>${I('download', 16)} Exportar alunos (CSV)</a>` : ''}<button class="btn ghost grow" data-act="logout">${I('logout', 16)} Sair</button></div>`,
     after() {
       if (adm) {
+        const tt = $('#terms-required'); if (tt) tt.onchange = async () => { const on = tt.checked; try { await api('PUT', '/api/settings/terms', { required: on }); S.settings.portal_terms_required = on ? '1' : '0'; toast(on ? 'Termo exigido no primeiro acesso ao Portal.' : 'Termo não é mais exigido no Portal.', 'success'); } catch (e) { tt.checked = !on; toast(e.message, 'error'); } };
         $('#acad').onsubmit = async e => { e.preventDefault(); const r = await busy(e.target.querySelector('button'), () => api('PUT', '/api/settings', formObj(e.target)), 'Nome salvo.'); if (r) { await refresh(); render(); } };
         $('#rules').onsubmit = async e => {
           e.preventDefault();

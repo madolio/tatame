@@ -80,8 +80,8 @@ function loadSW(source, scope) {
 }
 
 const SW = [
-  { name: 'equipe', file: 'sw.js', scope: '/', offline: '/offline.html', marker: 'Sem conexão', nav: '/agenda', expectVersion: 'tatame-pwa-36' },
-  { name: 'Portal', file: 'aluno/sw.js', scope: '/aluno/', offline: '/aluno/offline.html', marker: 'sem conexão', nav: '/aluno/agenda', expectVersion: 'tatame-aluno-13' }
+  { name: 'equipe', file: 'sw.js', scope: '/', offline: '/offline.html', marker: 'Sem conexão', nav: '/agenda', expectVersion: 'tatame-pwa-37' },
+  { name: 'Portal', file: 'aluno/sw.js', scope: '/aluno/', offline: '/aluno/offline.html', marker: 'sem conexão', nav: '/aluno/agenda', expectVersion: 'tatame-aluno-14' }
 ];
 
 await step('o servidor de teste reproduz o Pages: 308 em .html, 200 no endereço sem extensão', async () => {
