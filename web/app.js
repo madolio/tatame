@@ -146,8 +146,8 @@ async function refresh() {
 // =====================================================================
 const TABS_MAIN = [['painel', 'Painel', 'home', false], ['alunos', 'Alunos', 'users', false], ['checkin', 'Check-in', 'check', false], ['aulas', 'Agenda', 'calendar', false], ['diario', 'Diário', 'edit', false], ['tecnicas', 'Técnicas', 'book', true]];
 // Gestão (só no desktop; no celular entram pelo "Mais"). Financeiro e Inteligência são exclusivos do administrador (data-admin: o shell é desenhado antes de o perfil ser conhecido).
-const TABS_MGMT = [['diario-prof', 'Diário e radar', 'edit', true], ['estoque', 'Estoque', 'box', true], ['graduacao', 'Graduação', 'medal', true], ['comunicacao', 'Comunicação', 'send', true], ['financeiro', 'Financeiro', 'money', true, true], ['inteligencia', 'Inteligência', 'list', true, true], ['convites', 'Convites', 'users', true, true], ['assinatura', 'Assinatura', 'card', true, true], ['ajustes', 'Ajustes', 'gear', true]];
-const MORE_ROUTES = ['diario-prof', 'tecnicas', 'estoque', 'produto', 'graduacao', 'grad-sistema', 'comunicacao', 'comunicado', 'financeiro', 'inteligencia', 'convites', 'assinatura', 'ajustes'];
+const TABS_MGMT = [['diario-prof', 'Diário e radar', 'edit', true], ['estoque', 'Estoque', 'box', true], ['graduacao', 'Graduação', 'medal', true], ['comunicacao', 'Comunicação', 'send', true], ['financeiro', 'Financeiro', 'money', true, true], ['inteligencia', 'Inteligência', 'list', true, true], ['convites', 'Convites', 'users', true, true], ['assinatura', 'Assinatura', 'card', true, true], ['personalizacao', 'Personalização', 'gear', true], ['ajustes', 'Ajustes', 'gear', true]];
+const MORE_ROUTES = ['diario-prof', 'tecnicas', 'estoque', 'produto', 'graduacao', 'grad-sistema', 'comunicacao', 'comunicado', 'financeiro', 'inteligencia', 'convites', 'assinatura', 'personalizacao', 'ajustes'];
 const route = () => (location.hash.replace('#', '') || 'painel').split('/');
 // Alunos tem subabas (CRM, decisão D2 em docs/crm.md), cada uma com o próprio endereço: #alunos, #interessados e #acompanhamento.
 // A barra inferior do celular tem 6 itens (Painel, Alunos, Check-in, Agenda, Diário e Mais); o resto entra pelo "Mais".
@@ -207,6 +207,7 @@ function openMoreMenu() {
     ${isAdmin() ? item('#inteligencia', 'list', 'Dashboard gerencial', 'Indicadores executivos, retenção e relatórios', r === 'inteligencia') : ''}
     ${isAdmin() ? item('#convites', 'users', 'Gestão de convites', 'Convites de entrada e recuperação de senha (72h)', r === 'convites') : ''}
     ${isAdmin() ? item('#assinatura', 'card', 'Plano e Assinatura', 'Teste grátis, planos Tatame e status da assinatura', r === 'assinatura') : ''}
+    ${item('#personalizacao', 'gear', 'Personalização', 'Logo da academia, ícone, cor e visibilidade do Portal', r === 'personalizacao')}
     ${item('#ajustes', 'gear', 'Ajustes', 'Critérios, equipe, conta e exportação', r === 'ajustes')}
     <button type="button" class="more-item danger" data-act="logout"><span class="more-ic">${I('logout', 19)}</span><span class="grow"><b>Sair</b><small>Encerrar sessão neste aparelho</small></span></button>
   </div>`);
