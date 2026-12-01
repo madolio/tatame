@@ -413,6 +413,10 @@ const T = [
   ['POST', '/api/public/academies/register', { academy_name: 'A' }, [400, 400, 400]],
   ['GET', '/api/admin/subscription', null, [401, 403, 'ok']],
   ['POST', '/api/admin/subscription/checkout', { plan_code: 'pro', billing_cycle: 'monthly' }, [401, 403, 'ok']],
+  ['GET', '/api/admin/onboarding', null, [401, 403, 'ok']],
+  ['POST', '/api/admin/onboarding/trial-copied', {}, [401, 403, 'ok']],
+  ['POST', '/api/admin/onboarding/dismiss', {}, [401, 403, 'ok']],
+  ['GET', '/api/superadmin/overview', null, [401, 403, 403]],
   ['GET', '/api/fin/nada', null, [401, 403, 404]],
   ['GET', '/api/nao-existe', null, [401, 404, 404]]
 ];

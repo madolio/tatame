@@ -26,9 +26,10 @@ const WEB = path.join(ROOT, 'web'), PORT = Number(process.argv.slice(2).find(a =
 const DB = makeD1(); DB.load(path.join(ROOT, 'db/schema.sql')); DB.load(path.join(ROOT, 'db/seed_tecnicas.sql'));
 const SETUP = generateCode(); DB.raw.exec(buildSetupSql(SETUP));
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json', '.json': 'application/json', '.woff2': 'font/woff2' };
-const env = { DB, ASSETS: { fetch: async req => {
+const env = { DB, TATAME_DEMO: '1', SUPERADMIN_EMAILS: 'superadmin@tatame.demo', ASSETS: { fetch: async req => {
   let p = decodeURIComponent(new URL(req.url).pathname); if (p.endsWith('/')) p += 'index.html';
   let f = path.normalize(path.join(WEB, p)); if (!f.startsWith(WEB)) return new Response('nf', { status: 404 });
+  if (fs.existsSync(f) && fs.statSync(f).isDirectory()) f = path.join(f, 'index.html');
   if (!fs.existsSync(f) || !fs.statSync(f).isFile() || f.endsWith('_worker.js')) f = path.join(WEB, 'index.html');
   return new Response(fs.readFileSync(f), { headers: { 'content-type': TYPES[path.extname(f)] || 'application/octet-stream', 'cache-control': 'no-cache' } });
 } } };
@@ -48,6 +49,7 @@ let ridN = 0; const RID = () => `demo-${Date.now()}-${++ridN}`;
 const LOGINS = {
   admin: { email: 'admin@tatame.local', password: 'Demo-Admin-2026', name: 'Mestre Ricardo Alves' },
   professor: { email: 'professor@tatame.local', password: 'Demo-Prof-2026', name: 'Prof. Marina Costa' },
+  superadmin: { email: 'superadmin@tatame.demo', password: 'Demo-SuperAdmin-2026', name: 'Dono Tatame SaaS' },
   aluno: { email: 'aluno@tatame.local', password: 'Demo-Aluno-2026' },
   familia: { email: 'familia@tatame.local', password: 'Demo-Familia-2026', name: 'Carla Lima' }
 };
@@ -288,6 +290,19 @@ await api('POST', '/api/events', { name: 'Seminário de Guarda com Prof. Diego',
 for (const [name, source, ph] of [['Marcos Tavares', 'instagram', '(11) 98811-2233'], ['Fernanda Leal', 'indicacao', '(11) 97722-3344'], ['Ricardo Brandão', 'site', '(11) 96633-4455'], ['Clara Antunes', 'passou_na_porta', '(11) 95544-5566']])
   await api('POST', '/api/crm/leads', { name, source, phone: ph }).catch(e => console.warn('interessado não criado:', e.message));
 
+// ---------- Super-Admin + academias fictícias extras para gestão SaaS ----------
+await api('POST', '/api/staff', { name: LOGINS.superadmin.name, email: LOGINS.superadmin.email, password: LOGINS.superadmin.password, role: 'admin', belt: 'preta' });
+const extraAcads = [
+  ['Alliance Zona Sul', 'alliance-zona-sul', 'Jiu-Jitsu', 'pro', 'active', 'monthly', null],
+  ['Dojo Dragão Branco', 'dojo-dragao-branco', 'Judô', 'essencial', 'trialing', 'monthly', new Date(Date.now() + 5 * 864e5).toISOString()],
+  ['CT Nova Guarda', 'ct-nova-guarda', 'Jiu-Jitsu & No-Gi', 'master', 'trialing', 'monthly', new Date(Date.now() - 2 * 864e5).toISOString()]
+];
+for (const [n, sl, mod, pl, stSub, cyc, trEnd] of extraAcads) {
+  const aid = `demo-acad-${sl}`;
+  run(`INSERT OR IGNORE INTO academies (id, name, slug, primary_modality, plan_code, subscription_status, billing_cycle, trial_ends_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, aid, n, sl, mod, pl, stSub, cyc, trEnd);
+}
+
 // ---------- conferência ----------
 const st = await api('GET', '/api/state'), K = st.dashboard.kpis, ov = await fin('GET', '/overview'), stk = await api('GET', '/api/stock/overview'), inv = await api('GET', '/api/admin/invites');
 const ck = await api('GET', '/api/checkin/requests?date=' + today), brl = c => 'R$ ' + (c / 100).toFixed(2).replace('.', ',');
@@ -313,6 +328,9 @@ if (CHECK) {
     const r = await W.fetch(new Request(HOST + (k === 'aluno' || k === 'familia' ? '/api/portal/login' : '/api/login'), { method: 'POST', headers: { 'content-type': 'application/json', 'x-tatame': '1' }, body: JSON.stringify({ email: l.email, password: l.password }) }), env);
     ok(r.status === 200, `login de teste: ${k}`);
   }
+  const saLogin = await call('', 'POST', '/api/login', { email: LOGINS.superadmin.email, password: LOGINS.superadmin.password });
+  const saOv = (await call(saLogin.cookie, 'GET', '/api/superadmin/overview')).j;
+  ok(saOv.kpis.total_academies >= 4 && saOv.kpis.mrr_cents > 0, 'painel Super-Admin com múltiplas academias e MRR');
   process.exit(fails.length ? 1 : 0);
 }
 
@@ -332,6 +350,9 @@ Tatame DEMO rodando em ${HOST}  (banco em memória; nada é enviado a produção
   Painel da equipe ... ${HOST}/
     Admin:      ${LOGINS.admin.email}       senha: ${LOGINS.admin.password}
     Professor:  ${LOGINS.professor.email}   senha: ${LOGINS.professor.password}
+  Super-Admin ........ ${HOST}/superadmin
+    Dono SaaS:  ${LOGINS.superadmin.email}  senha: ${LOGINS.superadmin.password}
+  Landing & Legais ... ${HOST}/site  |  /privacidade  |  /termos  |  /suporte
   Portal ............. ${HOST}/aluno/
     Aluno:      ${LOGINS.aluno.email}       senha: ${LOGINS.aluno.password}   (Ana Souza)
     Família:    ${LOGINS.familia.email}     senha: ${LOGINS.familia.password}   (Teo e Luísa Lima)
