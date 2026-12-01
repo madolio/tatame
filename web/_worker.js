@@ -11120,7 +11120,9 @@ async function route(req, env, url, ctx) {
     if (path === '/api/superadmin/overview' && method === 'GET') {
       const rows = await all(rawDb, `SELECT a.id, a.name, a.slug, a.primary_modality, a.plan_code, a.subscription_status,
           a.billing_cycle, a.trial_ends_at, a.created_at, a.updated_at,
-          (SELECT COUNT(*) FROM students s WHERE s.academy_id = a.id AND s.status = 'active') active_students,
+          (SELECT COUNT(*) FROM students s WHERE s.academy_id = a.id AND s.status = 'ativo') active_students,
+          (SELECT COUNT(*) FROM staff st WHERE st.academy_id = a.id AND st.active = 1) active_staff,
+          (SELECT COUNT(*) FROM classes cl WHERE cl.academy_id = a.id AND cl.active = 1) active_classes,
           (SELECT MAX(l.at) FROM audit_log l WHERE l.academy_id = a.id) last_activity
         FROM academies a ORDER BY a.created_at DESC`);
       const nowMs = Date.now();
@@ -11152,6 +11154,8 @@ async function route(req, env, url, ctx) {
           days_remaining: m.trial_days_left,
           trial_expired: m.trial_expired,
           active_students: r.active_students || 0,
+          active_staff: r.active_staff || 0,
+          active_classes: r.active_classes || 0,
           created_at: r.created_at,
           last_activity: r.last_activity || r.updated_at || r.created_at
         };
@@ -11165,7 +11169,33 @@ async function route(req, env, url, ctx) {
           canceled,
           mrr_cents: mrrCents
         },
+        plans: SAAS_PLANS.map(p => ({ code: p.code, name: p.name, price_monthly_cents: p.price_monthly_cents })),
         academies
+      });
+    }
+
+    const mDet = path.match(/^\/api\/superadmin\/academies\/([^/]+)$/);
+    if (mDet && method === 'GET') {
+      const targetId = mDet[1];
+      const acad = await first(rawDb, 'SELECT * FROM academies WHERE id = ?', targetId);
+      if (!acad) throw new HttpError(404, 'Academia não encontrada.');
+      const [staffRows, auditRows, stuCount, clsCount] = await Promise.all([
+        all(rawDb, 'SELECT id, name, email, role, active FROM staff WHERE academy_id = ? ORDER BY role, name LIMIT 30', targetId),
+        all(rawDb, 'SELECT id, event, at, detail FROM audit_log WHERE academy_id = ? ORDER BY at DESC LIMIT 15', targetId),
+        first(rawDb, "SELECT COUNT(*) c FROM students WHERE academy_id = ? AND status = 'ativo'", targetId),
+        first(rawDb, 'SELECT COUNT(*) c FROM classes WHERE academy_id = ? AND active = 1', targetId)
+      ]);
+      const m = academyTrialMetrics(acad);
+      const plan = SAAS_PLANS.find(p => p.code === acad.plan_code) || SAAS_PLANS[1];
+      return json({
+        academy: {
+          ...m,
+          plan_name: plan.name,
+          active_students: stuCount?.c || 0,
+          active_classes: clsCount?.c || 0
+        },
+        staff: staffRows,
+        recent_audit: auditRows
       });
     }
 
