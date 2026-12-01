@@ -11149,7 +11149,7 @@ async function route(req, env, url, ctx) {
 
   // ---------- Personalização do App (Professor e Admin: ícone, cores da academia, visibilidade do Portal e notas privadas) ----------
   const STAFF_ICONS = ['kimono', 'belt', 'medal', 'shield', 'fire', 'star', 'trophy', 'fist'];
-  const DEFAULT_THEME = { accent_color: '#ef4444' };
+  const DEFAULT_THEME = { accent_color: '#ef4444', logo_url: '' };
   const DEFAULT_VIS = { show_attendance: true, show_progress: true, show_journal: true, show_events: true, show_notices: true };
 
   if (path === '/api/customization' && method === 'GET') {
@@ -11178,6 +11178,14 @@ async function route(req, env, url, ctx) {
         const col = String(b.theme.accent_color).trim();
         if (!/^#[0-9a-fA-F]{6}$/.test(col)) bad('Cor inválida. Use formato hexadecimal #RRGGBB.');
         theme.accent_color = col;
+      }
+      if (b.theme.logo_url !== undefined) {
+        const logo = String(b.theme.logo_url || '').trim();
+        if (logo && !/^data:image\/(png|jpeg|jpg|webp|svg\+xml);base64,/.test(logo) && !/^https:\/\//.test(logo)) {
+          bad('Logo inválida. Envie uma imagem PNG, JPG, WebP ou URL HTTPS.');
+        }
+        if (logo.length > 350000) bad('Logo muito grande. Use uma imagem menor que 250 KB.');
+        theme.logo_url = logo;
       }
       await setAcadSetting('academy_theme', JSON.stringify(theme));
     }
