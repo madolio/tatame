@@ -959,7 +959,10 @@ const AUDIT_EVENTS = {
   invite_recovery_consumed: { target: [null, 'staff'], outcomes: ['ok'], anon: true, detail: { convite: AUD_ID, perfil: AUD_ONE('admin', 'professor', 'student', 'guardian') } },
   // ----- SaaS Multi-Academia e Assinatura (migração 017). Sem dados pessoais: só plano, ciclo, dias de teste e modo do gateway. -----
   academy_registered: { target: ['staff'], outcomes: ['ok'], detail: { plano: AUD_ONE(...SAAS_PLAN_CODES), dias_teste: AUD_INT(1, 30) } },
-  subscription_checkout_intent: { target: [null], outcomes: ['ok'], detail: { plano: AUD_ONE(...SAAS_PLAN_CODES), ciclo: AUD_ONE(...SAAS_BILLING_CYCLES), modo: AUD_ONE('demo', 'live') } }
+  subscription_checkout_intent: { target: [null], outcomes: ['ok'], detail: { plano: AUD_ONE(...SAAS_PLAN_CODES), ciclo: AUD_ONE(...SAAS_BILLING_CYCLES), modo: AUD_ONE('demo', 'live') } },
+  superadmin_extend_trial: { target: [null], outcomes: ['ok'], detail: { dias: AUD_INT(1, 90) } },
+  superadmin_activate: { target: [null], outcomes: ['ok'], detail: { plano: AUD_ONE(...SAAS_PLAN_CODES) } },
+  superadmin_suspend: { target: [null], outcomes: ['ok'], detail: {} }
 };
 // Valores da linha, já conferidos. target = [tipo, id] ou null. targetSql: id do alvo calculado no banco (técnica recém-criada).
 function auditValues(event, { actor = null, target = null, outcome = 'ok', detail = null } = {}, targetSql = false) {
@@ -10670,6 +10673,177 @@ async function route(req, env, url, ctx) {
       },
       subscription: sub
     });
+  }
+
+  // ---------- Onboarding de 5 minutos (Admin da academia) ----------
+  const getAcadSetting = async (key) => {
+    if (hasAcad) {
+      const r = await first(rawDb, 'SELECT value FROM academy_settings WHERE academy_id = ? AND key = ?', academyId, key);
+      return r ? r.value : null;
+    }
+    const r = await first(rawDb, 'SELECT value FROM settings WHERE key = ?', key);
+    return r ? r.value : null;
+  };
+  const setAcadSetting = async (key, val) => {
+    const nowIso = new Date().toISOString();
+    if (hasAcad) {
+      await rawDb.prepare(`INSERT INTO academy_settings (academy_id, key, value, updated_at) VALUES (?, ?, ?, ?)
+        ON CONFLICT(academy_id, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`).bind(academyId, key, String(val), nowIso).run();
+    } else {
+      await rawDb.prepare(`INSERT INTO settings (key, value) VALUES (?, ?)
+        ON CONFLICT(key) DO UPDATE SET value = excluded.value`).bind(key, String(val)).run();
+    }
+  };
+
+  if (path === '/api/admin/onboarding' && method === 'GET') {
+    await admin('onboarding_view');
+    const dismissed = (await getAcadSetting('onboarding_dismissed')) === '1';
+    const trialCopied = (await getAcadSetting('onboarding_trial_copied')) === '1';
+    const acad = hasAcad ? await first(rawDb, 'SELECT name, slug, primary_modality FROM academies WHERE id = ?', academyId) : null;
+    const acadName = acad ? acad.name : (await getAcadSetting('academy_name')) || '';
+    const academyDone = Boolean(acadName && acadName.trim().length >= 2);
+    const classCnt = (await first(db, 'SELECT COUNT(*) c FROM classes'))?.c || 0;
+    const studentCnt = (await first(db, 'SELECT COUNT(*) c FROM students'))?.c || 0;
+    let inviteCnt = 0;
+    if (await hasAccessInvites(db)) inviteCnt = (await first(db, 'SELECT COUNT(*) c FROM access_invites'))?.c || 0;
+    let leadCnt = 0;
+    try { leadCnt = (await first(db, 'SELECT COUNT(*) c FROM crm_leads'))?.c || 0; } catch {}
+    const steps = [
+      { key: 'academy', done: academyDone, title: 'Configurar dados da academia', desc: 'Nome e modalidade principal da equipe.', href: '#config' },
+      { key: 'class', done: classCnt > 0, title: 'Criar a 1ª turma', desc: 'Defina dias e horários de treino.', href: '#turmas' },
+      { key: 'student', done: studentCnt > 0, title: 'Cadastrar o 1º aluno', desc: 'Adicione o primeiro aluno à sua base.', href: '#alunos' },
+      { key: 'invite', done: trialCopied || inviteCnt > 0 || leadCnt > 0, title: 'Enviar o 1º convite ou copiar link da Aula Experimental', desc: 'Convide um aluno/equipe ou divulgue sua página.', href: '#convites' }
+    ];
+    const doneCount = steps.filter(s => s.done).length;
+    const completed = doneCount === steps.length;
+    return json({
+      dismissed,
+      completed,
+      show: !dismissed && !completed,
+      done_count: doneCount,
+      total_count: steps.length,
+      academy_slug: acad?.slug || 'academia',
+      trial_url: `/site?academia=${encodeURIComponent(acad?.slug || 'academia')}#comecar`,
+      steps
+    });
+  }
+
+  if (path === '/api/admin/onboarding/dismiss' && method === 'POST') {
+    await admin('onboarding_dismiss');
+    await setAcadSetting('onboarding_dismissed', '1');
+    return json({ ok: true, dismissed: true });
+  }
+
+  if (path === '/api/admin/onboarding/trial-copied' && method === 'POST') {
+    await admin('onboarding_trial_copied');
+    await setAcadSetting('onboarding_trial_copied', '1');
+    return json({ ok: true });
+  }
+
+  // ---------- Painel Super-Admin (exclusivo ao dono do SaaS via SUPERADMIN_EMAILS) ----------
+  const isSuperAdmin = () => {
+    if (!me || !me.email) return false;
+    const email = String(me.email).trim().toLowerCase();
+    const rawList = String(env?.SUPERADMIN_EMAILS || '').trim();
+    if (rawList) {
+      const allowed = rawList.split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
+      return allowed.includes(email);
+    }
+    const isLocalDemo = env?.TATAME_DEMO === '1' || url.hostname === 'localhost' || url.hostname === '127.0.0.1';
+    return isLocalDemo && email === 'superadmin@tatame.demo';
+  };
+
+  if (path.startsWith('/api/superadmin/')) {
+    if (!isSuperAdmin()) throw new HttpError(403, 'Acesso restrito ao Super-Admin da plataforma.');
+    if (!hasAcad) throw new HttpError(501, 'Módulo multi-academia ainda não disponível neste banco.');
+
+    if (path === '/api/superadmin/overview' && method === 'GET') {
+      const rows = await all(rawDb, `SELECT a.id, a.name, a.slug, a.primary_modality, a.plan_code, a.subscription_status,
+          a.billing_cycle, a.trial_ends_at, a.created_at, a.updated_at,
+          (SELECT COUNT(*) FROM students s WHERE s.academy_id = a.id AND s.status = 'active') active_students,
+          (SELECT MAX(l.at) FROM audit_log l WHERE l.academy_id = a.id) last_activity
+        FROM academies a ORDER BY a.created_at DESC`);
+      const nowMs = Date.now();
+      let trialing = 0, active = 0, expired = 0, canceled = 0, mrrCents = 0;
+      const academies = rows.map(r => {
+        const m = academyTrialMetrics(r, nowMs);
+        const plan = SAAS_PLANS.find(p => p.code === r.plan_code) || SAAS_PLANS[1];
+        const isExp = (r.subscription_status === 'trialing' && m.trial_expired) || r.subscription_status === 'past_due';
+        if (r.subscription_status === 'active') {
+          active++;
+          mrrCents += r.billing_cycle === 'yearly' ? plan.price_yearly_monthly_cents : plan.price_monthly_cents;
+        } else if (isExp) {
+          expired++;
+        } else if (r.subscription_status === 'trialing') {
+          trialing++;
+        } else {
+          canceled++;
+        }
+        return {
+          id: r.id,
+          name: r.name,
+          slug: r.slug,
+          primary_modality: r.primary_modality,
+          plan_code: r.plan_code,
+          plan_name: plan.name,
+          subscription_status: isExp && r.subscription_status === 'trialing' ? 'expired' : r.subscription_status,
+          billing_cycle: r.billing_cycle,
+          trial_ends_at: r.trial_ends_at,
+          days_remaining: m.trial_days_left,
+          trial_expired: m.trial_expired,
+          active_students: r.active_students || 0,
+          created_at: r.created_at,
+          last_activity: r.last_activity || r.updated_at || r.created_at
+        };
+      });
+      return json({
+        kpis: {
+          total_academies: academies.length,
+          trialing,
+          active,
+          expired,
+          canceled,
+          mrr_cents: mrrCents
+        },
+        academies
+      });
+    }
+
+    const mAct = path.match(/^\/api\/superadmin\/academies\/([^/]+)\/action$/);
+    if (mAct && method === 'POST') {
+      const targetId = mAct[1];
+      const target = await first(rawDb, 'SELECT * FROM academies WHERE id = ?', targetId);
+      if (!target) throw new HttpError(404, 'Academia não encontrada.');
+      const b = await body();
+      const action = oneOf(b.action, ['extend_trial', 'activate', 'suspend'], 'Ação', null);
+      if (!action) bad('Ação inválida. Use extend_trial, activate ou suspend.');
+      const nowMs = Date.now();
+      const nowIso = new Date(nowMs).toISOString();
+      const scopedTarget = tenantDb(rawDb, targetId);
+
+      if (action === 'extend_trial') {
+        const baseMs = Math.max(nowMs, target.trial_ends_at ? Date.parse(target.trial_ends_at) || nowMs : nowMs);
+        const nextEnd = new Date(baseMs + 7 * 864e5).toISOString();
+        await rawDb.batch([
+          rawDb.prepare(`UPDATE academies SET subscription_status = 'trialing', trial_ends_at = ?, updated_at = ? WHERE id = ?`).bind(nextEnd, nowIso, targetId),
+          audit(scopedTarget, 'superadmin_extend_trial', { actor: me.id, detail: { dias: 7 } })._rawStmt
+        ]);
+      } else if (action === 'activate') {
+        const nextPlan = oneOf(b.plan_code, SAAS_PLAN_CODES, 'Plano', target.plan_code);
+        await rawDb.batch([
+          rawDb.prepare(`UPDATE academies SET subscription_status = 'active', plan_code = ?, updated_at = ? WHERE id = ?`).bind(nextPlan, nowIso, targetId),
+          audit(scopedTarget, 'superadmin_activate', { actor: me.id, detail: { plano: nextPlan } })._rawStmt
+        ]);
+      } else if (action === 'suspend') {
+        await rawDb.batch([
+          rawDb.prepare(`UPDATE academies SET subscription_status = 'canceled', updated_at = ? WHERE id = ?`).bind(nowIso, targetId),
+          audit(scopedTarget, 'superadmin_suspend', { actor: me.id, detail: {} })._rawStmt
+        ]);
+      }
+      const updated = await first(rawDb, 'SELECT id, name, slug, plan_code, subscription_status, billing_cycle, trial_ends_at, updated_at FROM academies WHERE id = ?', targetId);
+      return json({ ok: true, action, academy: updated });
+    }
+    throw new HttpError(404, 'Rota Super-Admin não encontrada.');
   }
 
   // ---------- Gestão de Convites e Recuperação de Acesso (migração 016 — exclusivo Admin) ----------

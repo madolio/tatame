@@ -20,6 +20,7 @@ function exPanel() {
   const K = S.dashboard.kpis, base = K.attendance_last_week_same_period;
   const dWeek = base ? Math.round((K.attendance_this_week - base) / base * 100) : null;
   return `<section class="ex" aria-label="Indicadores do negócio">
+    <div id="ex-onboarding"></div>
     <div class="ex-kpis">
       <a class="ex-kpi" href="#financeiro" data-k="receita" aria-label="Receita do mês: abrir o Financeiro">
         <div class="ex-k">${I('money', 15)} Receita do mês</div><div id="ex-receita">${exSkel(58)}</div></a>
@@ -79,6 +80,48 @@ async function exLoad() {
   put('risco', ...(K.at_risk ? ['warn', `<b>${exPl(K.at_risk, 'aluno', 'alunos')}</b> em risco de evasão (sem treinar há ${crmRiskDays()}+ dias)`, '#acompanhamento'] : ['ok', 'Nenhum aluno em risco de evasão', '#acompanhamento']));
   put('graduacao', ...(K.ready ? ['info', `<b>${exPl(K.ready, 'aluno apto', 'alunos aptos')}</b> à graduação`, '#graduacao'] : ['ok', 'Nenhum aluno apto à graduação agora', '#graduacao']));
   paint();
+
+  // Checklist de Onboarding de 5 minutos (desaparece quando os 4 itens são concluídos ou dispensado).
+  const paintOnboarding = d => {
+    const host = $('#ex-onboarding');
+    if (!host) return;
+    if (!d || !d.show) { host.innerHTML = ''; return; }
+    const pct = exPct(d.done_count, d.total_count);
+    host.innerHTML = `<section class="ex-ob" aria-label="Primeiros passos da academia">
+      <div class="ex-ob-head">
+        <div>
+          <span class="ex-ob-kicker">Primeiros passos · ${d.done_count} de ${d.total_count} concluídos</span>
+          <h2>Configure sua academia em 5 minutos</h2>
+        </div>
+        <button type="button" class="btn ghost sm" id="ex-ob-dismiss">Dispensar</button>
+      </div>
+      <div class="ex-ob-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><i style="width:${pct}%"></i></div>
+      <ul class="ex-ob-list">${d.steps.map(s => `<li class="ex-ob-item ${s.done ? 'done' : ''}" data-step="${s.key}">
+        <a class="ex-ob-link" href="${s.href}">
+          <span class="ex-ob-chk" aria-hidden="true">${s.done ? I('check', 13) : ''}</span>
+          <span class="ex-ob-txt"><b>${esc(s.title)}</b><small>${esc(s.desc)}</small></span>
+          ${s.done ? '<span class="ex-ob-tag">Concluído</span>' : I('right', 14)}
+        </a>
+        ${s.key === 'invite' && !s.done ? `<button type="button" class="btn ghost sm ex-ob-copy" id="ex-ob-copy">Copiar link da Aula Experimental</button>` : ''}
+      </li>`).join('')}</ul>
+    </section>`;
+    const btnDis = $('#ex-ob-dismiss');
+    if (btnDis) btnDis.onclick = async () => {
+      btnDis.disabled = true;
+      await api('POST', '/api/admin/onboarding/dismiss', {}).catch(() => {});
+      host.innerHTML = '';
+    };
+    const btnCopy = $('#ex-ob-copy');
+    if (btnCopy) btnCopy.onclick = async () => {
+      const fullUrl = location.origin + (d.trial_url || '/site');
+      try { if (navigator.clipboard) await navigator.clipboard.writeText(fullUrl); } catch {}
+      await api('POST', '/api/admin/onboarding/trial-copied', {}).catch(() => {});
+      const fresh = await soft('/api/admin/onboarding');
+      if (!stale() && fresh.d) paintOnboarding(fresh.d);
+      if (typeof toast === 'function') toast('Link da Aula Experimental copiado!');
+    };
+  };
+  soft('/api/admin/onboarding').then(ob => { if (!stale() && ob.d) paintOnboarding(ob.d); });
 
   soft('/api/checkin/requests?date=' + S.today).then(ck => {
     if (!stale()) { const pend = ck.d ? ck.d.items.filter(r => r.status === 'pending').length : null;
