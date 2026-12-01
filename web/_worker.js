@@ -1412,6 +1412,52 @@ async function portalRoute(req, rawDb, path, method, body, ctx, scopedTables = n
     throw new HttpError(405, 'Método não permitido.');
   }
 
+  // ----- Perfil e personalização do aluno no Portal (nome + foto + tema/visibilidade da academia; NUNCA expõe notas internas) -----
+  if ((m = path.match(/^\/api\/portal\/students\/([^/]+)\/profile$/)) && (method === 'GET' || method === 'PUT')) {
+    const sid = me.students.some(s => s.id === m[1]) ? m[1] : null;
+    if (!sid) throw new HttpError(404, 'Aluno não encontrado.');
+    const acadId = me.academy_id || DEFAULT_ACADEMY_ID;
+    const hasAcadP = Boolean(scopedTables);
+    const getPSet = async k => {
+      const r = hasAcadP
+        ? await first(rawDb, 'SELECT value FROM academy_settings WHERE academy_id = ? AND key = ?', acadId, k)
+        : await first(rawDb, 'SELECT value FROM settings WHERE key = ?', k);
+      return r ? r.value : null;
+    };
+    const setPSet = async (k, v) => {
+      const nowIso = new Date().toISOString();
+      if (hasAcadP) {
+        await rawDb.prepare(`INSERT INTO academy_settings (academy_id, key, value, updated_at) VALUES (?, ?, ?, ?)
+          ON CONFLICT(academy_id, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`).bind(acadId, k, v, nowIso).run();
+      } else {
+        await rawDb.prepare(`INSERT INTO settings (key, value) VALUES (?, ?)
+          ON CONFLICT(key) DO UPDATE SET value = excluded.value`).bind(k, v).run();
+      }
+    };
+    const defaultVis = { show_attendance: true, show_progress: true, show_journal: true, show_events: true, show_notices: true };
+    const defaultTheme = { accent_color: '#ef4444' };
+    if (method === 'PUT') {
+      const b = await body();
+      if (b.name !== undefined) {
+        const nextName = str(b.name, { min: 2, max: 80, field: 'Nome', required: true });
+        await db.prepare('UPDATE students SET name = ? WHERE id = ?').bind(nextName, sid).run();
+      }
+      if (b.avatar_url !== undefined) {
+        const av = b.avatar_url === null || b.avatar_url === '' ? '' : String(b.avatar_url).trim();
+        if (av && (!/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(av) || av.length > 120000)) {
+          bad('Foto inválida. Envie PNG, JPEG ou WebP (até ~90 KB).');
+        }
+        await setPSet(`portal_student_avatar:${sid}`, av);
+      }
+    }
+    const stu = await first(db, 'SELECT id, name FROM students WHERE id = ?', sid);
+    const avVal = (await getPSet(`portal_student_avatar:${sid}`)) || null;
+    let theme = defaultTheme, visibility = defaultVis;
+    try { const t = await getPSet('academy_theme'); if (t) theme = { ...defaultTheme, ...JSON.parse(t) }; } catch {}
+    try { const v = await getPSet('portal_visibility'); if (v) visibility = { ...defaultVis, ...JSON.parse(v) }; } catch {}
+    return json({ ok: true, student: { id: stu.id, name: stu.name, avatar_url: avVal }, theme, visibility });
+  }
+
   // ----- Mensalidades e recibos no Portal (somente leitura; ver finPortalView) -----
   if ((m = path.match(/^\/api\/portal\/students\/([^/]+)\/finance(?:\/receipts\/([0-9a-f-]{36}))?$/)) && method === 'GET') {
     const sid = me.students.some(s => s.id === m[1]) ? m[1] : null;
@@ -11099,6 +11145,60 @@ async function route(req, env, url, ctx) {
     await admin('onboarding_trial_copied');
     await setAcadSetting('onboarding_trial_copied', '1');
     return json({ ok: true });
+  }
+
+  // ---------- Personalização do App (Professor e Admin: ícone, cores da academia, visibilidade do Portal e notas privadas) ----------
+  const STAFF_ICONS = ['kimono', 'belt', 'medal', 'shield', 'fire', 'star', 'trophy', 'fist'];
+  const DEFAULT_THEME = { accent_color: '#ef4444' };
+  const DEFAULT_VIS = { show_attendance: true, show_progress: true, show_journal: true, show_events: true, show_notices: true };
+
+  if (path === '/api/customization' && method === 'GET') {
+    const icon = (await getAcadSetting(`staff_icon:${me.id}`)) || 'belt';
+    let theme = DEFAULT_THEME, visibility = DEFAULT_VIS;
+    try { const t = await getAcadSetting('academy_theme'); if (t) theme = { ...DEFAULT_THEME, ...JSON.parse(t) }; } catch {}
+    try { const v = await getAcadSetting('portal_visibility'); if (v) visibility = { ...DEFAULT_VIS, ...JSON.parse(v) }; } catch {}
+    return json({ staff_icon: icon, available_icons: STAFF_ICONS, theme, visibility });
+  }
+
+  if (path === '/api/customization' && method === 'PUT') {
+    const b = await body();
+    let icon = (await getAcadSetting(`staff_icon:${me.id}`)) || 'belt';
+    let theme = { ...DEFAULT_THEME }, visibility = { ...DEFAULT_VIS };
+    try { const t = await getAcadSetting('academy_theme'); if (t) theme = { ...theme, ...JSON.parse(t) }; } catch {}
+    try { const v = await getAcadSetting('portal_visibility'); if (v) visibility = { ...visibility, ...JSON.parse(v) }; } catch {}
+
+    if (b.staff_icon !== undefined) {
+      const nextIcon = oneOf(b.staff_icon, STAFF_ICONS, 'Ícone', null);
+      if (!nextIcon) bad('Ícone inválido.');
+      icon = nextIcon;
+      await setAcadSetting(`staff_icon:${me.id}`, icon);
+    }
+    if (b.theme && typeof b.theme === 'object') {
+      if (b.theme.accent_color !== undefined) {
+        const col = String(b.theme.accent_color).trim();
+        if (!/^#[0-9a-fA-F]{6}$/.test(col)) bad('Cor inválida. Use formato hexadecimal #RRGGBB.');
+        theme.accent_color = col;
+      }
+      await setAcadSetting('academy_theme', JSON.stringify(theme));
+    }
+    if (b.visibility && typeof b.visibility === 'object') {
+      for (const k of Object.keys(DEFAULT_VIS)) {
+        if (b.visibility[k] !== undefined) visibility[k] = Boolean(b.visibility[k]);
+      }
+      await setAcadSetting('portal_visibility', JSON.stringify(visibility));
+    }
+    return json({ ok: true, staff_icon: icon, available_icons: STAFF_ICONS, theme, visibility });
+  }
+
+  const mStuNotes = path.match(/^\/api\/students\/([0-9a-f-]{36})\/notes$/);
+  if (mStuNotes && method === 'PUT') {
+    const sid = mStuNotes[1];
+    const stu = await first(db, 'SELECT id FROM students WHERE id = ?', sid);
+    if (!stu) throw new HttpError(404, 'Aluno não encontrado.');
+    const b = await body();
+    const notes = str(b.notes ?? '', { min: 0, max: 2000, field: 'Notas', required: false });
+    await db.prepare('UPDATE students SET notes = ? WHERE id = ?').bind(notes, sid).run();
+    return json({ ok: true, id: sid, notes });
   }
 
   // ---------- Painel Super-Admin (exclusivo ao dono do SaaS via SUPERADMIN_EMAILS) ----------

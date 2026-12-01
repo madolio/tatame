@@ -428,6 +428,8 @@ const T = [
   ['GET', '/api/superadmin/overview', null, [401, 403, 403]],
   ['GET', '/api/superadmin/config', null, [401, 403, 403]],
   ['PUT', '/api/superadmin/config', { section: 'style', style: { brand_name: 'Tatame' } }, [401, 403, 403]],
+  ['GET', '/api/customization', null, [401, 'ok', 'ok']],
+  ['PUT', '/api/customization', { staff_icon: 'belt' }, [401, 'ok', 'ok']],
   ['GET', '/api/fin/nada', null, [401, 403, 404]],
   ['GET', '/api/nao-existe', null, [401, 404, 404]]
 ];
