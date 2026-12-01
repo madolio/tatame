@@ -163,22 +163,38 @@ assert.deepEqual(audits.sort(), ['superadmin_activate', 'superadmin_extend_trial
 const envNoSa = makeEnv({});
 assert.equal((await call(ckSA, 'GET', '/api/superadmin/overview', null, envNoSa, 'https://tatame.test')).status, 403, 'sem SUPERADMIN_EMAILS em produção/homolog -> 403');
 console.log('ok   Super-Admin (401 anônimo, 403 Admin/Professor, 200 Super-Admin, ações + auditoria)');
-// 4. Roteamento de domínios oficiais (admin.madolio.com.br, tatame.madolio.com, tatame.madolio.com.br)
-const rAdminHost = await call('', 'GET', '/', null, env, 'https://admin.madolio.com.br');
+// 4. Roteamento de domínios oficiais + Proxy reverso da LP (/lp e /lp/*)
+const envLp = makeEnv({
+  SUPERADMIN_EMAILS: 'dono@tatame.test',
+  LP_FETCH: async u => {
+    const p = new URL(u).pathname;
+    if (p === '/') return new Response('<html><head><link rel="stylesheet" href="/assets/app.css"><img src="/telas/alunos.webp"></head><body>Tatame LP</body></html>', { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } });
+    if (p === '/assets/app.css') return new Response('body{background:url(/telas/bg.webp)}', { status: 200, headers: { 'content-type': 'text/css' } });
+    if (p === '/telas/alunos.webp') return new Response('WEBP', { status: 200, headers: { 'content-type': 'image/webp' } });
+    return new Response('nf', { status: 404 });
+  }
+});
+const rAdminHost = await call('', 'GET', '/', null, envLp, 'https://admin.madolio.com.br');
 assert.equal(rAdminHost.status, 302);
 assert.equal(rAdminHost.headers.get('location'), '/superadmin');
 assert.equal(rAdminHost.headers.get('cache-control'), 'no-store');
-const rLpRoot = await call('', 'GET', '/', null, env, 'https://tatame.madolio.com');
-assert.equal(rLpRoot.status, 302);
-assert.equal(rLpRoot.headers.get('location'), 'https://tatame-landing.sneakpeek.workers.dev/');
-assert.equal(rLpRoot.headers.get('cache-control'), 'no-store');
-const rLp = await call('', 'GET', '/lp', null, env, 'https://tatame.madolio.com.br');
-assert.equal(rLp.status, 302);
-assert.equal(rLp.headers.get('location'), 'https://tatame-landing.sneakpeek.workers.dev/');
-const rApp = await call('', 'GET', '/app', null, env, 'https://tatame.madolio.com.br');
+
+const rLp = await call('', 'GET', '/lp', null, envLp, 'https://tatame.madolio.com.br');
+assert.equal(rLp.status, 200, 'GET /lp retorna 200 (proxy reverso sem redirect 302)');
+assert.ok(rLp.text.includes('href="/lp/assets/app.css"'), 'HTML reescreve /assets para /lp/assets');
+assert.ok(rLp.text.includes('src="/lp/telas/alunos.webp"'), 'HTML reescreve /telas para /lp/telas');
+
+const rLpCss = await call('', 'GET', '/lp/assets/app.css', null, envLp, 'https://tatame.madolio.com.br');
+assert.equal(rLpCss.status, 200);
+assert.ok(rLpCss.text.includes('url(/lp/telas/bg.webp)'), 'CSS reescreve url(/...) para url(/lp/...)');
+
+const rLpImg = await call('', 'GET', '/telas/alunos.webp', null, envLp, 'https://tatame.madolio.com.br');
+assert.equal(rLpImg.status, 200, 'assets dinâmicos em /telas/* encaminhados para a LP');
+
+const rApp = await call('', 'GET', '/app', null, envLp, 'https://tatame.madolio.com.br');
 assert.equal(rApp.status, 308);
 assert.equal(rApp.headers.get('location'), '/');
-const rAppRoot = await call('', 'GET', '/', null, env, 'https://tatame.madolio.com.br');
+const rAppRoot = await call('', 'GET', '/', null, envLp, 'https://tatame.madolio.com.br');
 assert.equal(rAppRoot.status, 200);
-console.log('ok   roteamento de domínios (admin.madolio.com.br -> /superadmin, tatame.madolio.com/ e /lp -> LP oficial, tatame.madolio.com.br/ -> App)');
+console.log('ok   roteamento de domínios e proxy reverso da LP (/lp -> 200 + rewrite de assets, /app -> /, admin -> /superadmin)');
 console.log('\nGTM + ONBOARDING + SUPERADMIN OK');

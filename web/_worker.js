@@ -11417,11 +11417,51 @@ export default {
     // - admin.madolio.com(.br) em / -> 302 /superadmin (no-store)
     // - tatame.madolio.com em / ou /lp (qualquer domínio) -> 302 LP oficial (no-store)
     // - /app ou /app/ -> 308 / (no-store)
+    const LP_ORIGIN = 'https://tatame-landing.sneakpeek.workers.dev';
+    const proxyLanding = async (upstreamPath) => {
+      const fetcher = typeof env?.LP_FETCH === 'function' ? env.LP_FETCH : fetch;
+      const upUrl = new URL(upstreamPath + url.search, LP_ORIGIN);
+      const upRes = await fetcher(upUrl.toString(), {
+        method: req.method === 'HEAD' ? 'HEAD' : 'GET',
+        headers: { 'accept': req.headers.get('accept') || '*/*' }
+      });
+      const ct = String(upRes.headers.get('content-type') || '');
+      const h = new Headers();
+      if (ct) h.set('content-type', ct);
+      h.set('x-content-type-options', 'nosniff');
+      h.set('referrer-policy', 'strict-origin-when-cross-origin');
+      h.set('cache-control', /text\/html/i.test(ct) ? 'no-cache' : 'public, max-age=3600');
+      if (req.method === 'HEAD') return new Response(null, { status: upRes.status, headers: h });
+      if (/text\/html/i.test(ct)) {
+        let html = await upRes.text();
+        html = html
+          .replace(/(href|src)="\/(assets|telas|favicon[^"]*|apple-touch-icon[^"]*|og\.png|llms\.txt)/g, '$1="/lp/$2')
+          .replace(/srcset="\/telas\//g, 'srcset="/lp/telas/')
+          .replace(/,\s*\/telas\//g, ', /lp/telas/');
+        return new Response(html, { status: upRes.status, headers: h });
+      }
+      if (/text\/css/i.test(ct)) {
+        let css = await upRes.text();
+        css = css.replace(/url\((['"]?)\/(?!\/)/g, 'url($1/lp/');
+        return new Response(css, { status: upRes.status, headers: h });
+      }
+      return new Response(upRes.body, { status: upRes.status, headers: h });
+    };
+
     if ((host === 'admin.madolio.com.br' || host === 'admin.madolio.com') && url.pathname === '/') {
       return new Response(null, { status: 302, headers: { location: '/superadmin', 'cache-control': 'no-store', ...SECURITY_HEADERS } });
     }
-    if ((host === 'tatame.madolio.com' && url.pathname === '/') || url.pathname === '/lp' || url.pathname.startsWith('/lp/')) {
-      return new Response(null, { status: 302, headers: { location: 'https://tatame-landing.sneakpeek.workers.dev/', 'cache-control': 'no-store', ...SECURITY_HEADERS } });
+    if (host === 'tatame.madolio.com' && url.pathname === '/') {
+      return proxyLanding('/');
+    }
+    if (url.pathname === '/lp' || url.pathname === '/lp/') {
+      return proxyLanding('/');
+    }
+    if (url.pathname.startsWith('/lp/')) {
+      return proxyLanding(url.pathname.slice(3));
+    }
+    if (url.pathname.startsWith('/assets/') || url.pathname.startsWith('/telas/')) {
+      return proxyLanding(url.pathname);
     }
     if (url.pathname === '/app' || url.pathname === '/app/') {
       return new Response(null, { status: 308, headers: { location: '/', 'cache-control': 'no-store', ...SECURITY_HEADERS } });
