@@ -11175,6 +11175,8 @@ async function route(req, env, url, ctx) {
       const churnDenom = active + canceled;
       const churnPct = churnDenom > 0 ? Math.round((canceled / churnDenom) * 1000) / 10 : 0;
       const ticketMedioCents = active > 0 ? Math.round(mrrCents / active) : 0;
+      const totalActiveStudents = academies.reduce((s, a) => s + (a.active_students || 0), 0);
+      const totalActiveClasses = academies.reduce((s, a) => s + (a.active_classes || 0), 0);
       return json({
         kpis: {
           total_academies: academies.length,
@@ -11185,7 +11187,9 @@ async function route(req, env, url, ctx) {
           mrr_cents: mrrCents,
           ticket_medio_cents: ticketMedioCents,
           churn_pct: churnPct,
-          new_last_30d: newLast30d
+          new_last_30d: newLast30d,
+          total_active_students: totalActiveStudents,
+          total_active_classes: totalActiveClasses
         },
         composition: Object.values(byPlan),
         plans: SAAS_PLANS.map(p => ({ code: p.code, name: p.name, price_monthly_cents: p.price_monthly_cents, price_yearly_monthly_cents: p.price_yearly_monthly_cents })),
