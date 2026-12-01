@@ -569,6 +569,16 @@ async function buildSubscriptionPayload(rawDb, scopedDb, academyId, env) {
     first(scopedDb, 'SELECT count(*) n FROM classes WHERE active = 1')
   ]);
   const currentPlan = SAAS_PLANS.find(p => p.code === summary.plan_code) || SAAS_PLANS[1];
+  let history = [];
+  try {
+    const hRows = await all(rawDb, `SELECT id, event, at, detail FROM audit_log
+      WHERE academy_id = ? AND event IN ('academy_registered', 'subscription_checkout_intent', 'subscription_activated', 'superadmin_activate', 'superadmin_extend_trial', 'superadmin_suspend')
+      ORDER BY at DESC LIMIT 12`, academyId);
+    history = hRows.map(r => {
+      let d = null; try { d = r.detail ? JSON.parse(r.detail) : null; } catch {}
+      return { id: r.id, event: r.event, at: r.at, detail: d };
+    });
+  } catch {}
   return {
     academy: summary,
     current_plan: currentPlan,
@@ -578,8 +588,95 @@ async function buildSubscriptionPayload(rawDb, scopedDb, academyId, env) {
       active_classes: clsCount?.n || 0
     },
     plans: SAAS_PLANS,
-    gateway: billingGatewayStatus(env)
+    gateway: billingGatewayStatus(env),
+    history
   };
+}
+
+// ---------- Pix (Provedor plugável Asaas/Mercado Pago + Sandbox local) ----------
+function pixGatewayStatus(env) {
+  const provider = String(env?.PIX_PROVIDER || env?.BILLING_PROVIDER || '').trim().toLowerCase();
+  const apiKey = String(env?.PIX_API_KEY || env?.BILLING_API_KEY || '').trim();
+  const configured = Boolean(provider && apiKey);
+  return {
+    configured,
+    mode: configured ? 'live' : 'sandbox',
+    provider: configured ? provider : 'sandbox'
+  };
+}
+
+function pixEmvField(id, val) {
+  const s = String(val || '');
+  return id + String(s.length).padStart(2, '0') + s;
+}
+
+function pixCrc16(payload) {
+  let crc = 0xFFFF;
+  for (let i = 0; i < payload.length; i++) {
+    crc ^= payload.charCodeAt(i) << 8;
+    for (let j = 0; j < 8; j++) crc = (crc & 0x8000) ? ((crc << 1) ^ 0x1021) & 0xFFFF : (crc << 1) & 0xFFFF;
+  }
+  return crc.toString(16).toUpperCase().padStart(4, '0');
+}
+
+function buildPixBrCode({ txid, amountCents, merchantName = 'TATAME ACADEMIA', city = 'SAO PAULO', key = 'pix@tatame.app' }) {
+  const clean = (s, max) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9 .@-]/g, '').trim().slice(0, max) || 'TATAME';
+  const gui = pixEmvField('00', 'br.gov.bcb.pix') + pixEmvField('01', clean(key, 72));
+  const amt = (Number(amountCents || 0) / 100).toFixed(2);
+  const body = pixEmvField('00', '01')
+    + pixEmvField('26', gui)
+    + pixEmvField('52', '0000')
+    + pixEmvField('53', '986')
+    + pixEmvField('54', amt)
+    + pixEmvField('58', 'BR')
+    + pixEmvField('59', clean(merchantName, 25))
+    + pixEmvField('60', clean(city, 15))
+    + pixEmvField('62', pixEmvField('05', clean(txid, 25)))
+    + '6304';
+  return body + pixCrc16(body);
+}
+
+async function settlePixCharge(rawDb, { chargeId, txid, amountCents = null, paidAt = null }) {
+  const ch = await first(rawDb, 'SELECT * FROM fin_charges WHERE id = ?', chargeId);
+  if (!ch) throw new HttpError(404, 'Cobrança não encontrada.');
+  if (ch.cancelled_at) throw new HttpError(409, 'Cobrança cancelada não recebe pagamento.');
+  const extRef = String(txid || `pix-${chargeId.slice(0, 12)}`).slice(0, 120);
+  const reqId = ('pix-' + extRef).slice(0, 64);
+  const existing = await first(rawDb, 'SELECT id, receipt_no, amount_cents, paid_at FROM fin_payments WHERE external_ref = ? OR request_id = ?', extRef, reqId);
+  if (existing) return { repeated: true, payment_id: existing.id, receipt_no: existing.receipt_no, amount_cents: existing.amount_cents, paid_at: existing.paid_at };
+
+  const total = ch.amount_cents - ch.discount_cents + ch.surcharge_cents;
+  const open = total - ch.paid_cents;
+  if (open <= 0) throw new HttpError(409, 'Esta cobrança já está quitada.');
+  const amount = amountCents != null ? Math.min(open, Math.max(1, Number(amountCents))) : open;
+  const pDate = paidAt && isDate(paidAt) ? paidAt : todayStr();
+  const payId = uuid();
+  const note = `Pix automático (${extRef.slice(0, 40)})`;
+  const scoped = tenantDb(rawDb, ch.academy_id || DEFAULT_ACADEMY_ID);
+
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await scoped.batch([
+        scoped.prepare(`INSERT INTO fin_payments (id, charge_id, student_id, amount_cents, method, paid_at, note, receipt_no, source, external_ref, request_id, staff_id)
+          SELECT ?, c.id, c.student_id, ?, 'pix', ?, ?, (SELECT coalesce(max(receipt_no), 0) + 1 FROM /*global*/ fin_payments), 'gateway', ?, ?, NULL
+          FROM fin_charges c WHERE c.id = ? AND c.cancelled_at IS NULL AND c.paid_cents + ? <= (c.amount_cents - c.discount_cents + c.surcharge_cents)`)
+          .bind(payId, amount, pDate, note, extRef, reqId, ch.id, amount),
+        audit(scoped, 'pix_payment_settled', { actor: null, target: ['student', ch.student_id], detail: { cobranca: ch.id, valor: amount } })
+      ]);
+      break;
+    } catch (e) {
+      const msg = String(e?.message || e);
+      if (/receipt_no/i.test(msg) && attempt < 3) continue;
+      if (/external_ref|request_id/i.test(msg)) {
+        const dup = await first(rawDb, 'SELECT id, receipt_no, amount_cents, paid_at FROM fin_payments WHERE external_ref = ? OR request_id = ?', extRef, reqId);
+        if (dup) return { repeated: true, payment_id: dup.id, receipt_no: dup.receipt_no, amount_cents: dup.amount_cents, paid_at: dup.paid_at };
+      }
+      throw e;
+    }
+  }
+  const created = await first(rawDb, 'SELECT id, receipt_no, amount_cents, paid_at FROM fin_payments WHERE id = ?', payId);
+  if (!created) throw new HttpError(409, 'Não foi possível liquidar a cobrança (saldo alterado).');
+  return { repeated: false, payment_id: created.id, receipt_no: created.receipt_no, amount_cents: created.amount_cents, paid_at: created.paid_at };
 }
 
 async function getSettings(db) {
@@ -966,6 +1063,8 @@ const AUDIT_EVENTS = {
   // ----- SaaS Multi-Academia e Assinatura (migração 017). Sem dados pessoais: só plano, ciclo, dias de teste e modo do gateway. -----
   academy_registered: { target: ['staff'], outcomes: ['ok'], detail: { plano: AUD_ONE(...SAAS_PLAN_CODES), dias_teste: AUD_INT(1, 30) } },
   subscription_checkout_intent: { target: [null], outcomes: ['ok'], detail: { plano: AUD_ONE(...SAAS_PLAN_CODES), ciclo: AUD_ONE(...SAAS_BILLING_CYCLES), modo: AUD_ONE('demo', 'live') } },
+  subscription_activated: { target: [null], outcomes: ['ok'], anon: true, detail: { plano: AUD_ONE(...SAAS_PLAN_CODES), ciclo: AUD_ONE(...SAAS_BILLING_CYCLES), modo: AUD_ONE('sandbox', 'live') } },
+  pix_payment_settled: { target: ['student'], outcomes: ['ok'], anon: true, detail: { cobranca: AUD_ID, valor: AUD_INT(1, 100000000) } },
   superadmin_extend_trial: { target: [null], outcomes: ['ok'], detail: { dias: AUD_INT(1, 90) } },
   superadmin_activate: { target: [null], outcomes: ['ok'], detail: { plano: AUD_ONE(...SAAS_PLAN_CODES) } },
   superadmin_suspend: { target: [null], outcomes: ['ok'], detail: {} }
@@ -1146,7 +1245,7 @@ const portalJson = (data, status, cookie) => json(data, status, cookie ? { 'set-
 // Rotas do portal com sessão PRÓPRIA. As rotas da equipe que administram o portal (/api/portal/accounts/…, /api/portal/links/…)
 // NÃO passam por aqui: seguem o fluxo normal da equipe. Qualquer outro /api/portal/* desconhecido = 404, nunca cai na equipe.
 const isPortalSelfPath = p => p.startsWith('/api/portal/') && !p.startsWith('/api/portal/accounts/') && !p.startsWith('/api/portal/links/');
-async function portalRoute(req, rawDb, path, method, body, ctx, scopedTables = null) {
+async function portalRoute(req, rawDb, path, method, body, ctx, scopedTables = null, env = {}) {
   const hasAcad = !!scopedTables;
   let db = rawDb;
   const net = networkOf(req.headers.get('cf-connecting-ip'));
@@ -1314,6 +1413,50 @@ async function portalRoute(req, rawDb, path, method, body, ctx, scopedTables = n
     await finPortalGuard(db);
     if (m[2]) return json(await finPortalReceipt(db, sid, m[2]));
     return json(await finPortalView(db, sid));
+  }
+
+  // ----- Pix no Portal (geração de cobrança + confirmação sandbox) -----
+  if ((m = path.match(/^\/api\/portal\/students\/([^/]+)\/finance\/charges\/([0-9a-f-]{36})\/pix$/)) && method === 'POST') {
+    const sid = me.students.some(s => s.id === m[1]) ? m[1] : null;
+    if (!sid) throw new HttpError(404, 'Aluno não encontrado.');
+    await finPortalGuard(db);
+    const ch = await first(db, 'SELECT * FROM fin_charges WHERE id = ? AND student_id = ?', m[2], sid);
+    if (!ch || ch.cancelled_at) throw new HttpError(404, 'Cobrança não encontrada.');
+    const open = (ch.amount_cents - ch.discount_cents + ch.surcharge_cents) - ch.paid_cents;
+    if (open <= 0) throw new HttpError(409, 'Esta cobrança já está quitada.');
+    const gw = pixGatewayStatus(env);
+    const settings = await getSettings(db);
+    const txid = `TTPIX${ch.id.replace(/-/g, '').slice(0, 14).toUpperCase()}${String(open).slice(0, 6)}`;
+    const brCode = buildPixBrCode({ txid, amountCents: open, merchantName: settings.academy_name || 'TATAME ACADEMIA' });
+    const expiresAt = new Date(Date.now() + 24 * 3600 * 1000).toISOString();
+    return json({
+      ok: true,
+      pix: {
+        txid,
+        charge_id: ch.id,
+        student_id: sid,
+        description: ch.description,
+        amount_cents: open,
+        br_code: brCode,
+        expires_at: expiresAt,
+        mode: gw.mode,
+        provider: gw.provider
+      }
+    });
+  }
+
+  if ((m = path.match(/^\/api\/portal\/students\/([^/]+)\/finance\/charges\/([0-9a-f-]{36})\/pix\/sandbox-confirm$/)) && method === 'POST') {
+    const sid = me.students.some(s => s.id === m[1]) ? m[1] : null;
+    if (!sid) throw new HttpError(404, 'Aluno não encontrado.');
+    await finPortalGuard(db);
+    const gw = pixGatewayStatus(env);
+    if (gw.mode !== 'sandbox') throw new HttpError(403, 'Simulação disponível apenas em modo sandbox.');
+    const ch = await first(db, 'SELECT * FROM fin_charges WHERE id = ? AND student_id = ?', m[2], sid);
+    if (!ch || ch.cancelled_at) throw new HttpError(404, 'Cobrança não encontrada.');
+    const open = (ch.amount_cents - ch.discount_cents + ch.surcharge_cents) - ch.paid_cents;
+    const txid = `TTPIX${ch.id.replace(/-/g, '').slice(0, 14).toUpperCase()}${String(Math.max(1, open)).slice(0, 6)}`;
+    const settled = await settlePixCharge(rawDb, { chargeId: ch.id, txid });
+    return json({ ok: true, ...settled });
   }
 
   // ----- Diário de Aulas: só registros PUBLICADOS de aulas em que ESTE aluno tem presença registrada -----
@@ -7353,9 +7496,54 @@ async function route(req, env, url, ctx) {
   };
 
   // CSRF: toda escrita precisa do cabeçalho do app (navegadores não o enviam em formulários de outros sites).
-  if (method !== 'GET' && req.headers.get('x-tatame') !== '1') throw new HttpError(403, 'Requisição bloqueada.');
+  if (method !== 'GET' && !path.startsWith('/api/webhooks/') && req.headers.get('x-tatame') !== '1') throw new HttpError(403, 'Requisição bloqueada.');
 
   if (path === '/api/health') return json({ ok: true });
+
+  // ---------- Webhooks de Pagamento (Pix Portal e Assinatura SaaS) ----------
+  const checkWebhookSecret = (envSecret) => {
+    const expected = String(envSecret || '').trim();
+    const got = String(req.headers.get('x-tatame-webhook-secret') || req.headers.get('x-webhook-secret') || '').trim();
+    if (expected) {
+      if (!got || got.length !== expected.length) throw new HttpError(401, 'Assinatura de webhook inválida.');
+      let diff = 0;
+      for (let i = 0; i < expected.length; i++) diff |= expected.charCodeAt(i) ^ got.charCodeAt(i);
+      if (diff !== 0) throw new HttpError(401, 'Assinatura de webhook inválida.');
+      return 'live';
+    }
+    if (req.headers.get('x-tatame-sandbox') === '1') return 'sandbox';
+    throw new HttpError(401, 'Webhook não autorizado.');
+  };
+
+  if (path === '/api/webhooks/pix' && method === 'POST') {
+    checkWebhookSecret(env?.PIX_WEBHOOK_SECRET || env?.BILLING_WEBHOOK_SECRET);
+    const b = await body();
+    const chargeId = idOf(b.charge_id, 'Cobrança', true);
+    const txid = str(b.txid || `wh-${chargeId.slice(0, 12)}`, { min: 4, max: 120, field: 'txid', required: true });
+    const settled = await settlePixCharge(rawDb, { chargeId, txid, amountCents: b.amount_cents ?? null, paidAt: b.paid_at || null });
+    return json({ ok: true, settled: true, ...settled });
+  }
+
+  if (path === '/api/webhooks/billing' && method === 'POST') {
+    const whMode = checkWebhookSecret(env?.BILLING_WEBHOOK_SECRET);
+    if (!hasAcad) throw new HttpError(501, 'Módulo multi-academia indisponível.');
+    const b = await body();
+    const targetAcadId = str(b.academy_id, { min: 4, max: 80, field: 'academy_id', required: true });
+    const acad = await first(rawDb, 'SELECT * FROM academies WHERE id = ?', targetAcadId);
+    if (!acad) throw new HttpError(404, 'Academia não encontrada.');
+    const nextStatus = oneOf(b.status, ['active', 'past_due', 'canceled'], 'Status', 'active');
+    const nextPlan = oneOf(b.plan_code, SAAS_PLAN_CODES, 'Plano', acad.plan_code);
+    const nextCycle = oneOf(b.billing_cycle, SAAS_BILLING_CYCLES, 'Ciclo', acad.billing_cycle);
+    const nowIso = new Date().toISOString();
+    const scopedTarget = tenantDb(rawDb, targetAcadId);
+    await rawDb.batch([
+      rawDb.prepare(`UPDATE academies SET subscription_status = ?, plan_code = ?, billing_cycle = ?,
+        pending_plan_code = NULL, pending_billing_cycle = NULL, pending_requested_at = NULL, updated_at = ?
+        WHERE id = ?`).bind(nextStatus, nextPlan, nextCycle, nowIso, targetAcadId),
+      audit(scopedTarget, 'subscription_activated', { actor: null, detail: { plano: nextPlan, ciclo: nextCycle, modo: whMode } })._rawStmt
+    ]);
+    return json({ ok: true, academy_id: targetAcadId, subscription_status: nextStatus, plan_code: nextPlan, billing_cycle: nextCycle });
+  }
 
   // ---------- Onboarding SaaS self-service: criar nova academia + 1º Admin + Trial de 7 dias ----------
   if (path === '/api/public/academies/register' && method === 'POST') {
@@ -7754,7 +7942,7 @@ async function route(req, env, url, ctx) {
   }
 
   // ---------- Portal do Aluno: sessão própria, nunca a da equipe ----------
-  if (isPortalSelfPath(path)) return portalRoute(req, rawDb, path, method, body, ctx, scopedTables);
+  if (isPortalSelfPath(path)) return portalRoute(req, rawDb, path, method, body, ctx, scopedTables, env);
 
   // ---------- daqui em diante: só equipe logada (isolada por academy_id) ----------
   const me = await currentStaff(req, rawDb, ctx, hasAcad);
@@ -10810,6 +10998,34 @@ async function route(req, env, url, ctx) {
         amount_cents: billingCycle === 'yearly' ? plan.price_yearly_cents : plan.price_monthly_cents,
         requested_at: nowIso
       },
+      subscription: sub
+    });
+  }
+
+  if (path === '/api/admin/subscription/sandbox-activate' && method === 'POST') {
+    await admin('subscription_manage');
+    if (!hasAcad) throw new HttpError(501, 'Módulo de planos e assinatura ainda não disponível.');
+    const gw = billingGatewayStatus(env);
+    if (gw.configured) throw new HttpError(403, 'Ativação sandbox indisponível quando o gateway real está configurado.');
+    const b = await body();
+    const planCode = oneOf(b.plan_code, SAAS_PLAN_CODES, 'Plano', null);
+    if (!planCode) bad('Escolha um plano válido (Essencial, Pro ou Master).');
+    const billingCycle = oneOf(b.billing_cycle, SAAS_BILLING_CYCLES, 'Ciclo de cobrança', 'monthly');
+    const nowIso = new Date().toISOString();
+    await rawDb.batch([
+      rawDb.prepare(`UPDATE academies SET plan_code = ?, billing_cycle = ?, subscription_status = 'active',
+        pending_plan_code = NULL, pending_billing_cycle = NULL, pending_requested_at = NULL, updated_at = ?
+        WHERE id = ?`).bind(planCode, billingCycle, nowIso, academyId),
+      audit(db, 'subscription_activated', { actor: me.id, detail: { plano: planCode, ciclo: billingCycle, modo: 'sandbox' } })._rawStmt
+    ]);
+    const sub = await buildSubscriptionPayload(rawDb, db, academyId, env);
+    const plan = SAAS_PLANS.find(p => p.code === planCode);
+    return json({
+      ok: true,
+      charged: true,
+      mode: 'sandbox',
+      status_label: 'Assinatura ativada (Sandbox)',
+      message: `Plano ${plan.name} (${billingCycle === 'yearly' ? 'anual' : 'mensal'}) ativado em modo sandbox.`,
       subscription: sub
     });
   }

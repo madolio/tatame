@@ -103,6 +103,29 @@
     }
   }
 
+  async function sandboxActivate(planCode, cycle) {
+    if (!isAdmin() || SUB.busyPlan) return;
+    SUB.busyPlan = planCode;
+    if (route()[0] === 'assinatura') render();
+    try {
+      const res = await api('POST', '/api/admin/subscription/sandbox-activate', {
+        plan_code: planCode,
+        billing_cycle: cycle || SUB.cycle
+      });
+      SUB.lastCheckout = res;
+      if (res.subscription) {
+        SUB.data = res.subscription;
+        if (res.subscription.academy) S.academyInfo = res.subscription.academy;
+      }
+      toast(res.message || 'Assinatura ativada em modo sandbox.', 'success');
+    } catch (e) {
+      toast(e.message || 'Não foi possível ativar o plano em sandbox.', 'error');
+    } finally {
+      SUB.busyPlan = null;
+      if (route()[0] === 'assinatura') render();
+    }
+  }
+
   window.subOnNav = function () {
     if (route()[0] !== 'assinatura') {
       SUB.loaded = false;
@@ -153,6 +176,10 @@
         <span class="tk-badge ${stCls}">${esc(stLabel)}</span>
       </div>
 
+      ${ac.subscription_status === 'trialing' && (ac.trial_expired || Number(ac.trial_days_left || 0) <= 3) ? `<div class="tk-alert ${ac.trial_expired ? 'error' : 'warn'}" role="status">
+        <div><b>${ac.trial_expired ? 'Período de teste encerrado' : `Seu teste grátis vence em ${esc(trialDaysText(ac.trial_days_left))}`}</b><br>Escolha um plano abaixo para manter sua academia ativa sem interrupções.</div>
+      </div>` : ''}
+
       ${SUB.lastCheckout ? `<div class="tk-alert ${SUB.lastCheckout.charged ? 'ok' : 'warn'}" role="status">
         <div><b>${esc(SUB.lastCheckout.status_label || 'Solicitação registrada')}</b><br>${esc(SUB.lastCheckout.message)}</div>
       </div>` : ''}
@@ -180,7 +207,10 @@
           </div>
           ${intent ? `<div class="tk-card-foot">
             <span class="tk-sub">Intenção registrada: <b>${esc(intentPlan ? intentPlan.name : intent.plan_code)}</b> (${intent.billing_cycle === 'yearly' ? 'Anual' : 'Mensal'}) em ${fmtDateBr(intent.requested_at)}</span>
-            <span class="tk-badge pending">Aguardando gateway</span>
+            <div style="display:flex;gap:8px;align-items:center">
+              <span class="tk-badge pending">Aguardando gateway</span>
+              ${!gw.configured ? `<button type="button" class="tk-btn primary sm" data-sub-sandbox="${esc(intent.plan_code)}" data-sub-sb-cycle="${esc(intent.billing_cycle)}">Ativar agora (Sandbox)</button>` : ''}
+            </div>
           </div>` : ''}
         </section>
 
@@ -195,7 +225,7 @@
           <div class="tk-alert ${gw.configured ? 'ok' : 'warn'}" style="margin-top:6px">
             <div><b>${esc(gw.status_label)}</b><br>${esc(gw.message)}</div>
           </div>
-          <p class="tk-muted" style="margin:10px 0 0">O Portal do Aluno e da Família permanece 100% somente leitura no financeiro — nenhuma cobrança de mensalidade online é exposta aos alunos.</p>
+          <p class="tk-muted" style="margin:10px 0 0">Os alunos e responsáveis podem pagar mensalidades via Pix diretamente no Portal, com baixa automática via webhook.</p>
         </section>
       </div>
 
@@ -248,6 +278,33 @@
           </article>`;
         }).join('')}
       </div>
+
+      <section class="tk-card" style="margin-top:20px" aria-label="Histórico de assinatura e renovações">
+        <div class="tk-card-head">
+          <div>
+            <div class="tk-eyebrow">Histórico</div>
+            <h2 class="tk-card-title" style="margin-top:3px">Cobranças, ativações e renovações</h2>
+          </div>
+          <span class="tk-badge muted">${(d.history || []).length} registro${(d.history || []).length === 1 ? '' : 's'}</span>
+        </div>
+        ${(d.history || []).length ? `<ul style="list-style:none;margin:8px 0 0;padding:0;display:flex;flex-direction:column;gap:8px">
+          ${d.history.map(h => {
+            const labels = {
+              academy_registered: 'Trial de 7 dias iniciado',
+              subscription_checkout_intent: 'Solicitação de plano registrada',
+              subscription_activated: 'Assinatura ativada / renovada',
+              superadmin_activate: 'Assinatura ativada pelo suporte',
+              superadmin_extend_trial: 'Trial estendido (+7 dias)',
+              superadmin_suspend: 'Assinatura suspensa'
+            };
+            const det = h.detail ? [h.detail.plano ? `plano ${h.detail.plano}` : '', h.detail.ciclo ? h.detail.ciclo : '', h.detail.modo ? `(${h.detail.modo})` : ''].filter(Boolean).join(' · ') : '';
+            return `<li style="display:flex;justify-content:space-between;gap:12px;padding:8px 10px;border-radius:8px;background:rgba(255,255,255,0.03);font-size:13.5px">
+              <span><b>${esc(labels[h.event] || h.event)}</b>${det ? ` <span class="tk-muted">· ${esc(det)}</span>` : ''}</span>
+              <span class="tk-muted">${fmtDateBr(h.at)}</span>
+            </li>`;
+          }).join('')}
+        </ul>` : '<p class="tk-muted" style="margin:8px 0 0">Nenhum evento de assinatura registrado ainda.</p>'}
+      </section>
     </div>`;
 
     return {
@@ -261,6 +318,9 @@
         });
         $$('[data-sub-pick]', el).forEach(btn => {
           btn.onclick = () => selectPlan(btn.dataset.subPick);
+        });
+        $$('[data-sub-sandbox]', el).forEach(btn => {
+          btn.onclick = () => sandboxActivate(btn.dataset.subSandbox, btn.dataset.subSbCycle);
         });
       }
     };

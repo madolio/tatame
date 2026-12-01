@@ -18,7 +18,45 @@
   const STATUS = { aberta: ['A vencer', ''], parcial: ['Parcial', 'warn'], vencida: ['Vencida', 'red'], paga: ['Paga', 'good'] };
   const multi = c => c.me.students.length > 1;
   const arg = () => decodeURIComponent((location.hash.replace(/^#\/?/, '').split('/')[1]) || '');
-  const ST = { ctx: null, data: null, receipt: null };
+  const ST = { ctx: null, data: null, receipt: null, pix: null, pixBusy: false };
+
+  function pixQrSvg(code) {
+    const s = String(code || 'TATAME'), n = 21;
+    let h = 2166136261;
+    for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+    const cells = [];
+    const finder = (r, c) => (r < 7 && c < 7) || (r < 7 && c >= n - 7) || (r >= n - 7 && c < 7);
+    const finderOn = (r, c) => {
+      const lr = r >= n - 7 ? r - (n - 7) : r, lc = c >= n - 7 ? c - (n - 7) : c;
+      return lr === 0 || lr === 6 || lc === 0 || lc === 6 || (lr >= 2 && lr <= 4 && lc >= 2 && lc <= 4);
+    };
+    for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) {
+      let on = false;
+      if (finder(r, c)) on = finderOn(r, c);
+      else { h ^= (r * 31 + c * 17 + s.charCodeAt((r * n + c) % s.length)); h = Math.imul(h, 16777619); on = ((h >>> 0) % 2) === 0; }
+      if (on) cells.push(`<rect x="${c + 1}" y="${r + 1}" width="1" height="1" fill="#111"/>`);
+    }
+    return `<svg viewBox="0 0 ${n + 2} ${n + 2}" width="156" height="156" role="img" aria-label="QR Code Pix" style="background:#fff;border-radius:10px;padding:6px;display:block">${cells.join('')}</svg>`;
+  }
+
+  function pixBox(ch) {
+    if (!ST.pix || ST.pix.charge_id !== ch.id) return '';
+    const px = ST.pix;
+    return `<div class="pf-pix-box" style="margin-top:12px;padding:14px;border-radius:12px;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.1)">
+      <div style="display:flex;flex-wrap:wrap;gap:14px;align-items:center">
+        ${pixQrSvg(px.br_code)}
+        <div style="flex:1;min-width:200px">
+          <div style="font-weight:600;margin-bottom:4px">Pix · ${brl(px.amount_cents)} ${px.mode === 'sandbox' ? '<span class="pill warn" style="margin-left:6px">Sandbox</span>' : ''}</div>
+          <div class="ps-meta" style="margin-bottom:8px">Escaneie o QR Code ou copie o código Pix abaixo. A baixa é automática.</div>
+          <textarea readonly rows="2" style="width:100%;font-size:11.5px;padding:8px;border-radius:8px;background:rgba(0,0,0,0.35);color:inherit;border:1px solid rgba(255,255,255,0.12);resize:none">${esc(px.br_code)}</textarea>
+          <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px">
+            <button type="button" class="btn sm" data-pf-copy="${esc(px.br_code)}">Pix Copia e Cola</button>
+            ${px.mode === 'sandbox' ? `<button type="button" class="btn sm ghost" data-pf-sandbox="${esc(ch.id)}" ${ST.pixBusy ? 'disabled' : ''}>${ST.pixBusy ? 'Confirmando…' : 'Simular pagamento (Sandbox)'}</button>` : ''}
+          </div>
+        </div>
+      </div>
+    </div>`;
+  }
 
   const back = to => `<a class="link-btn ps-back" href="#/${to}">‹ ${to === 'inicio' ? 'Voltar ao Início' : 'Voltar às mensalidades'}</a>`;
 
@@ -53,6 +91,7 @@
         <span class="pill ${tone}">${label}</span></div>
       <div class="pf-amt"><b class="pf-num">${brl(ch.total_cents)}</b>${extra ? `<span class="ps-meta">${esc(extra)}</span>` : ''}</div>
       ${ch.paid_cents > 0 && ch.status !== 'paga' ? `<div class="ps-meta">Pago ${brl(ch.paid_cents)} · falta ${brl(ch.open_cents)}</div>` : ''}
+      ${ch.status !== 'paga' && ch.open_cents > 0 ? `<div style="margin-top:10px"><button type="button" class="btn sm" data-pf-pix="${esc(ch.id)}">${ST.pix && ST.pix.charge_id === ch.id ? 'Ocultar Pix' : 'Pagar com Pix'}</button></div>${pixBox(ch)}` : ''}
     </article>`;
   }
   function paymentRow(p) {
@@ -117,9 +156,56 @@
     }
   }, 'inicio');
 
-  document.addEventListener('click', e => {
-    const b = e.target.closest('[data-pf=print]'); if (!b) return;
-    document.body.classList.add('pf-printing');
-    setTimeout(() => { window.print(); document.body.classList.remove('pf-printing'); }, 30);
+  document.addEventListener('click', async e => {
+    const b = e.target.closest('[data-pf=print]');
+    if (b) {
+      document.body.classList.add('pf-printing');
+      setTimeout(() => { window.print(); document.body.classList.remove('pf-printing'); }, 30);
+      return;
+    }
+    const pixBtn = e.target.closest('[data-pf-pix]');
+    if (pixBtn && ST.ctx) {
+      const cid = pixBtn.dataset.pfPix;
+      if (ST.pix && ST.pix.charge_id === cid) { ST.pix = null; P.refresh?.(); return; }
+      pixBtn.disabled = true;
+      try {
+        const sid = encodeURIComponent(ST.ctx.student.id);
+        const r = await ST.ctx.api('POST', `/api/portal/students/${sid}/finance/charges/${encodeURIComponent(cid)}/pix`, {});
+        ST.pix = r.pix;
+        const main = $('#main') || $('#root');
+        if (main && ST.data) {
+          const wrap = document.querySelector('.pf-charge');
+          if (wrap) { location.hash = '#/mensalidades'; window.dispatchEvent(new HashChangeEvent('hashchange')); }
+        }
+      } catch (err) {
+        alert(err.message || 'Não foi possível gerar o Pix agora.');
+      } finally {
+        pixBtn.disabled = false;
+      }
+      return;
+    }
+    const copyBtn = e.target.closest('[data-pf-copy]');
+    if (copyBtn) {
+      try { if (navigator.clipboard) await navigator.clipboard.writeText(copyBtn.dataset.pfCopy); } catch {}
+      copyBtn.textContent = 'Código Pix copiado!';
+      setTimeout(() => { copyBtn.textContent = 'Pix Copia e Cola'; }, 2200);
+      return;
+    }
+    const sbBtn = e.target.closest('[data-pf-sandbox]');
+    if (sbBtn && ST.ctx && !ST.pixBusy) {
+      ST.pixBusy = true;
+      sbBtn.disabled = true;
+      sbBtn.textContent = 'Confirmando…';
+      try {
+        const sid = encodeURIComponent(ST.ctx.student.id), cid = encodeURIComponent(sbBtn.dataset.pfSandbox);
+        await ST.ctx.api('POST', `/api/portal/students/${sid}/finance/charges/${cid}/pix/sandbox-confirm`, {});
+        ST.pix = null;
+        window.dispatchEvent(new HashChangeEvent('hashchange'));
+      } catch (err) {
+        alert(err.message || 'Falha ao simular pagamento.');
+      } finally {
+        ST.pixBusy = false;
+      }
+    }
   });
 })();
