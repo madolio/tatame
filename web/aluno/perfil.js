@@ -1,20 +1,20 @@
 'use strict';
-/* Portal do Aluno: Meu Perfil (nome, presets rápidos de avatar, foto local, faixa/graduação, contato e meta de treino). */
+/* Portal do Aluno: Carteirinha Digital, Progresso de Graduação, Diário de Treino + Meta e Meu Perfil. */
 (() => {
   const P = window.TatamePortal;
   if (!P) return;
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const PRESETS = [
-    ['kimono', 'Kimono', '🥋'],
-    ['belt', 'Faixa', '🎗️'],
-    ['medal', 'Medalha', '🏅'],
-    ['shield', 'Escudo', '🛡️'],
-    ['fire', 'Fogo', '🔥'],
-    ['star', 'Estrela', '⭐'],
-    ['trophy', 'Troféu', '🏆'],
-    ['fist', 'Tatame', '👊']
+    ['kimono', 'Kimono', '🥋'], ['belt', 'Faixa', '🎗️'], ['medal', 'Medalha', '🏅'], ['shield', 'Escudo', '🛡️'],
+    ['fire', 'Fogo', '🔥'], ['star', 'Estrela', '⭐'], ['trophy', 'Troféu', '🏆'], ['fist', 'Tatame', '👊']
   ];
-  const ST = { data: null, saving: false, msg: '', err: '' };
+  const FOCUS_LABELS = { tecnica: 'Técnica', sparring: 'Sparring', preparo: 'Preparo físico', geral: 'Treino geral' };
+  const FIN_BADGE = {
+    em_dia: ['Em dia', '#22c55e', 'rgba(34,197,94,.14)'],
+    pendente: ['Mensalidade pendente', '#f59e0b', 'rgba(245,158,11,.14)'],
+    sem_cobrancas: ['Matrícula ativa', '#94a3b8', 'rgba(148,163,184,.12)']
+  };
+  const ST = { data: null, saving: false, logSaving: false, msg: '', err: '' };
 
   function hexToRgb(hex) {
     const m = /^#([0-9a-fA-F]{2})([0-9a-fA-F]{2})([0-9a-fA-F]{2})$/.exec(hex || '');
@@ -53,8 +53,8 @@
 
   P.addPage('perfil', {
     label: 'Perfil',
-    title: () => 'Meu perfil',
-    sub: () => 'Avatar, graduação, contato e meta de treino',
+    title: () => 'Meu perfil & rotina',
+    sub: () => 'Carteirinha digital, progresso de graduação, diário de treino e dados pessoais',
     async render(c) {
       const sid = encodeURIComponent(c.student.id);
       ST.data = await c.api('GET', `/api/portal/students/${sid}/profile`);
@@ -62,27 +62,85 @@
       applyTheme(ST.data.theme);
       const stu = ST.data.student;
       const vis = ST.data.visibility || {};
+      const acadName = ST.data.academy_name || 'Tatame';
       const ini = String(stu.name || 'A').trim().slice(0, 2).toUpperCase();
       const presetObj = PRESETS.find(([k]) => k === stu.avatar_preset);
       const grads = Array.isArray(stu.graduations) ? stu.graduations : [];
+      const logs = Array.isArray(stu.training_logs) ? stu.training_logs : [];
+      const stripes = Math.max(0, Math.min(4, Number(stu.stripes || 0)));
+      const pctGrad = Math.round((stripes / 4) * 100);
+      const fin = stu.finance_status && FIN_BADGE[stu.finance_status] ? FIN_BADGE[stu.finance_status] : null;
 
       return `<a class="link-btn ps-back" href="#/inicio">‹ Voltar ao Início</a>
-        <section class="card" style="padding:20px;margin-top:12px">
-          <div style="display:flex;align-items:center;gap:14px;margin-bottom:16px">
+
+        <section class="card" style="padding:18px;margin-top:12px;border-top:3px solid var(--accent,#ef4444);background:linear-gradient(155deg,var(--accent-soft,rgba(239,68,68,.12)),transparent 55%),var(--surface,#121216)">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:12px">
+            <span class="hint" style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.06em">Carteirinha Digital · ${esc(acadName)}</span>
+            ${fin ? `<span style="font-size:11px;font-weight:700;padding:3px 9px;border-radius:999px;color:${fin[1]};background:${fin[2]}">${fin[0]}</span>` : ''}
+          </div>
+          <div style="display:flex;align-items:center;gap:14px">
             ${stu.avatar_url
               ? `<img src="${esc(stu.avatar_url)}" alt="Foto de ${esc(stu.name)}" style="width:64px;height:64px;border-radius:999px;object-fit:cover;border:2px solid var(--accent,#ef4444)">`
               : `<div style="width:64px;height:64px;border-radius:999px;display:grid;place-items:center;background:var(--accent-soft,rgba(239,68,68,0.16));border:1px solid var(--accent-line,rgba(239,68,68,0.4));color:var(--accent,#fca5a5);font-weight:700;font-size:${presetObj ? '28px' : '20px'}">${presetObj ? presetObj[2] : esc(ini)}</div>`}
-            <div>
-              <strong>${esc(stu.name)}</strong>
-              ${stu.belt && vis.show_graduation !== false
-                ? `<div class="hint" style="margin-top:3px">Faixa <b>${esc(stu.belt)}</b>${stu.stripes ? ` · ${stu.stripes}º grau` : ''}</div>`
-                : `<div class="hint" style="margin-top:2px">Seu avatar aparece apenas no seu Portal.</div>`}
+            <div style="min-width:0;flex:1">
+              <strong style="font-size:17px;display:block">${esc(stu.name)}</strong>
+              <div class="hint" style="margin-top:3px;font-variant-numeric:tabular-nums">
+                ${stu.belt && vis.show_graduation !== false ? `Faixa <b>${esc(stu.belt)}</b> · ${stripes}º grau` : 'Aluno ativo'}
+                ${stu.attendance_30d !== null && vis.show_attendance !== false ? ` · <b>${stu.attendance_30d}</b> treinos (30d)` : ''}
+              </div>
             </div>
           </div>
+        </section>
 
-          ${ST.msg ? `<div class="card" style="padding:10px 12px;margin-bottom:12px;border-color:#22c55e;color:#4ade80">${esc(ST.msg)}</div>` : ''}
-          ${ST.err ? `<div class="card" style="padding:10px 12px;margin-bottom:12px;border-color:#ef4444;color:#fca5a5">${esc(ST.err)}</div>` : ''}
+        ${ST.msg ? `<div class="card" style="padding:10px 12px;margin-top:12px;border-color:#22c55e;color:#4ade80">${esc(ST.msg)}</div>` : ''}
+        ${ST.err ? `<div class="card" style="padding:10px 12px;margin-top:12px;border-color:#ef4444;color:#fca5a5">${esc(ST.err)}</div>` : ''}
 
+        ${vis.show_graduation !== false ? `
+        <section class="card" style="padding:18px;margin-top:12px">
+          <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:8px">
+            <h3 style="margin:0;font-size:15px">Progresso de graduação</h3>
+            <span class="hint" style="font-variant-numeric:tabular-nums">${stripes}/4 graus (${pctGrad}%)</span>
+          </div>
+          <div style="height:8px;border-radius:999px;background:rgba(255,255,255,.08);overflow:hidden;margin-bottom:10px">
+            <div style="height:100%;width:${pctGrad}%;background:var(--accent,#ef4444);border-radius:999px"></div>
+          </div>
+          <p class="hint" style="margin:0 0 12px">${stripes >= 4 ? 'Você completou os 4 graus na faixa atual — pronto para avaliação da próxima faixa!' : `Faltam ${4 - stripes} grau${4 - stripes > 1 ? 's' : ''} para completar o ciclo da faixa ${esc(stu.belt || 'atual')}.`}</p>
+          ${grads.length ? `<div style="display:flex;flex-direction:column;gap:6px">
+            ${grads.map(g => `<div style="display:flex;justify-content:space-between;align-items:center;padding:8px 10px;border-radius:8px;border:1px solid var(--border,rgba(255,255,255,.08));font-variant-numeric:tabular-nums">
+              <span>Faixa <b>${esc(g.to_belt || '—')}</b>${g.to_stripes ? ` · ${g.to_stripes}º grau` : ''}</span>
+              <span class="hint">${esc(String(g.promoted_at || '').slice(0, 10))}</span>
+            </div>`).join('')}
+          </div>` : '<p class="hint" style="margin:0">Ainda sem histórico de promoções registrado.</p>'}
+        </section>` : ''}
+
+        ${vis.show_journal !== false ? `
+        <section class="card" style="padding:18px;margin-top:12px">
+          <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:6px">
+            <h3 style="margin:0;font-size:15px">Diário de treino &amp; meta</h3>
+            <span class="hint" style="font-variant-numeric:tabular-nums">${logs.length} registro${logs.length === 1 ? '' : 's'}</span>
+          </div>
+          ${stu.training_goal ? `<div style="padding:9px 12px;border-radius:9px;background:var(--accent-soft,rgba(239,68,68,.12));border:1px solid var(--accent-line,rgba(239,68,68,.35));font-size:13px;margin-bottom:12px"><b>Sua meta:</b> ${esc(stu.training_goal)}</div>` : '<p class="hint" style="margin:0 0 10px">Defina sua meta de treino abaixo para acompanhar seu ritmo.</p>'}
+          <form id="pf-log-form" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px;margin-bottom:12px">
+            <select class="input" name="focus" aria-label="Foco do treino">
+              <option value="tecnica">Técnica</option>
+              <option value="sparring">Sparring</option>
+              <option value="preparo">Preparo físico</option>
+              <option value="geral">Treino geral</option>
+            </select>
+            <input class="input" type="number" name="duration_min" value="60" min="10" max="240" aria-label="Duração em minutos" placeholder="Minutos">
+            <input class="input" name="note" maxlength="280" placeholder="O que você treinou hoje?" style="grid-column:1 / -1">
+            <button type="submit" class="btn primary" style="grid-column:1 / -1" ${ST.logSaving ? 'disabled' : ''}>${ST.logSaving ? 'Registrando…' : 'Registrar treino rápido'}</button>
+          </form>
+          ${logs.length ? `<div style="display:flex;flex-direction:column;gap:6px">
+            ${logs.slice(0, 5).map(l => `<div style="padding:8px 10px;border-radius:8px;border:1px solid var(--border,rgba(255,255,255,.08));font-size:13px">
+              <div style="display:flex;justify-content:space-between;font-variant-numeric:tabular-nums"><b>${esc(FOCUS_LABELS[l.focus] || l.focus)} · ${l.duration_min} min</b><span class="hint">${esc(l.date)}</span></div>
+              ${l.note ? `<div class="hint" style="margin-top:3px">${esc(l.note)}</div>` : ''}
+            </div>`).join('')}
+          </div>` : ''}
+        </section>` : ''}
+
+        <section class="card" style="padding:18px;margin-top:12px">
+          <h3 style="margin:0 0 12px;font-size:15px">Dados pessoais e avatar</h3>
           <div style="margin-bottom:14px">
             <div class="hint" style="margin-bottom:8px;font-weight:600">Avatares rápidos</div>
             <div style="display:flex;flex-wrap:wrap;gap:8px">
@@ -116,21 +174,28 @@
               ${(stu.avatar_url || stu.avatar_preset) ? `<button type="button" class="btn ghost" id="pf-rm-avatar">Remover avatar</button>` : ''}
             </div>
           </form>
-        </section>
-
-        ${vis.show_graduation !== false && grads.length ? `
-        <section class="card" style="padding:20px;margin-top:12px">
-          <h3 style="margin:0 0 10px;font-size:15px">Histórico de graduação</h3>
-          <div style="display:flex;flex-direction:column;gap:8px">
-            ${grads.map(g => `<div style="display:flex;justify-content:space-between;align-items:center;padding:8px 10px;border-radius:8px;border:1px solid var(--border,rgba(255,255,255,.08))">
-              <span>Faixa <b>${esc(g.to_belt || '—')}</b>${g.to_stripes ? ` · ${g.to_stripes}º grau` : ''}</span>
-              <span class="hint">${esc(String(g.promoted_at || '').slice(0, 10))}</span>
-            </div>`).join('')}
-          </div>
-        </section>` : ''}`;
+        </section>`;
     },
     after(c, el) {
       const sid = encodeURIComponent(c.student.id);
+      const logForm = el.querySelector('#pf-log-form');
+      if (logForm) logForm.onsubmit = async e => {
+        e.preventDefault();
+        ST.logSaving = true; ST.msg = ''; ST.err = '';
+        try {
+          await c.api('POST', `/api/portal/students/${sid}/training-log`, {
+            focus: logForm.elements.focus.value,
+            duration_min: Number(logForm.elements.duration_min.value || 60),
+            note: logForm.elements.note.value.trim()
+          });
+          ST.msg = 'Treino registrado no seu diário!';
+        } catch (err) {
+          ST.err = err.message || 'Erro ao registrar treino.';
+        } finally {
+          ST.logSaving = false;
+          window.dispatchEvent(new HashChangeEvent('hashchange'));
+        }
+      };
       el.querySelectorAll('[data-pf-preset]').forEach(btn => {
         btn.onclick = async () => {
           ST.saving = true; ST.msg = ''; ST.err = '';

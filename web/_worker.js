@@ -1483,11 +1483,37 @@ async function portalRoute(req, rawDb, path, method, body, ctx, scopedTables = n
     try {
       graduations = await all(db, 'SELECT promoted_at, to_belt, to_degrees AS to_stripes FROM promotions WHERE student_id = ? ORDER BY promoted_at DESC LIMIT 8', sid);
     } catch {}
+    let attendance30d = 0;
+    try {
+      const since30 = new Date(Date.now() - 30 * 864e5).toISOString().slice(0, 10);
+      const rAtt = await first(db, `SELECT COUNT(*) n FROM attendance a JOIN lessons l ON l.id = a.lesson_id WHERE a.student_id = ? AND l.date >= ?`, sid, since30);
+      attendance30d = Number(rAtt?.n || 0);
+    } catch {}
+    let academyName = 'Tatame';
+    try {
+      const ac = hasAcadP
+        ? await first(rawDb, 'SELECT name FROM academies WHERE id = ?', acadId)
+        : await first(rawDb, "SELECT value AS name FROM settings WHERE key = 'academy_name'");
+      if (ac && ac.name) academyName = ac.name;
+    } catch {}
     let theme = defaultTheme, visibility = defaultVis;
     try { const t = await getPSet('academy_theme'); if (t) theme = { ...defaultTheme, ...JSON.parse(t) }; } catch {}
     try { const v = await getPSet('portal_visibility'); if (v) visibility = { ...defaultVis, ...JSON.parse(v) }; } catch {}
+    let financeStatus = null;
+    if (visibility.show_finance !== false) {
+      try {
+        const ch = await first(db, `SELECT COUNT(*) total, SUM(CASE WHEN (amount_cents - discount_cents + surcharge_cents) > paid_cents THEN 1 ELSE 0 END) open_n FROM fin_charges WHERE student_id = ? AND cancelled_at IS NULL`, sid);
+        if (!ch || !ch.total) financeStatus = 'sem_cobrancas';
+        else financeStatus = Number(ch.open_n || 0) > 0 ? 'pendente' : 'em_dia';
+      } catch {}
+    }
+    let trainingLogs = [];
+    if (visibility.show_journal !== false) {
+      try { const rawL = await getPSet(`portal_student_logs:${sid}`); if (rawL) trainingLogs = JSON.parse(rawL).slice(0, 10); } catch {}
+    }
     return json({
       ok: true,
+      academy_name: academyName,
       student: {
         id: stu.id,
         name: stu.name,
@@ -1499,11 +1525,49 @@ async function portalRoute(req, rawDb, path, method, body, ctx, scopedTables = n
         avatar_url: avVal,
         avatar_preset: presetVal,
         training_goal: goalVal,
-        graduations: visibility.show_graduation === false ? [] : graduations
+        attendance_30d: visibility.show_attendance === false ? null : attendance30d,
+        finance_status: financeStatus,
+        graduations: visibility.show_graduation === false ? [] : graduations,
+        training_logs: trainingLogs
       },
       theme,
       visibility
     });
+  }
+
+  // ----- Diário rápido de treino do aluno no Portal (pessoal, vinculado à meta; NUNCA expõe students.notes) -----
+  if ((m = path.match(/^\/api\/portal\/students\/([^/]+)\/training-log$/)) && method === 'POST') {
+    const sid = me.students.some(s => s.id === m[1]) ? m[1] : null;
+    if (!sid) throw new HttpError(404, 'Aluno não encontrado.');
+    const acadId = me.academy_id || DEFAULT_ACADEMY_ID;
+    const hasAcadP = Boolean(scopedTables);
+    const getPSet = async k => {
+      const r = hasAcadP
+        ? await first(rawDb, 'SELECT value FROM academy_settings WHERE academy_id = ? AND key = ?', acadId, k)
+        : await first(rawDb, 'SELECT value FROM settings WHERE key = ?', k);
+      return r ? r.value : null;
+    };
+    const setPSet = async (k, v) => {
+      const nowIso = new Date().toISOString();
+      if (hasAcadP) {
+        await rawDb.prepare(`INSERT INTO academy_settings (academy_id, key, value, updated_at) VALUES (?, ?, ?, ?)
+          ON CONFLICT(academy_id, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`).bind(acadId, k, v, nowIso).run();
+      } else {
+        await rawDb.prepare(`INSERT INTO settings (key, value) VALUES (?, ?)
+          ON CONFLICT(key) DO UPDATE SET value = excluded.value`).bind(k, v).run();
+      }
+    };
+    const b = await body();
+    const focus = oneOf(b.focus || 'tecnica', ['tecnica', 'sparring', 'preparo', 'geral'], 'Foco do treino', 'tecnica');
+    const durationMin = Math.max(10, Math.min(240, Math.round(Number(b.duration_min || 60) || 60)));
+    const note = str(b.note ?? '', { min: 0, max: 280, field: 'Observação do treino', required: false });
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(String(b.date || '')) ? String(b.date) : new Date().toISOString().slice(0, 10);
+    let logs = [];
+    try { const rawL = await getPSet(`portal_student_logs:${sid}`); if (rawL) logs = JSON.parse(rawL); } catch {}
+    const entry = { id: crypto.randomUUID(), date, focus, duration_min: durationMin, note, created_at: new Date().toISOString() };
+    logs = [entry, ...logs].slice(0, 30);
+    await setPSet(`portal_student_logs:${sid}`, JSON.stringify(logs));
+    return json({ ok: true, entry, training_logs: logs.slice(0, 10) });
   }
 
   // ----- Mensalidades e recibos no Portal (somente leitura; ver finPortalView) -----
@@ -11205,7 +11269,16 @@ async function route(req, env, url, ctx) {
     let theme = DEFAULT_THEME, visibility = DEFAULT_VIS;
     try { const t = await getAcadSetting('academy_theme'); if (t) theme = { ...DEFAULT_THEME, ...JSON.parse(t) }; } catch {}
     try { const v = await getAcadSetting('portal_visibility'); if (v) visibility = { ...DEFAULT_VIS, ...JSON.parse(v) }; } catch {}
-    return json({ staff_icon: icon, available_icons: STAFF_ICONS, theme, visibility });
+    const note_meta = {};
+    try {
+      const rows = hasAcad
+        ? await all(rawDb, "SELECT key, value FROM academy_settings WHERE academy_id = ? AND key LIKE 'student_note_meta:%'", academyId)
+        : await all(rawDb, "SELECT key, value FROM settings WHERE key LIKE 'student_note_meta:%'");
+      for (const r of rows) {
+        try { note_meta[r.key.slice('student_note_meta:'.length)] = JSON.parse(r.value); } catch {}
+      }
+    } catch {}
+    return json({ staff_icon: icon, available_icons: STAFF_ICONS, theme, visibility, note_meta });
   }
 
   if (path === '/api/customization' && method === 'PUT') {
@@ -11253,10 +11326,12 @@ async function route(req, env, url, ctx) {
     if (!stu) throw new HttpError(404, 'Aluno não encontrado.');
     const b = await body();
     const notes = str(b.notes ?? '', { min: 0, max: 2000, field: 'Notas', required: false });
-    const category = b.category !== undefined ? (oneOf(b.category, ['geral', 'tecnica', 'evolucao', 'atencao'], 'Categoria', 'geral') || 'geral') : null;
+    const category = b.category !== undefined ? (oneOf(b.category, ['geral', 'tecnica', 'evolucao', 'atencao'], 'Categoria', 'geral') || 'geral') : 'geral';
+    const remind_next_class = Boolean(b.remind_next_class);
     await db.prepare('UPDATE students SET notes = ? WHERE id = ?').bind(notes, sid).run();
-    if (category) await setAcadSetting(`student_note_cat:${sid}`, category);
-    return json({ ok: true, id: sid, notes, category: category || 'geral' });
+    const meta = { category, remind_next_class, updated_at: new Date().toISOString() };
+    await setAcadSetting(`student_note_meta:${sid}`, JSON.stringify(meta));
+    return json({ ok: true, id: sid, notes, category, remind_next_class, meta });
   }
 
   // ---------- Painel Super-Admin (exclusivo ao dono do SaaS via SUPERADMIN_EMAILS) ----------
@@ -11350,7 +11425,7 @@ async function route(req, env, url, ctx) {
           total_active_classes: totalActiveClasses
         },
         composition: Object.values(byPlan),
-        plans: SAAS_PLANS.map(p => ({ code: p.code, name: p.name, price_monthly_cents: p.price_monthly_cents, price_yearly_monthly_cents: p.price_yearly_monthly_cents })),
+        plans: SAAS_PLANS.map(p => ({ code: p.code, name: p.name, max_students: p.max_students, price_monthly_cents: p.price_monthly_cents, price_yearly_monthly_cents: p.price_yearly_monthly_cents })),
         gateway: billingGatewayStatus(env),
         academies
       });
@@ -11460,23 +11535,25 @@ async function route(req, env, url, ctx) {
       const nowIso = new Date(nowMs).toISOString();
       const scopedTarget = tenantDb(rawDb, targetId);
 
+      const reason = str(b.reason ?? '', { min: 0, max: 240, field: 'Motivo', required: false });
       if (action === 'extend_trial') {
+        const days = Math.max(1, Math.min(90, Math.round(Number(b.days ?? 7) || 7)));
         const baseMs = Math.max(nowMs, target.trial_ends_at ? Date.parse(target.trial_ends_at) || nowMs : nowMs);
-        const nextEnd = new Date(baseMs + 7 * 864e5).toISOString();
+        const nextEnd = new Date(baseMs + days * 864e5).toISOString();
         await rawDb.batch([
           rawDb.prepare(`UPDATE academies SET subscription_status = 'trialing', trial_ends_at = ?, updated_at = ? WHERE id = ?`).bind(nextEnd, nowIso, targetId),
-          audit(scopedTarget, 'superadmin_extend_trial', { actor: me.id, detail: { dias: 7 } })._rawStmt
+          audit(scopedTarget, 'superadmin_extend_trial', { actor: me.id, detail: { dias: days, ...(reason ? { motivo: reason } : {}) } })._rawStmt
         ]);
       } else if (action === 'activate') {
         const nextPlan = oneOf(b.plan_code, SAAS_PLAN_CODES, 'Plano', target.plan_code);
         await rawDb.batch([
           rawDb.prepare(`UPDATE academies SET subscription_status = 'active', plan_code = ?, updated_at = ? WHERE id = ?`).bind(nextPlan, nowIso, targetId),
-          audit(scopedTarget, 'superadmin_activate', { actor: me.id, detail: { plano: nextPlan } })._rawStmt
+          audit(scopedTarget, 'superadmin_activate', { actor: me.id, detail: { plano: nextPlan, ...(reason ? { motivo: reason } : {}) } })._rawStmt
         ]);
       } else if (action === 'suspend') {
         await rawDb.batch([
           rawDb.prepare(`UPDATE academies SET subscription_status = 'canceled', updated_at = ? WHERE id = ?`).bind(nowIso, targetId),
-          audit(scopedTarget, 'superadmin_suspend', { actor: me.id, detail: {} })._rawStmt
+          audit(scopedTarget, 'superadmin_suspend', { actor: me.id, detail: reason ? { motivo: reason } : {} })._rawStmt
         ]);
       }
       const updated = await first(rawDb, 'SELECT id, name, slug, plan_code, subscription_status, billing_cycle, trial_ends_at, updated_at FROM academies WHERE id = ?', targetId);
