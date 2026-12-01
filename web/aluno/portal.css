@@ -36,8 +36,8 @@
   --r: 9px;
   --r-lg: 12px;
   --ring: 0 0 0 2px #0A0A0B, 0 0 0 4px rgba(229, 56, 59, .65);
-  --font: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-  --title: 'Cy Grotesk Grand', 'Plus Jakarta Sans', -apple-system, 'Segoe UI', sans-serif;   /* títulos e números grandes (só Light: fonts/fonts.css) */
+  --font: 'Inclusive Sans', 'Plus Jakarta Sans', system-ui, sans-serif;
+  --title: 'Archivo', 'Inclusive Sans', system-ui, sans-serif;   /* títulos e números grandes (só Light: fonts/fonts.css) */
   --ease: cubic-bezier(.2, .8, .2, 1);
   --nav-h: 64px;
   color-scheme: dark;
