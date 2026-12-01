@@ -194,6 +194,9 @@ const T = [
   ['POST', `/api/portal/students/${stu.id}/events/00000000-0000-4000-8000-000000000000/cancel`, {}, [401, 401, 401]],
   ['GET', `/api/portal/students/${stu.id}/evolution`, null, [401, 401, 401]],
   ['GET', '/api/portal/messages', null, [401, 401, 401]],
+  // Termo de Responsabilidade e PAR-Q (018): rotas do Portal exigem sessão do Portal (a da equipe não vale); o interruptor é do administrador.
+  ['GET', '/api/portal/terms', null, [401, 401, 401]],
+  ['POST', '/api/portal/terms/accept', {}, [401, 401, 401]],
   ['POST', '/api/portal/messages/00000000-0000-4000-8000-000000000000/read', {}, [401, 401, 401]],
   // Diário de Aulas (equipe). Escrever: professor da aula, quem a registrou ou admin (a aula da matriz foi registrada pelo admin).
   ['GET', '/api/journal', null, [401, 'ok', 'ok']],
@@ -295,6 +298,9 @@ const T = [
   ['POST', `/api/stock/movements/${stkMov.id}/correct`, { request_id: 'req-matriz-cor-1', note: 'lançado errado' }, [401, 403, 'ok']],
   ['GET', '/api/stock/overview', null, [401, 'ok', 'ok']],
   ['GET', `/api/students/${stu.id}/materials`, null, [401, 'ok', 'ok']],
+  ['GET', `/api/students/${stu.id}/terms`, null, [401, 'ok', 'ok']],   // 018: situação do termo/PAR-Q na ficha (equipe toda: o professor precisa saber das restrições)
+  ['PUT', '/api/settings/terms', { required: true }, [401, 403, 'ok']],
+  ['PUT', '/api/settings/terms', {}, [401, 403, 400]],
   ['GET', '/api/stock/nada', null, [401, 404, 404]],
   // GRD-01: os dois perfis consultam, incluem aluno, promovem, anotam e avaliam; configuração, correção e anulação só o administrador.
   ['GET', '/api/grad/systems', null, [401, 'ok', 'ok']],

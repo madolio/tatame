@@ -50,6 +50,9 @@ export const RULES = {
     pass_hash: ifSet('pass_hash', "'anonimizado'"), pass_salt: ifSet('pass_salt', "'anonimizado'"), active: 'keep', created_by: 'keep', created_at: dayOnly('created_at'), activated_at: dayOnly('activated_at'), last_login_at: 'NULL' } },
   portal_links: { columns: { id: 'keep', account_id: 'keep', student_id: 'keep', relation: 'keep', created_by: 'keep', created_at: 'keep', revoked_by: 'keep', revoked_at: 'keep' } },
   portal_invites: { drop: true },
+  // 018 (Termo e PAR-Q): o nome de quem aceitou é pseudonimizado; respostas e observações de saúde são descartadas na cópia; versão, papel e situação ficam.
+  terms_acceptances: { columns: { id: 'keep', student_id: 'keep', account_id: 'keep', accepted_name: `'Responsável ' || ${ord('terms_acceptances')}`, accepted_role: 'keep', terms_version: 'keep',
+    parq_answers: "'[]'", health_status: 'keep', health_notes: 'NULL', accepted_at: dayOnly('accepted_at') } },
   access_invites: { drop: true },   // 016: convites de entrada e recuperação (e-mail, nome, hash do token): descartada na cópia, como portal_invites e password_resets
   portal_sessions: { drop: true },
   // 006 (Diário de Aulas): texto livre escrito pela equipe (pode citar alunos): sempre substituído. Técnicas citadas são ids.

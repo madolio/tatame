@@ -1,0 +1,32 @@
+/* Página pública de Aula Experimental (/<slug>/experimental): mobile-first, identidade escura do Tatame. */
+:root { --bg: #0A0A0B; --surface: #121214; --line: rgba(255,255,255,.1); --text: #F2F2F3; --text-2: #CBD5E1; --muted: #94A3B8; --accent: #E5383B; --accent-hv: #DC2228; --good: #3CC08E; --bad: #FF5C6C;
+  --font: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; --title: 'Cy Grotesk Grand', 'Plus Jakarta Sans', -apple-system, 'Segoe UI', sans-serif; font-synthesis: none; }
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--font); font-size: 16px; line-height: 1.5; -webkit-text-size-adjust: 100%; }
+.xp { max-width: 520px; margin: 0 auto; padding: max(20px, env(safe-area-inset-top)) 16px max(32px, env(safe-area-inset-bottom)); }
+.xp-brand { display: flex; align-items: center; gap: 10px; margin: 4px 0 22px; }
+.xp-mark { width: 38px; height: 38px; border-radius: 11px; background: var(--accent); display: grid; place-items: center; font-weight: 800; font-size: 19px; color: #fff; flex: none; }
+.xp-brand b { display: block; font-size: 15px; line-height: 1.2; }
+.xp-brand small { color: var(--muted); font-size: 12.5px; }
+h1 { font-family: var(--title); font-weight: 300; font-size: 34px; line-height: 1.08; letter-spacing: -.015em; margin: 0 0 10px; }
+.xp-lead { color: var(--text-2); margin: 0 0 22px; }
+.xp-card { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 18px 16px; }
+form { display: grid; gap: 14px; }
+label { display: grid; gap: 6px; font-size: 13.5px; font-weight: 600; color: var(--text-2); }
+label small { font-weight: 400; color: var(--muted); }
+input, select { width: 100%; min-height: 48px; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--bg); color: var(--text); font: inherit; font-size: 16px; }
+input:focus, select:focus, button:focus-visible, .xp-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.xp-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.xp-chip { min-height: 40px; padding: 8px 14px; border-radius: 999px; border: 1px solid var(--line); background: transparent; color: var(--text-2); font: inherit; font-size: 14px; cursor: pointer; }
+.xp-chip[aria-pressed="true"] { background: rgba(229,56,59,.16); border-color: var(--accent); color: #fff; }
+.xp-btn { min-height: 52px; border: 0; border-radius: 12px; background: var(--accent); color: #fff; font: inherit; font-size: 16px; font-weight: 700; cursor: pointer; }
+.xp-btn:hover { background: var(--accent-hv); } .xp-btn:disabled { opacity: .6; cursor: progress; }
+.xp-err { color: var(--bad); font-size: 14px; min-height: 20px; margin: 0; }
+.xp-hp { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; }
+.xp-note { color: var(--muted); font-size: 12.5px; margin: 14px 0 0; }
+.xp-ok { text-align: center; padding: 28px 8px; }
+.xp-ok .xp-tick { width: 56px; height: 56px; border-radius: 50%; background: rgba(60,192,142,.14); color: var(--good); display: grid; place-items: center; margin: 0 auto 14px; font-size: 28px; }
+.xp-ok h2 { font-family: var(--title); font-weight: 300; font-size: 28px; margin: 0 0 8px; }
+.xp-foot { margin-top: 26px; text-align: center; color: var(--muted); font-size: 12.5px; }
+.xp-foot a { color: var(--muted); }
+@media (min-width: 700px) { .xp { padding-top: 56px; } h1 { font-size: 42px; } }

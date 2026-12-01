@@ -37,3 +37,9 @@ Contas extras do Portal (`bruno@`, `camila@`, `henrique@`, `dias@`, `moreira@` e
   - Mural: 2 avisos.
   - Eventos: 2 eventos publicados.
   - CRM: 4 interessados.
+
+## Fase 2: WhatsApp, Aula Experimental e Termo/PAR-Q
+
+- **Aula Experimental (página pública):** `http://localhost:8890/academia-padrao/experimental`. O pedido cai em Interessados (Acompanhamento), com origem "site". O Admin copia o link em Convites ("Link da Aula Experimental"). O seed já traz 3 pedidos.
+- **Termo de Responsabilidade e PAR-Q:** a exigência vem LIGADA na demo (interruptor em Ajustes). **Ana (aluno) e Carla (família) entram com o aceite pendente**, para você ver a tela do primeiro acesso. As demais contas do Portal já aceitaram; Henrique e Davi têm restrição de saúde, visível na Ficha 360° (cartão "Termo e PAR-Q").
+- **WhatsApp (`wa.me`):** convite pronto em Convites, "Cobrar" em Financeiro › Inadimplência e Cobranças, e "WhatsApp" no Radar (Acompanhamento › Retenção). Abre o seu WhatsApp com a mensagem pronta; o Tatame não envia nada sozinho.

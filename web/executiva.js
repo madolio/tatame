@@ -113,7 +113,7 @@ async function exLoad() {
     };
     const btnCopy = $('#ex-ob-copy');
     if (btnCopy) btnCopy.onclick = async () => {
-      const fullUrl = location.origin + (d.trial_url || '/site');
+      const fullUrl = location.origin + (d.trial_url || ('/' + (d.academy_slug || 'academia') + '/experimental'));
       try { if (navigator.clipboard) await navigator.clipboard.writeText(fullUrl); } catch {}
       await api('POST', '/api/admin/onboarding/trial-copied', {}).catch(() => {});
       const fresh = await soft('/api/admin/onboarding');

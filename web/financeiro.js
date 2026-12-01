@@ -134,7 +134,7 @@ function finOvHtml() {
 // ---------- cobranças ----------
 const finChargeRow = c => `<button class="item fin-row" data-act="fin-charge" data-id="${c.id}">
   <span class="grow"><b class="ellipsis">${esc(c.student.name)}</b><span class="muted xs ellipsis" style="display:block">${esc(c.description)} · vence ${finDate(c.due_date)}${c.days_late ? ` · <span class="fin-late">${c.days_late} dia${c.days_late === 1 ? '' : 's'} de atraso</span>` : ''}</span></span>
-  <span class="fin-amt"><b class="num">${brl(c.status === 'paga' || c.status === 'cancelada' ? c.total_cents : c.open_cents)}</b>${finTag(c.status)}${c.partial && c.status === 'vencida' ? '<span class="tag fin-tag warn">Parcial</span>' : ''}</span></button>`;
+  <span class="fin-amt"><b class="num">${brl(c.status === 'paga' || c.status === 'cancelada' ? c.total_cents : c.open_cents)}</b>${finTag(c.status)}${c.partial && c.status === 'vencida' ? '<span class="tag fin-tag warn">Parcial</span>' : ''}</span>${window.TatameWA && c.open_cents > 0 && c.status !== 'paga' && c.status !== 'cancelada' ? TatameWA.inRow(TatameWA.forCharge(c.student.id, c.student.name, c.open_cents, c.due_date, c.status === 'vencida'), c.status === 'vencida' ? 'Cobrar' : 'Lembrar') : ''}</button>`;
 function finChargeListHtml() {
   if (FIN.chErr && !FIN.ch) return finErr(FIN.chErr, 'fin-retry');
   if (!FIN.ch) return finSkel(4);
@@ -166,7 +166,7 @@ function finDelHtml() {
     <div class="toolbar fin-tools"><div class="chips">${[[1, 'Todos os atrasos'], [16, 'Mais de 15 dias'], [31, 'Mais de 30 dias'], [61, 'Mais de 60 dias']].map(([n, l]) => `<button class="chip ${FIN.dmin === n ? 'on' : ''}" data-act="fin-del-min" data-id="${n}">${l}</button>`).join('')}</div></div>
     ${d.students.length ? `<div class="list">${d.students.map(s => `<a class="item fin-row" href="#aluno/${s.student.id}" data-act="fin-open-student" data-id="${s.student.id}">
       <span class="grow"><b class="ellipsis">${esc(s.student.name)}</b><span class="muted xs" style="display:block">${s.charges} cobrança${s.charges === 1 ? '' : 's'} vencida${s.charges === 1 ? '' : 's'} · desde ${finDate(s.oldest_due)}</span></span>
-      <span class="fin-amt"><b class="num">${brl(s.open_cents)}</b><span class="tag fin-tag bad">${s.max_days} dia${s.max_days === 1 ? '' : 's'}</span></span></a>`).join('')}</div>`
+      <span class="fin-amt"><b class="num">${brl(s.open_cents)}</b><span class="tag fin-tag bad">${s.max_days} dia${s.max_days === 1 ? '' : 's'}</span></span>${window.TatameWA ? TatameWA.inRow(TatameWA.forCharge(s.student.id, s.student.name, s.open_cents, s.oldest_due, true), 'Cobrar') : ''}</a>`).join('')}</div>`
     : '<div class="card empty"><b>Ninguém em atraso</b>Nenhuma cobrança vencida neste filtro.</div>'}
     <div class="section-title"><h2>Histórico de regularização</h2><span class="muted xs">últimos 90 dias</span></div>
     ${d.regularizations.length ? `<div class="list">${d.regularizations.map(finPayRow).join('')}</div>` : '<div class="card empty tight">Nenhum pagamento em atraso nos últimos 90 dias.</div>'}`;

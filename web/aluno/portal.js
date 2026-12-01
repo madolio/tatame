@@ -353,7 +353,10 @@
     isCurrent: (c, key) => route() === key && !stale(c),
     // Família (Sprint 4): agrupar entregas iguais de irmãos e o selo com o nome do filho, para as telas de mensagens.
     groupMessages: items => groupMessages(items),
-    kidTag: (me, kid) => kidTag(me, kid)
+    kidTag: (me, kid) => kidTag(me, kid),
+    // Termo e PAR-Q (aluno/termo.js): a tela precisa da sessão, da raiz e de recarregar a conta depois do aceite.
+    authed: (...a) => authed(...a), root, getMe: () => S.me, academy: () => S.academy, render: () => render(),
+    refreshMe: async () => { S.me = await authed('GET', '/api/portal/me'); }
   });
 
   // ---------- Diário de aulas (Portal) ----------
@@ -703,6 +706,8 @@
     if (r === 'convite' || r === 'recuperar') return renderInviteLink(r);
     if (PUBLIC.includes(r)) { if (S.me) return go('inicio'); return r === 'ativar' ? renderActivate() : renderLogin(); }
     if (!S.me) return go('entrar');
+    // Termo de Responsabilidade e PAR-Q: enquanto houver aceite pendente (e a academia exigir), nenhuma outra tela abre.
+    if (S.me.terms && S.me.terms.pending > 0 && window.PortalTermo) return window.PortalTermo.show();
     if (!VIEWS[r] || (r === 'familia' && !hasFamily(S.me))) return go('inicio');
     renderShell(r);
   }
