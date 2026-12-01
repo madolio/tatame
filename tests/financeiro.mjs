@@ -174,7 +174,7 @@ ok(consistent(), 'pago de cada cobrança = soma dos pagamentos não estornados')
 console.log('-- inadimplência --');
 r = await call(admin, 'GET', '/api/fin/delinquency');
 const hen = r.body.students.find(s => s.student.id === HEN);
-ok(r.status === 200 && hen && hen.open_cents === overdueOf(HEN) && hen.open_cents === 5000 + 18000 && hen.max_days === Math.round((Date.parse(TODAY) - Date.parse(PREV2 + '-10')) / 864e5) && r.body.total_cents >= 13000, 'aluno inadimplente: valor em aberto e dias de atraso corretos');
+ok(r.status === 200 && hen && hen.open_cents === overdueOf(HEN) && hen.open_cents === 5000 + (CUR + '-10' < TODAY ? 18000 : 0) && hen.max_days === Math.round((Date.parse(TODAY) - Date.parse(PREV2 + '-10')) / 864e5) && r.body.total_cents >= 5000, 'aluno inadimplente: valor em aberto e dias de atraso corretos');
 ok(Object.values(r.body.buckets).reduce((a, b) => a + b.charges, 0) === r.body.charges.length && r.body.delinquency_pct > 0, 'faixas de atraso e taxa de inadimplência');
 ok(r.body.regularizations.some(p => p.charge.id === C2 || p.charge.id === C1), 'regularizações: pagamentos feitos depois do vencimento');
 ok((await call(admin, 'GET', '/api/fin/delinquency?q=Lucas')).body.students.every(s => s.student.name.startsWith('Lucas')), 'filtro por nome');
