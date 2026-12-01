@@ -163,15 +163,22 @@ assert.deepEqual(audits.sort(), ['superadmin_activate', 'superadmin_extend_trial
 const envNoSa = makeEnv({});
 assert.equal((await call(ckSA, 'GET', '/api/superadmin/overview', null, envNoSa, 'https://tatame.test')).status, 403, 'sem SUPERADMIN_EMAILS em produção/homolog -> 403');
 console.log('ok   Super-Admin (401 anônimo, 403 Admin/Professor, 200 Super-Admin, ações + auditoria)');
-// 4. Roteamento de domínios oficiais (admin.madolio.com.br, /lp, /app)
+// 4. Roteamento de domínios oficiais (admin.madolio.com.br, tatame.madolio.com, tatame.madolio.com.br)
 const rAdminHost = await call('', 'GET', '/', null, env, 'https://admin.madolio.com.br');
 assert.equal(rAdminHost.status, 302);
 assert.equal(rAdminHost.headers.get('location'), '/superadmin');
+assert.equal(rAdminHost.headers.get('cache-control'), 'no-store');
+const rLpRoot = await call('', 'GET', '/', null, env, 'https://tatame.madolio.com');
+assert.equal(rLpRoot.status, 302);
+assert.equal(rLpRoot.headers.get('location'), 'https://tatame-landing.sneakpeek.workers.dev/');
+assert.equal(rLpRoot.headers.get('cache-control'), 'no-store');
 const rLp = await call('', 'GET', '/lp', null, env, 'https://tatame.madolio.com.br');
 assert.equal(rLp.status, 302);
 assert.equal(rLp.headers.get('location'), 'https://tatame-landing.sneakpeek.workers.dev/');
 const rApp = await call('', 'GET', '/app', null, env, 'https://tatame.madolio.com.br');
 assert.equal(rApp.status, 308);
 assert.equal(rApp.headers.get('location'), '/');
-console.log('ok   roteamento de domínios (admin.madolio.com.br -> /superadmin, /lp -> LP oficial, /app -> /)');
+const rAppRoot = await call('', 'GET', '/', null, env, 'https://tatame.madolio.com.br');
+assert.equal(rAppRoot.status, 200);
+console.log('ok   roteamento de domínios (admin.madolio.com.br -> /superadmin, tatame.madolio.com/ e /lp -> LP oficial, tatame.madolio.com.br/ -> App)');
 console.log('\nGTM + ONBOARDING + SUPERADMIN OK');
