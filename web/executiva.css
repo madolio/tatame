@@ -63,3 +63,9 @@
   /* 4 atalhos do Hoje no Tatame (com o Financeiro): grade 2x2 */
   .cc-actions:has(> :nth-child(4)) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+/* Linha de espera dos alertas que ainda dependem de uma rota lenta (carregamento progressivo) */
+.ex-al-wait a { pointer-events: none; border-style: dashed; }
+.ex-al-wait .ex-dot { background: var(--muted); animation: ex-pulse 1.2s ease-in-out infinite; }
+@keyframes ex-pulse { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .ex-al-wait .ex-dot { animation: none; } }

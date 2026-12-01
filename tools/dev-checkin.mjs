@@ -20,7 +20,7 @@ const WEB = path.join(ROOT, 'web'), PORT = Number(process.argv[2] || 8788);
 
 const DB = makeD1(); DB.load(path.join(ROOT, 'db/schema.sql')); DB.load(path.join(ROOT, 'db/seed_tecnicas.sql'));
 const SETUP = generateCode(); DB.raw.exec(buildSetupSql(SETUP));
-const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json', '.json': 'application/json' };
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json', '.json': 'application/json', '.woff2': 'font/woff2' };
 const env = { DB, ASSETS: { fetch: async req => {
   let p = decodeURIComponent(new URL(req.url).pathname); if (p.endsWith('/')) p += 'index.html';
   let f = path.normalize(path.join(WEB, p)); if (!f.startsWith(WEB)) return new Response('nf', { status: 404 });

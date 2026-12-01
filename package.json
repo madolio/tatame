@@ -35,6 +35,7 @@
     "test:e2e:convite-link": "node tests/e2e_convite_link.mjs",
     "demo": "node tools/seed-demo-completo.mjs",
     "test:seed-demo": "node tools/seed-demo-completo.mjs --check",
+    "test:e2e:fontes": "node tests/e2e_fontes.mjs",
     "test:e2e:home": "node tests/e2e_admin_home.mjs",
     "test:decisoes": "node tests/decisoes_produto.mjs",
     "test:e2e:admin": "node tests/e2e_admin_evolution.mjs",

@@ -35,7 +35,7 @@
   align-items: start;
 }
 @media (max-width: 860px) {
-  .cm-grid-2 { grid-template-columns: 1fr; }
+  .cm-grid-2 { grid-template-columns: minmax(0, 1fr); }
 }
 
 .cm-tabs-wrap {
@@ -245,3 +245,6 @@
   background: var(--tk-surface-2, #18181B);
   border: 1px solid var(--tk-border, rgba(255, 255, 255, .08));
 }
+
+/* Celular: as colunas do grid nunca passam da largura da tela (uma coluna 1fr cresce até o conteúdo mais largo e estourava o layout em 390px). */
+.cm-grid-2 > * { min-width: 0; }

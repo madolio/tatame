@@ -104,7 +104,7 @@ await step('prévia com registros auxiliares: contagens, tarefa aberta e conta d
   const inv = (await api(admin, 'POST', `/api/students/${B}/portal/invite`, { kind: 'student', email: 'bruna@x.test' })).j.issued;
   await api('', 'POST', '/api/portal/activate', { email: 'bruna@x.test', code: inv.code, password: 'portal-senha-26', password_confirm: 'portal-senha-26' });
   addCheckin(B); addCheckin(B, 'rejected');
-  await api(admin, 'POST', `/api/students/${B}/interactions`, { kind: 'whatsapp', body: 'Contato', outcome: 'quer_voltar', occurred_at: `${today}T10:00` });
+  await api(admin, 'POST', `/api/students/${B}/interactions`, { kind: 'whatsapp', body: 'Contato', outcome: 'quer_voltar', occurred_at: `${new Date(Date.parse(today + 'T12:00:00Z') - 864e5).toISOString().slice(0, 10)}T10:00` });   // ontem: com a hora de hoje a interação cairia no futuro antes das 10h
   await api(admin, 'POST', '/api/crm/tasks', { student_id: B, title: 'Ligar para a aluna', due_date: today, assignee_id: BIA });
   await api(admin, 'POST', '/api/crm/leads', { name: 'Indicado pela Bruna', phone: '11 98888-7777', source: 'indicacao', referred_student_id: B });
   await openDelete(d, B);

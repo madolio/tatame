@@ -21,7 +21,8 @@
   --good-soft: rgba(60,192,142,.12); --warn-soft: rgba(232,180,76,.12); --bad-soft: rgba(255,92,108,.12);
   --r-xs: 5px; --r-sm: 7px; --r: 10px; --r-lg: 14px;
   --font: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-  --display: 'Plus Jakarta Sans', 'Archivo', -apple-system, 'Segoe UI', sans-serif;
+  --display: 'Plus Jakarta Sans', -apple-system, 'Segoe UI', sans-serif;
+  --title: 'Cy Grotesk Grand', 'Plus Jakarta Sans', -apple-system, 'Segoe UI', sans-serif;   /* títulos e números grandes (só Light: fonts/fonts.css) */
   --ease: cubic-bezier(.2,.8,.2,1);
   --nav-h: 62px;
   color-scheme: dark;
@@ -55,7 +56,7 @@ b, strong { font-weight: 700; }
 @media (min-width: 900px) { .top h1 { font-size: 32px; } }
 
 /* Título de seção: hierarquia grotesk limpa com régua sutil e ação à direita */
-.section-title { display: flex; align-items: center; gap: 14px; margin: 32px 0 12px; min-height: 24px; }
+.section-title { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin: 32px 0 12px; min-height: 24px; }   /* wrap: título longo + ação à direita descem para a linha seguinte em vez de passar da tela */
 .section-title::after { content: ''; flex: 1; height: 1px; background: var(--line); order: 1; }
 .section-title > :not(h2) { order: 2; }
 .section-title h2 { display: flex; align-items: center; gap: 8px; margin: 0; font-family: var(--display); font-size: 15px; font-weight: 700; letter-spacing: -.015em; color: var(--text); white-space: nowrap; }
@@ -694,3 +695,8 @@ table.rules.rules-ro td.num.empty-val { color: var(--faint); font-weight: 400; }
 .es b { color: var(--text); font-size: 14.5px; font-weight: 700; }
 .es p { margin: 0; max-width: 46ch; font-size: 13px; line-height: 1.5; }
 .es .es-act { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
+
+/* Tipografia (fonts/fonts.css): Cy Grotesk Grand Light nos títulos e números grandes; texto de interface em Plus Jakarta Sans.
+   O Light é o único peso da Cy Grotesk Grand: sem negrito sintetizado, e o peso 300 é fixado aqui (as regras de cada tela pedem 600–800). */
+:root { font-synthesis: none; }
+.top h1, .stat-value, .cc-big, .ex-big, .tm-title, .tm-kpis b, .ck-head-main h2, .ax-hero h1, .ig-kpi b, .fin-stat b { font-family: var(--title); font-weight: 300 !important; letter-spacing: -.015em; }

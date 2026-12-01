@@ -64,14 +64,15 @@ assert.equal(OV.series.at(-1).open_cents, OV.open_cents, 'em aberto do mês na s
 
 const browser = await chromium.launch(process.env.TATAME_CHROME ? { executablePath: process.env.TATAME_CHROME } : {});
 const errors = [];
-async function ctxFor(width, ck) {
+async function ctxFor(width, ck, delay = {}) {
   const ctx = await browser.newContext({ viewport: { width, height: 900 }, serviceWorkers: 'block', ...(width < 500 ? { isMobile: true, hasTouch: true, deviceScaleFactor: 2 } : {}) });
   const [k, v] = ck.split('='); await ctx.addCookies([{ name: k, value: v, domain: 'tatame.test', path: '/', httpOnly: true, secure: true, sameSite: 'Lax' }]);
   const calls = [];
   await ctx.route('**/*', async route => {
     const req = route.request(), u = new URL(req.url());
     if (u.host !== 'tatame.test') return route.fulfill({ status: 200, contentType: 'text/css', body: '' });
-    calls.push(req.method() + ' ' + u.pathname);
+    calls.push(req.method() + ' ' + u.pathname + u.search);
+    if (delay[u.pathname]) await new Promise(r => setTimeout(r, delay[u.pathname]));
     const r = await W.fetch(new Request(req.url(), { method: req.method(), headers: await req.allHeaders(), body: ['GET', 'HEAD'].includes(req.method()) ? undefined : req.postDataBuffer() }), env);
     const hd = {}; r.headers.forEach((v2, k2) => { hd[k2] = v2; });
     await route.fulfill({ status: r.status, headers: hd, body: Buffer.from(await r.arrayBuffer()) });
@@ -90,7 +91,7 @@ for (const WID of [1280, 390]) {
   await step(`administrador (${WID}px): 4 indicadores do negócio no topo, com os valores da API`, async () => {
     const before = auditN();
     await p.goto('https://tatame.test/'); await p.waitForSelector('.ex');
-    await p.waitForFunction(() => !document.querySelector('.ex .skeleton, .ex-row .skeleton'));
+    await p.waitForFunction(() => !document.querySelector('.ex .skeleton, .ex-row .skeleton, .ex-al-wait'));
     assert.equal(await p.evaluate(() => document.querySelector('#main > .top').nextElementSibling.className), 'ex', 'indicadores logo abaixo do título');
     assert.deepEqual(await p.$$eval('.ex-kpi', a => a.map(x => x.dataset.k)), ['receita', 'inadimplencia', 'base', 'frequencia']);
     const kpi = async k => norm(await p.textContent(`.ex-kpi[data-k=${k}]`));
@@ -116,9 +117,9 @@ for (const WID of [1280, 390]) {
   await step(`administrador (${WID}px): ações gerenciais consolidadas, cada uma com o seu destino`, async () => {
     const al = await p.$$eval('#ex-alerts li', ls => ls.map(l => ({ k: l.dataset.alert, cls: l.className, t: l.innerText.replace(/\s+/g, ' ').trim(), href: l.querySelector('a').getAttribute('href') })));
     const by = k => al.find(a => a.k === k);
-    assert.ok(by('atraso') && by('atraso').cls.includes('bad') && new RegExp(`${OV.overdue_charges} mensalidades atrasadas`).test(by('atraso').t) && by('atraso').href === '#financeiro/inadimplencia', JSON.stringify(by('atraso')));
+    assert.ok(by('atraso') && by('atraso').cls.includes('bad') && new RegExp(`${OV.overdue_charges} mensalidades? atrasadas?`).test(by('atraso').t) && by('atraso').href === '#financeiro/inadimplencia', JSON.stringify(by('atraso')));
     assert.ok(by('risco') && /1 aluno em risco de evasão/.test(by('risco').t) && by('risco').href === '#acompanhamento');
-    assert.ok(by('vencendo') && /1 mensalidade vence nos próximos 7 dias/.test(by('vencendo').t), 'mensalidade vencendo em 7 dias');
+    assert.ok(by('vencendo') && new RegExp(`${OV.upcoming.length} mensalidades? vence(m)? nos próximos 7 dias`).test(by('vencendo').t), 'mensalidade vencendo em 7 dias');
     assert.ok(by('estoque') && /1 item com estoque baixo/.test(by('estoque').t) && by('estoque').href === '#estoque');
     assert.ok(by('graduacao') && by('graduacao').href === '#graduacao');
     assert.ok(by('convites') && /1 convite pendente/.test(by('convites').t) && by('convites').href === '#convites');
@@ -140,6 +141,27 @@ for (const WID of [1280, 390]) {
   await ctx.close();
   void calls;
 }
+
+// Carregamento progressivo: com o Financeiro lento (2,5 s), a estrutura, os números locais, "Hoje no Tatame" e os alertas das outras
+// rotas aparecem antes; só os blocos do Financeiro esperam a própria resposta. A Home pede /api/fin/overview?lite=1.
+await step('administrador (1280px): carregamento progressivo, o Financeiro lento não segura o resto da Home', async () => {
+  const { ctx, page: p, calls } = await ctxFor(1280, adm, { '/api/fin/overview': 2500 });
+  const t0 = Date.now(); await p.goto('https://tatame.test/'); await p.waitForSelector('.ex');
+  await p.waitForSelector('#ex-alerts [data-alert=risco]'); await p.waitForSelector('#ex-alerts [data-alert=estoque]'); await p.waitForSelector('#ex-alerts [data-alert=convites]');
+  const early = Date.now() - t0;
+  assert.ok(await p.locator('#ex-receita .skeleton').count() === 1 && await p.locator('#ex-inad .skeleton').count() === 1 && await p.locator('#ex-rev .skeleton').count() === 1, 'KPIs financeiros ainda em esqueleto');
+  assert.ok(await p.locator('.ex-kpi[data-k=base]').textContent().then(s => /ativos/.test(s)), 'Base & Retenção já preenchida (dados locais)');
+  assert.ok(await p.locator('.ex-today .today').count() === 1, '"Hoje no Tatame" já visível');
+  assert.ok(await p.locator('#ex-alerts .ex-al-wait').count() === 1, 'linha de espera dos alertas do Financeiro');
+  assert.equal(await p.locator('#ex-alerts [data-alert=atraso]').count(), 0, 'alerta de atraso só depois do Financeiro');
+  assert.ok(early < 2400, `blocos rápidos apareceram sem esperar o Financeiro (${early} ms)`);
+  await p.waitForFunction(() => !document.querySelector('.ex .skeleton, .ex-al-wait')); assert.ok(await p.locator('#ex-alerts [data-alert=atraso]').count() === 1 && await p.locator('#ex-rev .ex-bar').count() > 0, 'Financeiro preenche KPIs, alerta e gráfico quando responde');
+  assert.ok(calls.some(c => c === 'GET /api/fin/overview?lite=1'), 'a Home pede o resumo enxuto (?lite=1)');
+  const lite = (await call(adm, 'GET', '/api/fin/overview?lite=1')).j, full = (await call(adm, 'GET', '/api/fin/overview')).j;
+  assert.deepEqual(lite.pending_generation, [], 'lite não simula a geração'); assert.ok(full.pending_generation.length === 2, 'tela do Financeiro continua com as simulações');
+  for (const k of ['received_cents', 'expected_cents', 'overdue_cents', 'overdue_students', 'series']) assert.deepEqual(lite[k], full[k], 'mesmos números: ' + k);
+  await ctx.close();
+});
 
 for (const WID of [1280, 390]) {
   const { ctx, page: q, calls } = await ctxFor(WID, prof);

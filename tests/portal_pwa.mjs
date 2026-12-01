@@ -38,9 +38,10 @@ ok(!/<script>[^<]/.test(off) && !/href="\/"/.test(off) && off.includes('href="/a
 // ---------- service workers ----------
 const sw = read('aluno/sw.js'), root = read('sw.js');
 const shell = JSON.parse(sw.match(/const SHELL = (\[[^\]]+\])/)[1].replace(/'/g, '"'));
-for (const u of shell) ok(u.startsWith('/aluno/') && existsSync(join(WEB, u.slice(1))), `pré-cache do portal: ${u} existe`);
+// Só /aluno/ e as fontes do próprio app (/fonts/, para o Portal funcionar offline com a mesma tipografia): nada mais fora do escopo do portal.
+for (const u of shell) ok((u.startsWith('/aluno/') || u.startsWith('/fonts/')) && existsSync(join(WEB, u.slice(1))), `pré-cache do portal: ${u} existe`);
 ok(!shell.some(u => /api|portal\.js/.test(u)), 'pré-cache do portal sem API e sem portal.js');
-ok(/!url\.pathname\.startsWith\('\/aluno\/'\)\) return;/.test(sw), 'SW do portal só trata /aluno/: /api/portal/* e /api/status passam direto');
+ok(/!\(url\.pathname\.startsWith\('\/aluno\/'\) \|\| url\.pathname\.startsWith\('\/fonts\/'\)\)\) return;/.test(sw), 'SW do portal só trata /aluno/ e /fonts/: /api/portal/* e /api/status passam direto');
 ok(!/addEventListener\('(sync|periodicsync|push)'/.test(sw) && !/backgroundFetch|indexedDB/.test(sw), 'SW do portal sem fila: nenhum pedido (check-in, POST) é guardado para reenviar depois');
 const pa = read('aluno/pwa-aluno.js');
 ok(!/method:\s*'(POST|PUT|PATCH|DELETE)'/i.test(pa) && !/\/api\//.test(pa), 'pwa-aluno.js não chama a API nem envia nada (só confere se /aluno/ responde)');
