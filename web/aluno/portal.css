@@ -695,5 +695,5 @@ main.view.wide { max-width: 1120px; }
 
 /* Tipografia: Cy Grotesk Grand Light nos títulos e números grandes; texto corrido em Plus Jakarta Sans. Mesma hierarquia do app da equipe. */
 :root { font-synthesis: none; }
-.auth h1, .view-head h1, .hero-title, .stat-n { font-family: var(--title); font-weight: 300 !important; letter-spacing: -.01em; }
-.brand b, .mark { font-family: var(--title); font-weight: 300; }
+.auth h1, .view-head h1, .hero-title, .stat-n { font-family: var(--title); font-weight: 700 !important; letter-spacing: -.01em; }
+.brand b, .mark { font-family: var(--title); font-weight: 700; }
