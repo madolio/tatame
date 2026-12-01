@@ -11560,8 +11560,6 @@ export default {
           .replace(/(href|src)="\/(assets|telas|favicon[^"]*|apple-touch-icon[^"]*|og\.png|llms\.txt)/g, '$1="/lp/$2')
           .replace(/srcset="\/telas\//g, 'srcset="/lp/telas/')
           .replace(/,\s*\/telas\//g, ', /lp/telas/');
-        const lpFonts = '<link rel="stylesheet" href="/fonts/fonts.css"><style>body{font-family:"Saqtah","Inclusive Sans",system-ui,sans-serif!important}h1,h2,h3,.hero-title{font-family:"Cy Grotesk Grand","Saqtah",sans-serif!important}</style>';
-        html = html.includes('</head>') ? html.replace('</head>', lpFonts + '</head>') : (lpFonts + html);
         return new Response(html, { status: upRes.status, headers: h });
       }
       if (/text\/css/i.test(ct)) {
