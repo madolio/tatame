@@ -8,15 +8,21 @@
     const d = new Date(iso);
     return Number.isNaN(d.getTime()) ? esc(iso) : d.toLocaleDateString('pt-BR');
   };
-  const STATUS_LABEL = {
-    active: 'Ativa',
-    trialing: 'Trial',
-    expired: 'Expirada',
-    past_due: 'Atrasada',
-    canceled: 'Suspensa'
-  };
+  const STATUS_LABEL = { active: 'Ativa', trialing: 'Trial', expired: 'Expirada', past_due: 'Atrasada', canceled: 'Suspensa' };
 
-  const STATE = { data: null, q: '', status: 'all', loading: false, detail: null, detailLoading: false };
+  const STATE = {
+    section: 'indicadores', // 'indicadores' | 'academias' | 'config'
+    cfgTab: 'style',        // 'style' | 'domains' | 'scripts' | 'plans' | 'offers'
+    period: '30',           // '7' | '30' | '90' | 'all'
+    data: null,
+    cfg: null,
+    q: '',
+    status: 'all',
+    loading: false,
+    savingCfg: false,
+    detail: null,
+    detailLoading: false
+  };
 
   function showToast(msg) {
     const old = document.querySelector('.sa-toast');
@@ -69,20 +75,7 @@
         <button type="button" class="sa-btn" id="sa-logout">Sair da conta</button>
       </div>
     </div>`;
-    document.getElementById('sa-logout').onclick = async () => {
-      await api('POST', '/api/logout', {});
-      renderLogin();
-    };
-  }
-
-  function filteredAcademies() {
-    const list = STATE.data?.academies || [];
-    const q = STATE.q.trim().toLowerCase();
-    return list.filter(a => {
-      if (STATE.status !== 'all' && a.subscription_status !== STATE.status) return false;
-      if (q && !`${a.name} ${a.slug} ${a.primary_modality || ''}`.toLowerCase().includes(q)) return false;
-      return true;
-    });
+    document.getElementById('sa-logout').onclick = async () => { await api('POST', '/api/logout', {}); renderLogin(); };
   }
 
   function renderDrawer() {
@@ -97,10 +90,7 @@
       const d = STATE.detail, a = d.academy;
       bg.innerHTML = `<aside class="sa-drawer" aria-label="Detalhes da academia">
         <div class="sa-drawer-head">
-          <div>
-            <h2>${esc(a.name)}</h2>
-            <span class="sa-muted">${esc(a.slug)} · ${esc(a.primary_modality || 'Jiu-Jitsu')}</span>
-          </div>
+          <div><h2>${esc(a.name)}</h2><span class="sa-muted">${esc(a.slug)} · ${esc(a.primary_modality || 'Jiu-Jitsu')}</span></div>
           <button type="button" class="sa-btn" id="sa-close-drawer">Fechar</button>
         </div>
         <div>
@@ -122,145 +112,222 @@
       </aside>`;
     }
     bg.addEventListener('click', e => {
-      if (e.target === bg || e.target.id === 'sa-close-drawer') {
-        STATE.detail = null; STATE.detailLoading = false; bg.remove();
-      }
+      if (e.target === bg || e.target.id === 'sa-close-drawer') { STATE.detail = null; STATE.detailLoading = false; bg.remove(); }
     });
     document.body.appendChild(bg);
   }
 
   async function openDetail(id) {
-    STATE.detail = null;
-    STATE.detailLoading = true;
-    renderDrawer();
+    STATE.detail = null; STATE.detailLoading = true; renderDrawer();
     const r = await api('GET', `/api/superadmin/academies/${encodeURIComponent(id)}`);
     STATE.detailLoading = false;
-    if (!r.ok) {
-      showToast(r.data.error || 'Erro ao carregar detalhes.');
-      renderDrawer();
-      return;
-    }
-    STATE.detail = r.data;
-    renderDrawer();
+    if (!r.ok) { showToast(r.data.error || 'Erro ao carregar detalhes.'); renderDrawer(); return; }
+    STATE.detail = r.data; renderDrawer();
   }
 
-  function renderDashboard() {
-    const data = STATE.data, k = data.kpis, plans = data.plans || [
-      { code: 'essencial', name: 'Essencial' }, { code: 'pro', name: 'Pro' }, { code: 'master', name: 'Master' }
-    ];
-    const items = filteredAcademies();
-    const filters = [
-      ['all', `Todas (${k.total_academies})`],
-      ['active', `Ativas (${k.active})`],
-      ['trialing', `Trial (${k.trialing})`],
-      ['expired', `Expiradas (${k.expired})`],
-      ['canceled', `Suspensas (${k.canceled})`]
-    ];
+  function renderIndicadores() {
+    const k = STATE.data.kpis, comp = STATE.data.composition || [], list = STATE.data.academies || [];
+    const days = STATE.period === 'all' ? null : Number(STATE.period);
+    const cutoff = days ? new Date(Date.now() - days * 864e5).toISOString() : '';
+    const createdInPeriod = cutoff ? list.filter(a => a.created_at >= cutoff).length : list.length;
+    const maxMrr = Math.max(1, ...comp.map(c => c.mrr_cents));
+    const convPct = k.total_academies ? Math.round((k.active / k.total_academies) * 100) : 0;
 
-    root.innerHTML = `
-      <header class="sa-top">
-        <div class="sa-brand">
-          <span class="sa-mark" aria-hidden="true">T</span>
-          <div>
-            <h1>Super-Admin · Tatame SaaS</h1>
-            <span class="sa-muted">Gestão global de academias, trials, planos e auditoria</span>
-          </div>
+    return `
+      <div class="sa-top">
+        <div><h1>Indicadores · Visão Geral</h1><span class="sa-muted">Saúde do SaaS, MRR por plano e evolução da base</span></div>
+        <div class="sa-filters" role="tablist" aria-label="Período">
+          ${[['7', '7 dias'], ['30', '30 dias'], ['90', '90 dias'], ['all', 'Tudo']].map(([v, l]) =>
+            `<button type="button" class="sa-chip${STATE.period === v ? ' active' : ''}" data-period="${v}">${l}</button>`).join('')}
         </div>
-        <div style="display:flex;gap:8px">
-          <button type="button" class="sa-btn" id="sa-refresh" ${STATE.loading ? 'disabled' : ''}>${STATE.loading ? 'Atualizando…' : 'Atualizar'}</button>
-          <a class="sa-btn" href="/">Abrir painel</a>
-          <button type="button" class="sa-btn danger" id="sa-logout">Sair</button>
-        </div>
-      </header>
-      <section class="sa-kpis" aria-label="KPIs do SaaS">
+      </div>
+      <section class="sa-kpis">
         <div class="sa-kpi"><span>Total de academias</span><strong>${k.total_academies}</strong></div>
         <div class="sa-kpi"><span>Em trial (7 dias)</span><strong>${k.trialing}</strong></div>
         <div class="sa-kpi"><span>Pagantes / Ativas</span><strong>${k.active}</strong></div>
-        <div class="sa-kpi"><span>Expiradas</span><strong>${k.expired}</strong></div>
+        <div class="sa-kpi"><span>Churn / Canceladas</span><strong>${k.churn_pct ?? 0}%</strong></div>
         <div class="sa-kpi accent"><span>MRR estimado</span><strong>${brl(k.mrr_cents)}</strong></div>
       </section>
+      <div class="sa-grid-2">
+        <section class="sa-card sa-card-pad">
+          <h2>Composição de MRR por plano</h2>
+          ${comp.map(c => {
+            const w = Math.round((c.mrr_cents / maxMrr) * 100);
+            return `<div class="sa-bar-row">
+              <div class="sa-bar-head"><span><b>${esc(c.name)}</b> · ${c.active_count} ativa${c.active_count === 1 ? '' : 's'}</span><strong>${brl(c.mrr_cents)}</strong></div>
+              <div class="sa-bar"><i style="width:${w}%"></i></div>
+            </div>`;
+          }).join('')}
+        </section>
+        <section class="sa-card sa-card-pad">
+          <h2>Saúde da base (${days ? `últimos ${days} dias` : 'histórico total'})</h2>
+          <ul class="sa-list">
+            <li><span>Novas academias no período</span><b>${createdInPeriod}</b></li>
+            <li><span>Taxa de conversão (ativas / total)</span><b>${convPct}%</b></li>
+            <li><span>Trials expirados aguardando ação</span><b>${k.expired}</b></li>
+            <li><span>Gateway de cobrança</span><b>${STATE.data.gateway?.configured ? 'Conectado (Live)' : 'Modo Sandbox'}</b></li>
+          </ul>
+        </section>
+      </div>`;
+  }
+
+  function renderAcademias() {
+    const k = STATE.data.kpis, plans = STATE.data.plans || [];
+    const q = STATE.q.trim().toLowerCase();
+    const items = (STATE.data.academies || []).filter(a => {
+      if (STATE.status !== 'all' && a.subscription_status !== STATE.status) return false;
+      if (q && !`${a.name} ${a.slug} ${a.primary_modality || ''}`.toLowerCase().includes(q)) return false;
+      return true;
+    });
+    const filters = [
+      ['all', `Todas (${k.total_academies})`], ['active', `Ativas (${k.active})`],
+      ['trialing', `Trial (${k.trialing})`], ['expired', `Expiradas (${k.expired})`], ['canceled', `Suspensas (${k.canceled})`]
+    ];
+    return `
+      <div class="sa-top">
+        <div><h1>Clientes / Academias</h1><span class="sa-muted">Gestão de assinaturas, trials, planos e suporte</span></div>
+        <button type="button" class="sa-btn" id="sa-refresh">${STATE.loading ? 'Atualizando…' : 'Atualizar'}</button>
+      </div>
       <section class="sa-card">
         <div class="sa-toolbar">
           <input type="search" id="sa-search" class="sa-search" placeholder="Buscar por nome, slug ou modalidade…" value="${esc(STATE.q)}">
-          <div class="sa-filters" role="tablist" aria-label="Filtrar por status">
-            ${filters.map(([val, label]) => `<button type="button" class="sa-chip${STATE.status === val ? ' active' : ''}" data-filter="${val}">${label}</button>`).join('')}
-          </div>
+          <div class="sa-filters">${filters.map(([v, l]) => `<button type="button" class="sa-chip${STATE.status === v ? ' active' : ''}" data-filter="${v}">${l}</button>`).join('')}</div>
         </div>
-        ${items.length ? `<div class="sa-table-wrap">
-          <table class="sa-table">
-            <thead>
-              <tr>
-                <th>Academia</th>
-                <th>Criada em</th>
-                <th>Plano / Status</th>
-                <th>Dias</th>
-                <th>Alunos / Equipe</th>
-                <th>Última atividade</th>
-                <th>Ações de suporte</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${items.map(a => `
-                <tr data-academy="${esc(a.id)}">
-                  <td><strong>${esc(a.name)}</strong><br><span class="sa-muted" style="font-size:12px">${esc(a.slug)}</span></td>
-                  <td>${fmtDate(a.created_at)}</td>
-                  <td>
-                    <span class="sa-pill ${esc(a.subscription_status)}">${esc(STATUS_LABEL[a.subscription_status] || a.subscription_status)}</span>
-                    <span class="sa-muted"> · ${esc(a.plan_name)}</span>
-                  </td>
-                  <td>${a.subscription_status === 'trialing' ? `${a.days_remaining}d` : '—'}</td>
-                  <td>${a.active_students} alunos · ${a.active_staff || 0} eq.</td>
-                  <td class="sa-muted">${fmtDate(a.last_activity)}</td>
-                  <td>
-                    <div class="sa-acts">
-                      <button type="button" class="sa-btn" data-detail="${esc(a.id)}">Detalhes</button>
-                      <select class="sa-select" data-plan-for="${esc(a.id)}" aria-label="Plano para ativação">
-                        ${plans.map(p => `<option value="${esc(p.code)}"${p.code === a.plan_code ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}
-                      </select>
-                      <button type="button" class="sa-btn primary" data-act="activate" data-id="${esc(a.id)}">Ativar</button>
-                      <button type="button" class="sa-btn" data-act="extend_trial" data-id="${esc(a.id)}">+7d</button>
-                      <button type="button" class="sa-btn danger" data-act="suspend" data-id="${esc(a.id)}" data-name="${esc(a.name)}">Suspender</button>
-                    </div>
-                  </td>
-                </tr>
-              `).join('')}
-            </tbody>
-          </table>
-        </div>` : `<div class="sa-empty">Nenhuma academia encontrada para o filtro atual.</div>`}
-      </section>
-    `;
+        ${items.length ? `<div class="sa-table-wrap"><table class="sa-table">
+          <thead><tr><th>Academia</th><th>Criada em</th><th>Plano / Status</th><th>Dias</th><th>Alunos / Equipe</th><th>Última atividade</th><th>Ações</th></tr></thead>
+          <tbody>${items.map(a => `<tr>
+            <td><strong>${esc(a.name)}</strong><br><span class="sa-muted" style="font-size:12px">${esc(a.slug)}</span></td>
+            <td>${fmtDate(a.created_at)}</td>
+            <td><span class="sa-pill ${esc(a.subscription_status)}">${esc(STATUS_LABEL[a.subscription_status] || a.subscription_status)}</span> <span class="sa-muted">· ${esc(a.plan_name)}</span></td>
+            <td>${a.subscription_status === 'trialing' ? `${a.days_remaining}d` : '—'}</td>
+            <td>${a.active_students} alunos · ${a.active_staff || 0} eq.</td>
+            <td class="sa-muted">${fmtDate(a.last_activity)}</td>
+            <td><div class="sa-acts">
+              <button type="button" class="sa-btn" data-detail="${esc(a.id)}">Detalhes</button>
+              <select class="sa-select" data-plan-for="${esc(a.id)}">${plans.map(p => `<option value="${esc(p.code)}"${p.code === a.plan_code ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}</select>
+              <button type="button" class="sa-btn primary" data-act="activate" data-id="${esc(a.id)}">Ativar</button>
+              <button type="button" class="sa-btn" data-act="extend_trial" data-id="${esc(a.id)}">+7d</button>
+              <button type="button" class="sa-btn danger" data-act="suspend" data-id="${esc(a.id)}" data-name="${esc(a.name)}">Suspender</button>
+            </div></td>
+          </tr>`).join('')}</tbody>
+        </table></div>` : `<div class="sa-empty">Nenhuma academia encontrada para o filtro atual.</div>`}
+      </section>`;
+  }
 
-    document.getElementById('sa-refresh').onclick = load;
-    document.getElementById('sa-logout').onclick = async () => {
-      await api('POST', '/api/logout', {});
-      renderLogin();
-    };
+  function renderConfig() {
+    const c = STATE.cfg?.config;
+    if (!c) return `<div class="sa-top"><h1>Configurações</h1></div><div class="sa-card sa-card-pad"><p class="sa-muted">Carregando configurações…</p></div>`;
+    const tabs = [
+      ['style', 'Estilo'], ['domains', 'Domínios e Rotas'], ['scripts', 'Scripts e CSS'],
+      ['plans', 'Contratação e Planos'], ['offers', 'Ofertas e Links']
+    ];
+    let body = '';
+    if (STATE.cfgTab === 'style') {
+      body = `<div class="sa-form-grid">
+        <label class="sa-field"><span>Nome da plataforma</span><input name="brand_name" value="${esc(c.style.brand_name)}"></label>
+        <label class="sa-field"><span>Cor primária (hex)</span><input name="primary_color" value="${esc(c.style.primary_color)}"></label>
+        <label class="sa-field"><span>E-mail de suporte</span><input name="support_email" value="${esc(c.style.support_email)}"></label>
+        <label class="sa-field"><span>WhatsApp de suporte</span><input name="support_whatsapp" value="${esc(c.style.support_whatsapp)}"></label>
+      </div>`;
+    } else if (STATE.cfgTab === 'domains') {
+      body = `<div class="sa-form-grid">
+        <label class="sa-field"><span>Domínio do App</span><input name="app_domain" value="${esc(c.domains.app_domain)}"></label>
+        <label class="sa-field"><span>Domínio da LP</span><input name="lp_domain" value="${esc(c.domains.lp_domain)}"></label>
+        <label class="sa-field"><span>Domínio Super-Admin</span><input name="admin_domain" value="${esc(c.domains.admin_domain)}"></label>
+        <label class="sa-field"><span>Upstream da LP (/lp proxy)</span><input name="lp_upstream_url" value="${esc(c.domains.lp_upstream_url)}"></label>
+      </div>`;
+    } else if (STATE.cfgTab === 'scripts') {
+      body = `<div class="sa-form-grid">
+        <label class="sa-field full"><span>Snippet de &lt;head&gt; (analytics / pixels)</span><textarea name="head_snippet">${esc(c.scripts.head_snippet)}</textarea></label>
+        <label class="sa-field full"><span>CSS customizado global</span><textarea name="custom_css">${esc(c.scripts.custom_css)}</textarea></label>
+      </div>`;
+    } else if (STATE.cfgTab === 'plans') {
+      body = `<div class="sa-form-grid">
+        <label class="sa-field"><span>Dias de trial padrão</span><input type="number" min="1" max="30" name="trial_days" value="${esc(c.plans.trial_days)}"></label>
+        <label class="sa-field"><span>Plano padrão no trial</span><select name="default_plan">
+          ${(STATE.cfg.plans || []).map(p => `<option value="${esc(p.code)}"${p.code === c.plans.default_plan ? ' selected' : ''}>${esc(p.name)} (${brl(p.price_monthly_cents)}/mês)</option>`).join('')}
+        </select></label>
+      </div>`;
+    } else {
+      body = `<div class="sa-form-grid">
+        <label class="sa-field full"><span>Banner promocional</span><input name="promo_banner" value="${esc(c.offers.promo_banner)}" placeholder="Ex.: 20% OFF no plano anual"></label>
+        <label class="sa-field"><span>Texto do CTA principal</span><input name="cta_label" value="${esc(c.offers.cta_label)}"></label>
+        <label class="sa-field"><span>URL do CTA principal</span><input name="cta_url" value="${esc(c.offers.cta_url)}"></label>
+      </div>`;
+    }
+    return `
+      <div class="sa-top">
+        <div><h1>Configurações da Plataforma</h1><span class="sa-muted">Parâmetros globais salvos no banco D1 com auditoria</span></div>
+      </div>
+      <div class="sa-subtabs">${tabs.map(([v, l]) => `<button type="button" class="sa-chip${STATE.cfgTab === v ? ' active' : ''}" data-cfgtab="${v}">${l}</button>`).join('')}</div>
+      <form id="sa-cfg-form" class="sa-card sa-card-pad">
+        ${body}
+        <div style="margin-top:16px;display:flex;justify-content:flex-end">
+          <button type="submit" class="sa-btn primary" ${STATE.savingCfg ? 'disabled' : ''}>${STATE.savingCfg ? 'Salvando…' : 'Salvar alterações'}</button>
+        </div>
+      </form>`;
+  }
+
+  function renderApp() {
+    const content = STATE.section === 'indicadores' ? renderIndicadores()
+      : STATE.section === 'academias' ? renderAcademias() : renderConfig();
+    root.innerHTML = `<div class="sa-layout">
+      <aside class="sa-side">
+        <div class="sa-brand"><span class="sa-mark">T</span><div><b>Tatame</b><span>Super-Admin SaaS</span></div></div>
+        <nav class="sa-nav" aria-label="Menu Super-Admin">
+          <button type="button" class="sa-nav-btn${STATE.section === 'indicadores' ? ' active' : ''}" data-sec="indicadores">Indicadores</button>
+          <button type="button" class="sa-nav-btn${STATE.section === 'academias' ? ' active' : ''}" data-sec="academias">Clientes / Academias</button>
+          <button type="button" class="sa-nav-btn${STATE.section === 'config' ? ' active' : ''}" data-sec="config">Configurações</button>
+        </nav>
+        <div class="sa-side-foot">
+          <a class="sa-btn" href="/" style="text-align:center">Abrir painel do App</a>
+          <button type="button" class="sa-btn danger" id="sa-logout">Sair</button>
+        </div>
+      </aside>
+      <main class="sa-main">${content}</main>
+    </div>`;
+
+    document.getElementById('sa-logout').onclick = async () => { await api('POST', '/api/logout', {}); renderLogin(); };
+    root.querySelectorAll('[data-sec]').forEach(b => b.onclick = async () => {
+      STATE.section = b.dataset.sec;
+      if (STATE.section === 'config' && !STATE.cfg) {
+        const r = await api('GET', '/api/superadmin/config');
+        if (r.ok) STATE.cfg = r.data;
+      }
+      renderApp();
+    });
+    root.querySelectorAll('[data-period]').forEach(b => b.onclick = () => { STATE.period = b.dataset.period; renderApp(); });
+    root.querySelectorAll('[data-cfgtab]').forEach(b => b.onclick = () => { STATE.cfgTab = b.dataset.cfgtab; renderApp(); });
+    const refBtn = document.getElementById('sa-refresh');
+    if (refBtn) refBtn.onclick = load;
     const searchEl = document.getElementById('sa-search');
-    searchEl.oninput = e => { STATE.q = e.target.value; renderDashboard(); const inp = document.getElementById('sa-search'); if (inp) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); } };
-    root.querySelectorAll('[data-filter]').forEach(btn => {
-      btn.onclick = () => { STATE.status = btn.dataset.filter; renderDashboard(); };
+    if (searchEl) searchEl.oninput = e => { STATE.q = e.target.value; renderApp(); const inp = document.getElementById('sa-search'); if (inp) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); } };
+    root.querySelectorAll('[data-filter]').forEach(b => b.onclick = () => { STATE.status = b.dataset.filter; renderApp(); });
+    root.querySelectorAll('[data-detail]').forEach(b => b.onclick = () => openDetail(b.dataset.detail));
+    root.querySelectorAll('[data-act]').forEach(b => b.onclick = async () => {
+      const id = b.dataset.id, act = b.dataset.act;
+      if (act === 'suspend' && !window.confirm(`Suspender a assinatura de "${b.dataset.name}"?`)) return;
+      const planSel = root.querySelector(`[data-plan-for="${CSS.escape(id)}"]`);
+      const payload = { action: act };
+      if (act === 'activate' && planSel) payload.plan_code = planSel.value;
+      b.disabled = true;
+      const r = await api('POST', `/api/superadmin/academies/${encodeURIComponent(id)}/action`, payload);
+      if (!r.ok) { showToast(r.data.error || 'Erro ao executar ação.'); b.disabled = false; return; }
+      showToast('Ação registrada em auditoria.');
+      load();
     });
-    root.querySelectorAll('[data-detail]').forEach(btn => {
-      btn.onclick = () => openDetail(btn.dataset.detail);
-    });
-    root.querySelectorAll('[data-act]').forEach(btn => {
-      btn.onclick = async () => {
-        const id = btn.dataset.id, act = btn.dataset.act;
-        if (act === 'suspend' && !window.confirm(`Suspender a assinatura de "${btn.dataset.name}"?`)) return;
-        const planSel = root.querySelector(`[data-plan-for="${CSS.escape(id)}"]`);
-        const payload = { action: act };
-        if (act === 'activate' && planSel) payload.plan_code = planSel.value;
-        btn.disabled = true;
-        const r = await api('POST', `/api/superadmin/academies/${encodeURIComponent(id)}/action`, payload);
-        if (!r.ok) {
-          showToast(r.data.error || 'Erro ao executar ação.');
-          btn.disabled = false;
-          return;
-        }
-        showToast('Ação registrada em auditoria.');
-        load();
-      };
-    });
+    const cfgForm = document.getElementById('sa-cfg-form');
+    if (cfgForm) cfgForm.onsubmit = async e => {
+      e.preventDefault();
+      STATE.savingCfg = true; renderApp();
+      const fd = new FormData(e.target);
+      const secData = Object.fromEntries(fd.entries());
+      const r = await api('PUT', '/api/superadmin/config', { section: STATE.cfgTab, [STATE.cfgTab]: secData });
+      STATE.savingCfg = false;
+      if (!r.ok) showToast(r.data.error || 'Erro ao salvar.');
+      else { STATE.cfg.config = r.data.config; showToast('Configurações salvas e auditadas.'); }
+      renderApp();
+    };
   }
 
   async function load() {
@@ -275,7 +342,7 @@
       return;
     }
     STATE.data = r.data;
-    renderDashboard();
+    renderApp();
   }
 
   load();

@@ -426,6 +426,8 @@ const T = [
   ['POST', '/api/admin/onboarding/trial-copied', {}, [401, 403, 'ok']],
   ['POST', '/api/admin/onboarding/dismiss', {}, [401, 403, 'ok']],
   ['GET', '/api/superadmin/overview', null, [401, 403, 403]],
+  ['GET', '/api/superadmin/config', null, [401, 403, 403]],
+  ['PUT', '/api/superadmin/config', { section: 'style', style: { brand_name: 'Tatame' } }, [401, 403, 403]],
   ['GET', '/api/fin/nada', null, [401, 403, 404]],
   ['GET', '/api/nao-existe', null, [401, 404, 404]]
 ];

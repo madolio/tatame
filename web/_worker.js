@@ -1072,7 +1072,8 @@ const AUDIT_EVENTS = {
   pix_payment_settled: { target: ['student'], outcomes: ['ok'], anon: true, detail: { cobranca: AUD_ID, valor: AUD_INT(1, 100000000) } },
   superadmin_extend_trial: { target: [null], outcomes: ['ok'], detail: { dias: AUD_INT(1, 90) } },
   superadmin_activate: { target: [null], outcomes: ['ok'], detail: { plano: AUD_ONE(...SAAS_PLAN_CODES) } },
-  superadmin_suspend: { target: [null], outcomes: ['ok'], detail: {} }
+  superadmin_suspend: { target: [null], outcomes: ['ok'], detail: {} },
+  superadmin_config_saved: { target: [null], outcomes: ['ok'], detail: { secao: AUD_ONE('style', 'domains', 'scripts', 'plans', 'offers', 'all') } }
 };
 // Valores da linha, já conferidos. target = [tipo, id] ou null. targetSql: id do alvo calculado no banco (técnica recém-criada).
 function auditValues(event, { actor = null, target = null, outcome = 'ok', detail = null } = {}, targetSql = false) {
@@ -11160,6 +11161,19 @@ async function route(req, env, url, ctx) {
           last_activity: r.last_activity || r.updated_at || r.created_at
         };
       });
+      const byPlan = Object.fromEntries(SAAS_PLANS.map(p => [p.code, { code: p.code, name: p.name, active_count: 0, mrr_cents: 0 }]));
+      const cutoff30 = new Date(nowMs - 30 * 864e5).toISOString();
+      let newLast30d = 0;
+      for (const a of academies) {
+        if (a.created_at && a.created_at >= cutoff30) newLast30d++;
+        if (a.subscription_status === 'active' && byPlan[a.plan_code]) {
+          const pl = SAAS_PLANS.find(p => p.code === a.plan_code) || SAAS_PLANS[1];
+          byPlan[a.plan_code].active_count++;
+          byPlan[a.plan_code].mrr_cents += a.billing_cycle === 'yearly' ? pl.price_yearly_monthly_cents : pl.price_monthly_cents;
+        }
+      }
+      const churnDenom = active + canceled;
+      const churnPct = churnDenom > 0 ? Math.round((canceled / churnDenom) * 1000) / 10 : 0;
       return json({
         kpis: {
           total_academies: academies.length,
@@ -11167,11 +11181,82 @@ async function route(req, env, url, ctx) {
           active,
           expired,
           canceled,
-          mrr_cents: mrrCents
+          mrr_cents: mrrCents,
+          churn_pct: churnPct,
+          new_last_30d: newLast30d
         },
-        plans: SAAS_PLANS.map(p => ({ code: p.code, name: p.name, price_monthly_cents: p.price_monthly_cents })),
+        composition: Object.values(byPlan),
+        plans: SAAS_PLANS.map(p => ({ code: p.code, name: p.name, price_monthly_cents: p.price_monthly_cents, price_yearly_monthly_cents: p.price_yearly_monthly_cents })),
+        gateway: billingGatewayStatus(env),
         academies
       });
+    }
+
+    const DEFAULT_SA_CFG = {
+      style: { brand_name: 'Tatame', primary_color: '#ef4444', support_email: 'suporte@madolio.com.br', support_whatsapp: '5511982322989' },
+      domains: { app_domain: 'tatame.madolio.com.br', lp_domain: 'tatame.madolio.com', admin_domain: 'admin.madolio.com.br', lp_upstream_url: 'https://tatame-landing.sneakpeek.workers.dev/' },
+      scripts: { head_snippet: '', custom_css: '' },
+      plans: { trial_days: TRIAL_DAYS, default_plan: 'pro' },
+      offers: { promo_banner: '', cta_label: 'Começar 7 dias grátis', cta_url: 'https://tatame.madolio.com.br/#criar-academia' }
+    };
+
+    if (path === '/api/superadmin/config' && method === 'GET') {
+      const row = await first(rawDb, "SELECT value FROM settings WHERE key = 'sa_platform_config'");
+      let saved = {};
+      if (row?.value) { try { saved = JSON.parse(row.value); } catch {} }
+      const merged = {
+        style: { ...DEFAULT_SA_CFG.style, ...(saved.style || {}) },
+        domains: { ...DEFAULT_SA_CFG.domains, ...(saved.domains || {}) },
+        scripts: { ...DEFAULT_SA_CFG.scripts, ...(saved.scripts || {}) },
+        plans: { ...DEFAULT_SA_CFG.plans, ...(saved.plans || {}) },
+        offers: { ...DEFAULT_SA_CFG.offers, ...(saved.offers || {}) }
+      };
+      return json({ config: merged, gateway: billingGatewayStatus(env), plans: SAAS_PLANS });
+    }
+
+    if (path === '/api/superadmin/config' && method === 'PUT') {
+      const b = await body();
+      const section = oneOf(b.section, ['style', 'domains', 'scripts', 'plans', 'offers', 'all'], 'Seção', 'all');
+      const row = await first(rawDb, "SELECT value FROM settings WHERE key = 'sa_platform_config'");
+      let cur = {};
+      if (row?.value) { try { cur = JSON.parse(row.value); } catch {} }
+      const next = {
+        style: { ...DEFAULT_SA_CFG.style, ...(cur.style || {}) },
+        domains: { ...DEFAULT_SA_CFG.domains, ...(cur.domains || {}) },
+        scripts: { ...DEFAULT_SA_CFG.scripts, ...(cur.scripts || {}) },
+        plans: { ...DEFAULT_SA_CFG.plans, ...(cur.plans || {}) },
+        offers: { ...DEFAULT_SA_CFG.offers, ...(cur.offers || {}) }
+      };
+      const pickStr = (obj, k, max) => obj && obj[k] != null ? String(obj[k]).trim().slice(0, max) : undefined;
+      if (b.style) {
+        for (const [k, m] of [['brand_name', 60], ['primary_color', 20], ['support_email', 120], ['support_whatsapp', 30]]) {
+          const v = pickStr(b.style, k, m); if (v !== undefined) next.style[k] = v;
+        }
+      }
+      if (b.domains) {
+        for (const [k, m] of [['app_domain', 120], ['lp_domain', 120], ['admin_domain', 120], ['lp_upstream_url', 240]]) {
+          const v = pickStr(b.domains, k, m); if (v !== undefined) next.domains[k] = v;
+        }
+      }
+      if (b.scripts) {
+        for (const [k, m] of [['head_snippet', 4000], ['custom_css', 4000]]) {
+          const v = pickStr(b.scripts, k, m); if (v !== undefined) next.scripts[k] = v;
+        }
+      }
+      if (b.plans) {
+        if (b.plans.trial_days != null) next.plans.trial_days = Math.max(1, Math.min(30, Number(b.plans.trial_days) || TRIAL_DAYS));
+        if (b.plans.default_plan && SAAS_PLAN_CODES.includes(b.plans.default_plan)) next.plans.default_plan = b.plans.default_plan;
+      }
+      if (b.offers) {
+        for (const [k, m] of [['promo_banner', 200], ['cta_label', 80], ['cta_url', 240]]) {
+          const v = pickStr(b.offers, k, m); if (v !== undefined) next.offers[k] = v;
+        }
+      }
+      await rawDb.batch([
+        rawDb.prepare("INSERT INTO settings (key, value) VALUES ('sa_platform_config', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(JSON.stringify(next)),
+        audit(db, 'superadmin_config_saved', { actor: me.id, detail: { secao: section } })._rawStmt
+      ]);
+      return json({ ok: true, config: next });
     }
 
     const mDet = path.match(/^\/api\/superadmin\/academies\/([^/]+)$/);
