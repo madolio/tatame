@@ -20,8 +20,27 @@
     loading: false,
     savingCfg: false,
     detail: null,
-    detailLoading: false
+    detailLoading: false,
+    auditQ: ''
   };
+
+  function academyAlerts(a, plans) {
+    const out = [];
+    const plan = (plans || []).find(p => p.code === a.plan_code);
+    const maxStu = plan ? Number(plan.max_students || 0) : 0;
+    const activeStu = Number(a.active_students || 0);
+    if (a.subscription_status === 'trialing' && Number(a.days_remaining ?? 99) <= 2) {
+      out.push({ kind: 'trial', label: `Trial expira em ${a.days_remaining}d` });
+    }
+    if (maxStu > 0 && activeStu / maxStu >= 0.8) {
+      out.push({ kind: 'limit', label: `Limite ${activeStu}/${maxStu} alunos` });
+    }
+    const lastMs = a.last_activity ? new Date(a.last_activity).getTime() : 0;
+    if (!lastMs || (Date.now() - lastMs) > 14 * 864e5) {
+      out.push({ kind: 'inactive', label: 'Sem atividade >14d' });
+    }
+    return out;
+  }
 
   function showToast(msg) {
     const old = document.querySelector('.sa-toast');
@@ -105,14 +124,26 @@
         ${(d.staff || []).length ? `<ul class="sa-list">${d.staff.map(s => `
           <li><span><b>${esc(s.name)}</b> <span class="sa-muted">(${esc(s.role)})</span><br><span class="sa-muted">${esc(s.email)}</span></span>
           <span class="sa-pill ${s.active ? 'active' : 'canceled'}">${s.active ? 'Ativo' : 'Inativo'}</span></li>`).join('')}</ul>` : '<p class="sa-muted">Nenhum membro cadastrado.</p>'}
-        <h3>Auditoria recente</h3>
-        ${(d.recent_audit || []).length ? `<ul class="sa-list">${d.recent_audit.map(ev => `
-          <li><span>${esc(ev.event)}</span><span class="sa-muted">${fmtDate(ev.at)}</span></li>`).join('')}</ul>` : '<p class="sa-muted">Sem eventos registrados.</p>'}
+        <h3>Auditoria recente (${(d.recent_audit || []).length})</h3>
+        <input type="search" id="sa-audit-q" class="sa-search" style="width:100%;margin-bottom:10px" placeholder="Filtrar eventos de auditoria…" value="${esc(STATE.auditQ)}">
+        ${(() => {
+          const aq = STATE.auditQ.trim().toLowerCase();
+          const evs = (d.recent_audit || []).filter(ev => !aq || `${ev.event} ${fmtDate(ev.at)}`.toLowerCase().includes(aq));
+          return evs.length ? `<ul class="sa-list">${evs.map(ev => `
+            <li><span><b>${esc(ev.event)}</b></span><span class="sa-muted">${fmtDate(ev.at)}</span></li>`).join('')}</ul>` : '<p class="sa-muted">Nenhum evento para este filtro.</p>';
+        })()}
       </aside>`;
     }
     bg.addEventListener('click', e => {
-      if (e.target === bg || e.target.id === 'sa-close-drawer') { STATE.detail = null; STATE.detailLoading = false; bg.remove(); }
+      if (e.target === bg || e.target.id === 'sa-close-drawer') { STATE.detail = null; STATE.detailLoading = false; STATE.auditQ = ''; bg.remove(); }
     });
+    const aqInp = bg.querySelector('#sa-audit-q');
+    if (aqInp) aqInp.oninput = e => {
+      STATE.auditQ = e.target.value;
+      renderDrawer();
+      const n = document.getElementById('sa-audit-q');
+      if (n) { n.focus(); n.setSelectionRange(n.value.length, n.value.length); }
+    };
     document.body.appendChild(bg);
   }
 
@@ -130,6 +161,13 @@
     const cutoff = days ? new Date(Date.now() - days * 864e5).toISOString() : '';
     const createdInPeriod = cutoff ? list.filter(a => a.created_at >= cutoff).length : list.length;
     const maxMrr = Math.max(1, ...comp.map(c => c.mrr_cents));
+    const plans = STATE.data.plans || [];
+    const alertCounts = { trial: 0, limit: 0, inactive: 0, total: 0 };
+    list.forEach(a => {
+      const al = academyAlerts(a, plans);
+      if (al.length) alertCounts.total++;
+      al.forEach(x => { if (alertCounts[x.kind] !== undefined) alertCounts[x.kind]++; });
+    });
 
     return `
       <div class="sa-top">
@@ -166,19 +204,33 @@
             <li><span>Gateway de cobrança</span><b>${STATE.data.gateway?.configured ? 'Conectado (Live)' : 'Modo Sandbox'}</b></li>
           </ul>
         </section>
-      </div>`;
+      </div>
+      <section class="sa-card sa-card-pad" style="margin-top:16px">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:10px">
+          <div><h2 style="margin:0">Alertas operacionais</h2><span class="sa-muted" style="font-size:12.5px">Academias que exigem atenção proativa de retenção ou upgrade</span></div>
+          <button type="button" class="sa-btn" id="sa-open-alerts">Ver academias com alerta (${alertCounts.total})</button>
+        </div>
+        <ul class="sa-list">
+          <li><span>Trials prestes a expirar (≤ 2 dias)</span><b>${alertCounts.trial}</b></li>
+          <li><span>Próximas do limite de alunos do plano (≥ 80%)</span><b>${alertCounts.limit}</b></li>
+          <li><span>Sem atividade recente (&gt; 14 dias)</span><b>${alertCounts.inactive}</b></li>
+        </ul>
+      </section>`;
   }
 
   function renderAcademias() {
     const k = STATE.data.kpis, plans = STATE.data.plans || [];
     const q = STATE.q.trim().toLowerCase();
-    const items = (STATE.data.academies || []).filter(a => {
-      if (STATE.status !== 'all' && a.subscription_status !== STATE.status) return false;
+    const allAcads = STATE.data.academies || [];
+    const withAlertsCount = allAcads.filter(a => academyAlerts(a, plans).length > 0).length;
+    const items = allAcads.filter(a => {
+      if (STATE.status === 'alerts' && academyAlerts(a, plans).length === 0) return false;
+      else if (STATE.status !== 'all' && STATE.status !== 'alerts' && a.subscription_status !== STATE.status) return false;
       if (q && !`${a.name} ${a.slug} ${a.primary_modality || ''}`.toLowerCase().includes(q)) return false;
       return true;
     });
     const filters = [
-      ['all', `Todas (${k.total_academies})`], ['active', `Ativas (${k.active})`],
+      ['all', `Todas (${k.total_academies})`], ['alerts', `Alertas (${withAlertsCount})`], ['active', `Ativas (${k.active})`],
       ['trialing', `Trial 7d (${k.trialing})`], ['expired', `Expiradas (${k.expired})`], ['canceled', `Suspensas (${k.canceled})`]
     ];
     return `
@@ -193,8 +245,10 @@
         </div>
         ${items.length ? `<div class="sa-table-wrap"><table class="sa-table">
           <thead><tr><th>Academia &amp; Modalidade</th><th>Status / Plano</th><th>Trial</th><th>Operação</th><th>Última atividade</th><th>Ações de suporte</th></tr></thead>
-          <tbody>${items.map(a => `<tr>
-            <td><strong>${esc(a.name)}</strong><br><span class="sa-muted" style="font-size:12px">${esc(a.slug)} · ${esc(a.primary_modality || 'Jiu-Jitsu')}</span></td>
+          <tbody>${items.map(a => {
+            const als = academyAlerts(a, plans);
+            return `<tr>
+            <td><strong>${esc(a.name)}</strong><br><span class="sa-muted" style="font-size:12px">${esc(a.slug)} · ${esc(a.primary_modality || 'Jiu-Jitsu')}</span>${als.length ? `<div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:4px">${als.map(x => `<span class="sa-pill ${x.kind === 'trial' ? 'trialing' : 'expired'}" style="font-size:11px;padding:2px 7px">${esc(x.label)}</span>`).join('')}</div>` : ''}</td>
             <td><span class="sa-pill ${esc(a.subscription_status)}">${esc(STATUS_LABEL[a.subscription_status] || a.subscription_status)}</span> <span class="sa-muted">· ${esc(a.plan_name)}</span></td>
             <td>${a.subscription_status === 'trialing' ? `${a.days_remaining}d` : '—'}</td>
             <td>${a.active_students} alunos · ${a.active_classes || 0} turmas · ${a.active_staff || 0} eq.</td>
@@ -202,11 +256,12 @@
             <td><div class="sa-acts">
               <button type="button" class="sa-btn" data-detail="${esc(a.id)}">Detalhes</button>
               <select class="sa-select" data-plan-for="${esc(a.id)}">${plans.map(p => `<option value="${esc(p.code)}"${p.code === a.plan_code ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}</select>
-              <button type="button" class="sa-btn primary" data-act="activate" data-id="${esc(a.id)}">Ativar</button>
-              <button type="button" class="sa-btn" data-act="extend_trial" data-id="${esc(a.id)}">+7d</button>
+              <button type="button" class="sa-btn primary" data-act="activate" data-id="${esc(a.id)}" data-name="${esc(a.name)}">Ativar</button>
+              <button type="button" class="sa-btn" data-act="extend_trial" data-id="${esc(a.id)}" data-name="${esc(a.name)}" data-days="${a.days_remaining ?? 0}">+7d</button>
               <button type="button" class="sa-btn danger" data-act="suspend" data-id="${esc(a.id)}" data-name="${esc(a.name)}">Suspender</button>
             </div></td>
-          </tr>`).join('')}</tbody>
+          </tr>`;
+          }).join('')}</tbody>
         </table></div>` : `<div class="sa-empty">Nenhuma academia encontrada para o filtro atual.</div>`}
       </section>`;
   }
@@ -346,10 +401,16 @@
     if (searchEl) searchEl.oninput = e => { STATE.q = e.target.value; renderApp(); const inp = document.getElementById('sa-search'); if (inp) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); } };
     root.querySelectorAll('[data-filter]').forEach(b => b.onclick = () => { STATE.status = b.dataset.filter; renderApp(); });
     root.querySelectorAll('[data-detail]').forEach(b => b.onclick = () => openDetail(b.dataset.detail));
+    const openAl = document.getElementById('sa-open-alerts');
+    if (openAl) openAl.onclick = () => { STATE.page = 'academias'; STATE.status = 'alerts'; renderApp(); };
     root.querySelectorAll('[data-act]').forEach(b => b.onclick = async () => {
-      const id = b.dataset.id, act = b.dataset.act;
-      if (act === 'suspend' && !window.confirm(`Suspender a assinatura da academia "${b.dataset.name}"?`)) return;
+      const id = b.dataset.id, act = b.dataset.act, name = b.dataset.name || 'academia';
       const planSel = root.querySelector(`[data-plan-for="${CSS.escape(id)}"]`);
+      const planCode = planSel ? planSel.value : '';
+      const planObj = (STATE.data?.plans || []).find(p => p.code === planCode);
+      if (act === 'suspend' && !window.confirm(`Suspender a assinatura da academia "${name}"?`)) return;
+      if (act === 'activate' && !window.confirm(`Confirmar ativação/troca de plano?\n\nAcademia: ${name}\nPlano: ${planObj ? `${planObj.name} (até ${planObj.max_students} alunos · ${brl(planObj.price_monthly_cents)}/mês)` : planCode}`)) return;
+      if (act === 'extend_trial' && !window.confirm(`Confirmar extensão de trial?\n\nAcademia: ${name}\nAção: +7 dias de trial (atual: ${b.dataset.days || 0}d restantes)`)) return;
       const payload = { action: act };
       if (act === 'activate' && planSel) payload.plan_code = planSel.value;
       b.disabled = true;

@@ -24,13 +24,21 @@
   ];
   const VIS_ITEMS = [
     ['show_attendance', 'Frequência e presenças', 'Histórico de aulas assistidas, sequência semanal e taxa de presença.'],
-    ['show_progress', 'Evolução e técnicas', 'Faixa atual, graus, critérios de graduação e currículo de técnicas.'],
+    ['show_progress', 'Evolução e técnicas', 'Currículo de técnicas vistas em aula e nível de domínio.'],
+    ['show_graduation', 'Graduação e faixas', 'Faixa atual, graus, critérios de graduação e histórico de promoções.'],
     ['show_journal', 'Diário de aulas', 'Resumo das aulas recentes e observações públicas da turma.'],
     ['show_events', 'Eventos e campeonatos', 'Calendário de seminários, exames de faixa e inscrições abertas.'],
-    ['show_notices', 'Mural de avisos', 'Comunicados da academia, horários especiais e recados da equipe.']
+    ['show_notices', 'Mural de avisos', 'Comunicados da academia, horários especiais e recados da equipe.'],
+    ['show_finance', 'Mensalidades e recibos', 'Faturas em aberto, pagamento via Pix e histórico de recibos.']
+  ];
+  const NOTE_CATS = [
+    ['geral', 'Geral'],
+    ['tecnica', 'Técnica'],
+    ['evolucao', 'Evolução'],
+    ['atencao', 'Atenção']
   ];
 
-  const CZ = { data: null, loaded: false, saving: false, noteSaving: false, studentId: '', draft: null, dirty: false };
+  const CZ = { data: null, loaded: false, saving: false, noteSaving: false, studentId: '', studentQuery: '', noteCat: 'geral', draft: null, dirty: false };
 
   function ensureStyles() {
     if (document.getElementById('cz-styles')) return;
@@ -172,16 +180,18 @@
   }
 
   function initDraft() {
-    const d = CZ.data || { staff_icon: 'belt', theme: { accent_color: '#ef4444', logo_url: '' }, visibility: { show_attendance: true, show_progress: true, show_journal: true, show_events: true, show_notices: true } };
+    const d = CZ.data || { staff_icon: 'belt', theme: { accent_color: '#ef4444', logo_url: '' }, visibility: { show_attendance: true, show_progress: true, show_graduation: true, show_journal: true, show_events: true, show_notices: true, show_finance: true } };
     CZ.draft = {
       staff_icon: d.staff_icon || 'belt',
       theme: { accent_color: d.theme?.accent_color || '#ef4444', logo_url: d.theme?.logo_url || '' },
       visibility: {
         show_attendance: d.visibility?.show_attendance !== false,
         show_progress: d.visibility?.show_progress !== false,
+        show_graduation: d.visibility?.show_graduation !== false,
         show_journal: d.visibility?.show_journal !== false,
         show_events: d.visibility?.show_events !== false,
-        show_notices: d.visibility?.show_notices !== false
+        show_notices: d.visibility?.show_notices !== false,
+        show_finance: d.visibility?.show_finance !== false
       }
     };
     CZ.dirty = false;
@@ -218,9 +228,14 @@
       const dr = CZ.draft;
       const iconMeta = ICONS.find(([k]) => k === dr.staff_icon) || ICONS[1];
       const acadName = (S.settings && S.settings.academy_name) || 'Sua Academia';
-      const students = (S.students || []).filter(s => s.status === 'ativo');
+      const studentsAll = (S.students || []).filter(s => s.status === 'ativo');
+      const q = (CZ.studentQuery || '').trim().toLowerCase();
+      const students = q ? studentsAll.filter(s => String(s.name || '').toLowerCase().includes(q)) : studentsAll;
       const selStu = students.find(s => s.id === CZ.studentId) || students[0] || null;
-      if (selStu && !CZ.studentId) CZ.studentId = selStu.id;
+      if (selStu && CZ.studentId !== selStu.id) CZ.studentId = selStu.id;
+      const rgbAccent = hexToRgb(dr.theme.accent_color) || [239, 68, 68];
+      const lum = (0.299 * rgbAccent[0] + 0.587 * rgbAccent[1] + 0.114 * rgbAccent[2]) / 255;
+      const btnTextCol = lum > 0.65 ? '#0a0a0b' : '#ffffff';
 
       const html = `
         <div class="top">
@@ -331,16 +346,24 @@
                 </div>
                 <span class="cz-badge">Privado · Equipe</span>
               </div>
-              ${students.length ? `
+              ${studentsAll.length ? `
                 <form id="cz-note-form">
-                  <label class="field"><span>Aluno</span>
-                    <select class="input" id="cz-stu-sel">${students.map(s => `<option value="${esc(s.id)}"${s.id === selStu.id ? ' selected' : ''}>${esc(s.name)}</option>`).join('')}</select>
-                  </label>
-                  <label class="field" style="margin-top:12px"><span>Observações privadas</span>
+                  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px">
+                    <label class="field"><span>Buscar aluno pelo nome</span>
+                      <input class="input" id="cz-stu-search" type="search" value="${esc(CZ.studentQuery)}" placeholder="Filtrar por nome…">
+                    </label>
+                    <label class="field"><span>Aluno (${students.length})</span>
+                      <select class="input" id="cz-stu-sel">${students.length ? students.map(s => `<option value="${esc(s.id)}"${selStu && s.id === selStu.id ? ' selected' : ''}>${esc(s.name)}</option>`).join('') : '<option value="">Nenhum aluno encontrado</option>'}</select>
+                    </label>
+                  </div>
+                  <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:12px">
+                    ${NOTE_CATS.map(([k, l]) => `<button type="button" data-cz-ncat="${k}" style="padding:5px 10px;border-radius:999px;font-size:12px;font-weight:600;cursor:pointer;border:1px solid ${CZ.noteCat === k ? 'var(--accent-line)' : 'var(--border)'};background:${CZ.noteCat === k ? 'var(--accent-soft)' : 'transparent'};color:${CZ.noteCat === k ? 'var(--accent-fg)' : 'var(--muted)'}">${l}</button>`).join('')}
+                  </div>
+                  <label class="field" style="margin-top:10px"><span>Observações privadas (${NOTE_CATS.find(([k]) => k === CZ.noteCat)?.[1] || 'Geral'})</span>
                     <textarea class="input" name="notes" rows="4" maxlength="2000" placeholder="Ex.: trabalhar passagem de guarda, cuidar do joelho esquerdo…">${esc(selStu?.notes || '')}</textarea>
                   </label>
                   <div style="margin-top:12px;display:flex;justify-content:flex-end">
-                    <button type="submit" class="btn primary" ${CZ.noteSaving ? 'disabled' : ''}>${CZ.noteSaving ? 'Salvando…' : 'Salvar notas do aluno'}</button>
+                    <button type="submit" class="btn primary" ${CZ.noteSaving || !selStu ? 'disabled' : ''}>${CZ.noteSaving ? 'Salvando…' : 'Salvar notas do aluno'}</button>
                   </div>
                 </form>
               ` : '<p class="muted xs" style="margin:0">Nenhum aluno ativo cadastrado ainda. Assim que houver alunos ativos, você poderá registrar notas privadas aqui.</p>'}
@@ -351,7 +374,7 @@
             <div class="cz-head" style="margin-bottom:12px">
               <div>
                 <h2>Pré-visualização ao vivo</h2>
-                <p>Como sua academia aparece no app.</p>
+                <p>Operação, chamada e Portal do Aluno.</p>
               </div>
             </div>
             <div class="cz-mock">
@@ -363,8 +386,12 @@
                 </div>
               </div>
               <div class="cz-mock-body">
-                <div class="cz-mock-btn">Botão principal</div>
-                <div style="font-size:11px;font-weight:600;color:#9ca3af;margin-top:4px">Módulos no Portal do Aluno</div>
+                <div style="padding:9px 10px;border-radius:9px;border:1px solid var(--accent-line);background:var(--accent-soft);display:flex;justify-content:space-between;align-items:center">
+                  <span style="font-size:11.5px;font-weight:600;color:#fff">${iconMeta[2]} Turma · Chamada</span>
+                  <span style="font-size:10.5px;font-weight:700;color:var(--accent-fg)">Ao vivo</span>
+                </div>
+                <div class="cz-mock-btn" style="color:${btnTextCol}">Confirmar presença</div>
+                <div style="font-size:11px;font-weight:600;color:#9ca3af;margin-top:2px">Módulos no Portal do Aluno</div>
                 <div class="cz-mock-pills">
                   ${VIS_ITEMS.map(([k, title]) => `<span class="cz-mock-pill${dr.visibility[k] ? '' : ' off'}">${title.split(' ')[0]}</span>`).join('')}
                 </div>
@@ -466,6 +493,11 @@
             }
           };
 
+          const sSearch = el.querySelector('#cz-stu-search');
+          if (sSearch) sSearch.oninput = () => { CZ.studentQuery = sSearch.value; render(); };
+          el.querySelectorAll('[data-cz-ncat]').forEach(btn => {
+            btn.onclick = () => { CZ.noteCat = btn.dataset.czNcat; render(); };
+          });
           const sel = el.querySelector('#cz-stu-sel');
           if (sel) sel.onchange = () => { CZ.studentId = sel.value; render(); };
           const nForm = el.querySelector('#cz-note-form');
@@ -474,7 +506,7 @@
             CZ.noteSaving = true; render();
             const notes = nForm.elements.notes.value;
             try {
-              await api('PUT', `/api/students/${encodeURIComponent(selStu.id)}/notes`, { notes });
+              await api('PUT', `/api/students/${encodeURIComponent(selStu.id)}/notes`, { notes, category: CZ.noteCat });
               selStu.notes = notes;
               if (typeof toast === 'function') toast('Notas salvas (privadas à equipe)!', 'success');
             } catch (err) {

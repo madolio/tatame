@@ -1434,13 +1434,35 @@ async function portalRoute(req, rawDb, path, method, body, ctx, scopedTables = n
           ON CONFLICT(key) DO UPDATE SET value = excluded.value`).bind(k, v).run();
       }
     };
-    const defaultVis = { show_attendance: true, show_progress: true, show_journal: true, show_events: true, show_notices: true };
-    const defaultTheme = { accent_color: '#ef4444' };
+    const defaultVis = { show_attendance: true, show_progress: true, show_graduation: true, show_journal: true, show_events: true, show_notices: true, show_finance: true };
+    const defaultTheme = { accent_color: '#ef4444', logo_url: '' };
+    const AVATAR_PRESETS = ['kimono', 'belt', 'medal', 'shield', 'fire', 'star', 'trophy', 'fist'];
     if (method === 'PUT') {
       const b = await body();
       if (b.name !== undefined) {
         const nextName = str(b.name, { min: 2, max: 80, field: 'Nome', required: true });
         await db.prepare('UPDATE students SET name = ? WHERE id = ?').bind(nextName, sid).run();
+      }
+      if (b.phone !== undefined) {
+        const nextPhone = str(b.phone ?? '', { min: 0, max: 30, field: 'Telefone', required: false });
+        try { await db.prepare('UPDATE students SET phone = ? WHERE id = ?').bind(nextPhone, sid).run(); } catch {}
+      }
+      if (b.guardian_name !== undefined || b.guardian_phone !== undefined) {
+        let contact = { guardian_name: '', guardian_phone: '' };
+        try { const c0 = await getPSet(`portal_student_contact:${sid}`); if (c0) contact = { ...contact, ...JSON.parse(c0) }; } catch {}
+        if (b.guardian_name !== undefined) contact.guardian_name = str(b.guardian_name ?? '', { min: 0, max: 80, field: 'Responsável', required: false });
+        if (b.guardian_phone !== undefined) contact.guardian_phone = str(b.guardian_phone ?? '', { min: 0, max: 30, field: 'Telefone do responsável', required: false });
+        await setPSet(`portal_student_contact:${sid}`, JSON.stringify(contact));
+      }
+      if (b.training_goal !== undefined) {
+        const goal = str(b.training_goal ?? '', { min: 0, max: 240, field: 'Meta de treino', required: false });
+        await setPSet(`portal_student_goal:${sid}`, goal);
+      }
+      if (b.avatar_preset !== undefined) {
+        const pr = b.avatar_preset === null || b.avatar_preset === '' ? '' : oneOf(b.avatar_preset, AVATAR_PRESETS, 'Avatar', null);
+        if (b.avatar_preset && !pr) bad('Preset de avatar inválido.');
+        await setPSet(`portal_student_preset:${sid}`, pr || '');
+        if (pr) await setPSet(`portal_student_avatar:${sid}`, '');
       }
       if (b.avatar_url !== undefined) {
         const av = b.avatar_url === null || b.avatar_url === '' ? '' : String(b.avatar_url).trim();
@@ -1448,14 +1470,40 @@ async function portalRoute(req, rawDb, path, method, body, ctx, scopedTables = n
           bad('Foto inválida. Envie PNG, JPEG ou WebP (até ~90 KB).');
         }
         await setPSet(`portal_student_avatar:${sid}`, av);
+        if (av) await setPSet(`portal_student_preset:${sid}`, '');
       }
     }
-    const stu = await first(db, 'SELECT id, name FROM students WHERE id = ?', sid);
+    const stu = await first(db, 'SELECT id, name, belt, degrees, phone FROM students WHERE id = ?', sid);
     const avVal = (await getPSet(`portal_student_avatar:${sid}`)) || null;
+    const presetVal = (await getPSet(`portal_student_preset:${sid}`)) || '';
+    const goalVal = (await getPSet(`portal_student_goal:${sid}`)) || '';
+    let contact = { guardian_name: '', guardian_phone: '' };
+    try { const c0 = await getPSet(`portal_student_contact:${sid}`); if (c0) contact = { ...contact, ...JSON.parse(c0) }; } catch {}
+    let graduations = [];
+    try {
+      graduations = await all(db, 'SELECT promoted_at, to_belt, to_degrees AS to_stripes FROM promotions WHERE student_id = ? ORDER BY promoted_at DESC LIMIT 8', sid);
+    } catch {}
     let theme = defaultTheme, visibility = defaultVis;
     try { const t = await getPSet('academy_theme'); if (t) theme = { ...defaultTheme, ...JSON.parse(t) }; } catch {}
     try { const v = await getPSet('portal_visibility'); if (v) visibility = { ...defaultVis, ...JSON.parse(v) }; } catch {}
-    return json({ ok: true, student: { id: stu.id, name: stu.name, avatar_url: avVal }, theme, visibility });
+    return json({
+      ok: true,
+      student: {
+        id: stu.id,
+        name: stu.name,
+        belt: stu.belt || '',
+        stripes: Number(stu.degrees || 0),
+        phone: stu.phone || '',
+        guardian_name: contact.guardian_name || '',
+        guardian_phone: contact.guardian_phone || '',
+        avatar_url: avVal,
+        avatar_preset: presetVal,
+        training_goal: goalVal,
+        graduations: visibility.show_graduation === false ? [] : graduations
+      },
+      theme,
+      visibility
+    });
   }
 
   // ----- Mensalidades e recibos no Portal (somente leitura; ver finPortalView) -----
@@ -11150,7 +11198,7 @@ async function route(req, env, url, ctx) {
   // ---------- Personalização do App (Professor e Admin: ícone, cores da academia, visibilidade do Portal e notas privadas) ----------
   const STAFF_ICONS = ['kimono', 'belt', 'medal', 'shield', 'fire', 'star', 'trophy', 'fist'];
   const DEFAULT_THEME = { accent_color: '#ef4444', logo_url: '' };
-  const DEFAULT_VIS = { show_attendance: true, show_progress: true, show_journal: true, show_events: true, show_notices: true };
+  const DEFAULT_VIS = { show_attendance: true, show_progress: true, show_graduation: true, show_journal: true, show_events: true, show_notices: true, show_finance: true };
 
   if (path === '/api/customization' && method === 'GET') {
     const icon = (await getAcadSetting(`staff_icon:${me.id}`)) || 'belt';
@@ -11205,8 +11253,10 @@ async function route(req, env, url, ctx) {
     if (!stu) throw new HttpError(404, 'Aluno não encontrado.');
     const b = await body();
     const notes = str(b.notes ?? '', { min: 0, max: 2000, field: 'Notas', required: false });
+    const category = b.category !== undefined ? (oneOf(b.category, ['geral', 'tecnica', 'evolucao', 'atencao'], 'Categoria', 'geral') || 'geral') : null;
     await db.prepare('UPDATE students SET notes = ? WHERE id = ?').bind(notes, sid).run();
-    return json({ ok: true, id: sid, notes });
+    if (category) await setAcadSetting(`student_note_cat:${sid}`, category);
+    return json({ ok: true, id: sid, notes, category: category || 'geral' });
   }
 
   // ---------- Painel Super-Admin (exclusivo ao dono do SaaS via SUPERADMIN_EMAILS) ----------
