@@ -44,7 +44,7 @@ const call = async (ck, method, p, body, customEnv = env, host = 'https://tatame
 
 // 1. Páginas públicas (200)
 for (const [p, needle] of [
-  ['/site', '7 dias grátis'],
+  ['/site', 'Plano Gratuito'],
   ['/privacidade', 'menores de idade'],
   ['/termos', 'Termos de Uso'],
   ['/suporte', 'exclusão']
