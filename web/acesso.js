@@ -581,9 +581,9 @@
   ];
   const OB_MODS = ['Jiu-Jitsu', 'No-Gi', 'Muay Thai', 'Judô', 'MMA', 'Boxe', 'Outra'];
   const OB_SIZES = [
-    ['0-40', 'Até 40 alunos', 'Comece no Plano Free · evolua para o Essencial quando crescer', 'Essencial'],
-    ['41-150', '41 a 150 alunos', 'Comece no Plano Free · evolua para o Pro quando quiser', 'Pro'],
-    ['150+', '150+ alunos', 'Comece no Plano Free · evolua para o Master para recursos ilimitados', 'Master']
+    ['0-40', 'Até 40 alunos', 'Plano Gratuito (até 40 alunos + chamada) · evolua para o Essencial quando precisar', 'Essencial'],
+    ['41-150', '41 a 150 alunos', 'Comece no Plano Gratuito · desbloqueie até 150 alunos no Pro', 'Pro'],
+    ['150+', '150+ alunos', 'Comece no Plano Gratuito · desbloqueie alunos ilimitados no Master', 'Master']
   ];
   const OB_PRIOS = [
     ['Organizar chamada e presenças', 'Check-in em 1 toque e controle de frequência por turma.'],
@@ -605,9 +605,9 @@
       bodyHtml = `
         <div class="ob-hero-center">
           <div class="ob-mark" aria-hidden="true">T</div>
-          <span class="ob-kicker ob-stag-1">Tatame · Plano Free ativo</span>
+          <span class="ob-kicker ob-stag-1">Plano Gratuito · Até 40 alunos + chamada</span>
           <h1 class="ob-h1">${splitBlurWords(heroWords)}</h1>
-          <p class="ob-lead ob-stag-3">Comece de graça com chamada em 1 toque, turmas e Portal do Aluno. Desbloqueie recursos avançados só quando precisar.</p>
+          <p class="ob-lead ob-stag-3">Comece grátis com até 40 alunos e chamada em 1 toque. Desbloqueie mensalidades, graduações e relatórios quando quiser evoluir.</p>
         </div>
         <div class="ob-foot ob-stag-4">
           <button type="button" class="ob-cta" id="ob-start">Começar grátis</button>
@@ -638,7 +638,7 @@
       bodyHtml = `
         <span class="ob-kicker">Etapa 3 de 4</span>
         <h1 class="ob-h1">Tamanho da <em>academia</em></h1>
-        <p class="ob-lead">Você começa no Plano Free sem cartão — evolua só quando precisar.</p>
+        <p class="ob-lead">No Plano Gratuito você gerencia até 40 alunos e faz chamada sem cartão.</p>
         <div class="ob-cards">
           ${OB_SIZES.map(([k, t, d, p]) => `<button type="button" class="ob-card${OB.size === k ? ' on' : ''}" data-ob-size="${k}" data-ob-plan="${p}">
             <span><b>${t}</b><small>${d}</small></span>${axIco('right', 18)}
@@ -656,14 +656,14 @@
         </div>`;
     } else {
       bodyHtml = `
-        <span class="ob-kicker">Plano Free ativo · Sem cartão</span>
+        <span class="ob-kicker">Plano Gratuito · Até 40 alunos + chamada</span>
         <h1 class="ob-h1">Preparamos o Tatame para <em>${esc(OB.modality)}.</em></h1>
         <p class="ob-lead">Foco inicial: <b>${esc(OB.priority)}</b></p>
         <div class="ob-wins">
-          <div class="ob-win"><i>✓</i><span><b>Chamada em 1 toque</b> e cadastro de alunos e turmas</span><span class="ob-lock-tag" style="background:var(--accent-soft);color:var(--accent-fg)">Free</span></div>
-          <div class="ob-win"><i>✓</i><span><b>Portal do Aluno</b> com carteirinha e frequência</span><span class="ob-lock-tag" style="background:var(--accent-soft);color:var(--accent-fg)">Free</span></div>
-          <div class="ob-win locked"><i>🔒</i><span><b>Automação Pix &amp; mensalidades</b></span><span class="ob-lock-tag">Pro / Master</span></div>
-          <div class="ob-win locked"><i>🔒</i><span><b>Relatórios, Radar de evasão &amp; histórico completo</b></span><span class="ob-lock-tag">Pro / Master</span></div>
+          <div class="ob-win"><i>✓</i><span><b>Até 40 alunos ativos</b> cadastrados na academia</span><span class="ob-lock-tag" style="background:var(--accent-soft);color:var(--accent-fg)">Gratuito</span></div>
+          <div class="ob-win"><i>✓</i><span><b>Chamada em 1 toque</b> e registro de presenças</span><span class="ob-lock-tag" style="background:var(--accent-soft);color:var(--accent-fg)">Gratuito</span></div>
+          <div class="ob-win locked"><i>🔒</i><span><b>Acima de 40 alunos</b> + Portal do Aluno completo</span><span class="ob-lock-tag">Plano Pago</span></div>
+          <div class="ob-win locked"><i>🔒</i><span><b>Mensalidades, Pix, graduações, relatórios &amp; radar</b></span><span class="ob-lock-tag">Plano Pago</span></div>
         </div>
         ${alertHtml('ob-reg-err', 'err', errMsg)}
         <form id="ob-reg-form" class="stack" style="gap:10px" novalidate>
@@ -673,7 +673,7 @@
             <input class="input" name="email" type="email" autocomplete="email" inputmode="email" placeholder="voce@academia.com" required></label>
           ${pwInput('password', 'Crie uma senha (mín. 10 caracteres)', 'new-password', { min: 10 })}
           <div class="ob-foot" style="padding-top:8px">
-            <button type="submit" class="ob-cta">Entrar no Plano Free</button>
+            <button type="submit" class="ob-cta">Entrar no Plano Gratuito</button>
             <div class="ob-links">
               <button type="button" class="ob-link" id="ob-login">Já tenho conta</button>
             </div>
@@ -775,7 +775,7 @@
           await start();
         } catch (ex) {
           setAlert('ob-reg-err', 'err', ex.message || 'Não foi possível criar a academia.');
-          btn.disabled = false; btn.textContent = 'Entrar no Plano Free';
+          btn.disabled = false; btn.textContent = 'Entrar no Plano Gratuito';
         }
       };
     }
