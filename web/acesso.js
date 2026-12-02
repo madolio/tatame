@@ -604,7 +604,7 @@
       const heroWords = [['Sua', false], ['academia', false], ['no', false], ['ritmo', true], ['do', true], ['tatame.', true]];
       bodyHtml = `
         <div class="ob-hero-center">
-          <div class="ob-mark" style="background:#0A0A0B;border:1px solid var(--accent-line,rgba(229,56,59,.42))" aria-hidden="true">${typeof window.brandMarkHtml === 'function' ? window.brandMarkHtml() : 'T'}</div>
+          <div class="ob-mark" style="background:transparent;box-shadow:none;width:88px;height:88px" aria-hidden="true">${typeof window.brandMarkHtml === 'function' ? window.brandMarkHtml() : 'T'}</div>
           <span class="ob-kicker ob-stag-1">Plano Gratuito · Até 40 alunos + chamada</span>
           <h1 class="ob-h1">${splitBlurWords(heroWords)}</h1>
           <p class="ob-lead ob-stag-3">Comece grátis com até 40 alunos e chamada em 1 toque. Desbloqueie mensalidades, graduações e relatórios quando quiser evoluir.</p>
