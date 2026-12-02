@@ -11868,28 +11868,34 @@ export default {
           @media(max-width:640px){[role="tablist"]{flex-direction:column!important;border-radius:18px!important;width:100%!important}[role="tablist"] button{width:100%!important;justify-content:center!important}}
         </style><script id="lp-patch-js">(function(){
           function patch(){
-            // 1. Troca o selo T antigo pela nova logo oficial
+            // 1. Troca o selo T antigo (seja SVG ou texto) pela nova logo oficial
             document.querySelectorAll('a,header,footer,nav').forEach(el=>{
-              if(el.querySelector && el.textContent && el.textContent.trim().startsWith('Tatame')){
-                const spans = el.querySelectorAll('span,div');
-                spans.forEach(s=>{
+              if(el.textContent && el.textContent.trim().startsWith('Tatame')){
+                const svg = el.querySelector('svg');
+                if(svg && !svg.dataset.logoPatched){
+                  svg.dataset.logoPatched='1';
+                  const img = document.createElement('img');
+                  img.src='/icons/logo-mark.png';
+                  img.alt='Tatame';
+                  img.style.cssText='width:38px;height:38px;object-fit:contain;display:block;flex:none';
+                  svg.replaceWith(img);
+                }
+                el.querySelectorAll('span,div').forEach(s=>{
                   if(s.children.length===0 && s.textContent.trim()==='T' && !s.dataset.logoPatched){
                     s.dataset.logoPatched='1';
-                    s.style.background='transparent';
-                    s.style.boxShadow='none';
-                    s.style.padding='0';
-                    s.innerHTML='<img src="/icons/logo-mark.png" alt="Tatame" style="width:36px;height:36px;object-fit:contain;display:block">';
+                    s.style.cssText='background:transparent;box-shadow:none;padding:0;display:inline-flex;align-items:center';
+                    s.innerHTML='<img src="/icons/logo-mark.png" alt="Tatame" style="width:38px;height:38px;object-fit:contain;display:block">';
                   }
                 });
               }
             });
-            // 2. Corrige o card de "Sem app pesado / Precisa instalar aplicativo na loja?" -> vai ser um App
-            document.querySelectorAll('span,div,h3,h4,p').forEach(el=>{
+            // 2. Corrige o card de FAQ ("Precisa instalar aplicativo na loja?") -> é um App (Android, iOS e Web)
+            document.querySelectorAll('h1,h2,h3,h4,p,span,div').forEach(el=>{
               if(el.children.length>0) return;
               const t = (el.textContent||'').trim();
               if(/^SEM APP PESADO$/i.test(t)) el.textContent='APP NO CELULAR';
-              else if(/Precisa instalar aplicativo na loja\?/i.test(t)) el.textContent='Tem aplicativo para celular?';
-              else if(/Não\. O Tatame roda direto no navegador/i.test(t)) el.textContent='Sim! O Tatame é um aplicativo para Android e iOS (e também roda no navegador do computador), leve e pronto para usar na beira do tatame.';
+              else if(/Precisa instalar aplicativo/i.test(t)) el.textContent='Tem aplicativo para celular?';
+              else if(/roda direto no navegador/i.test(t)) el.textContent='Sim! O Tatame é um aplicativo para Android e iOS (e também funciona no computador), leve e pronto para usar na beira do tatame.';
             });
             // 3. Garante CTA claro de "Teste gratuitamente" apontando para o app
             document.querySelectorAll('a').forEach(a=>{
