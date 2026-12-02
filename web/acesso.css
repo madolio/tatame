@@ -897,24 +897,37 @@
   will-change: transform, opacity;
 }
 .ob-orb-1 {
-  top: -110px;
-  right: -90px;
-  background: radial-gradient(circle, rgba(var(--accent-rgb, 229, 56, 59), .34), transparent 70%);
-  animation: obFloatA 11s cubic-bezier(0.45, 0, 0.55, 1) infinite alternate;
+  top: -90px;
+  right: -70px;
+  background: radial-gradient(circle, rgba(var(--accent-rgb, 229, 56, 59), .46), transparent 68%);
+  animation: obFloatA 9s cubic-bezier(0.45, 0, 0.55, 1) infinite alternate;
 }
 .ob-orb-2 {
-  bottom: -120px;
-  left: -100px;
-  background: radial-gradient(circle, rgba(var(--accent-rgb, 229, 56, 59), .22), transparent 70%);
-  animation: obFloatB 14s cubic-bezier(0.45, 0, 0.55, 1) infinite alternate;
+  bottom: -100px;
+  left: -80px;
+  background: radial-gradient(circle, rgba(var(--accent-rgb, 229, 56, 59), .30), transparent 68%);
+  animation: obFloatB 12s cubic-bezier(0.45, 0, 0.55, 1) infinite alternate;
 }
 @keyframes obFloatA {
-  from { transform: translate3d(0px, 0px, 0) scale(1); opacity: .78; }
-  to { transform: translate3d(-26px, 30px, 0) scale(1.08); opacity: 1; }
+  from { transform: translate3d(0px, 0px, 0) scale(1); opacity: .82; }
+  to { transform: translate3d(-34px, 38px, 0) scale(1.12); opacity: 1; }
 }
 @keyframes obFloatB {
-  from { transform: translate3d(0px, 0px, 0) scale(1); opacity: .65; }
-  to { transform: translate3d(28px, -24px, 0) scale(1.1); opacity: .92; }
+  from { transform: translate3d(0px, 0px, 0) scale(1); opacity: .7; }
+  to { transform: translate3d(34px, -30px, 0) scale(1.14); opacity: .96; }
+}
+@keyframes obAura {
+  0%, 100% { transform: translate3d(0px, 0px, 0) scale(1); opacity: .55; }
+  50% { transform: translate3d(0px, 0px, 0) scale(1.24); opacity: .18; }
+}
+@keyframes obStagger {
+  from { transform: translate3d(0px, 16px, 0); opacity: 0; }
+  to { transform: translate3d(0px, 0px, 0); opacity: 1; }
+}
+@keyframes obSheen {
+  0%, 72% { transform: translate3d(-140%, 0px, 0) skewX(-20deg); opacity: 0; }
+  80% { opacity: .35; }
+  100% { transform: translate3d(240%, 0px, 0) skewX(-20deg); opacity: 0; }
 }
 @keyframes obSpringMark {
   0% { transform: translate3d(0px, 18px, 0) scale(0.84); opacity: 0; }
@@ -1006,6 +1019,7 @@
   padding: 18px 0 28px;
 }
 .ob-mark {
+  position: relative;
   width: 64px;
   height: 64px;
   border-radius: 18px;
@@ -1020,6 +1034,37 @@
   box-shadow: 0 14px 36px rgba(var(--accent-rgb, 229, 56, 59), .38);
   margin-bottom: 24px;
   animation: obSpringMark 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.ob-mark::after {
+  content: '';
+  position: absolute;
+  inset: -6px;
+  border-radius: 22px;
+  border: 2px solid rgba(var(--accent-rgb, 229, 56, 59), .65);
+  pointer-events: none;
+  animation: obAura 2.8s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+}
+.ob-stag-1 { animation: obStagger 340ms cubic-bezier(0.22, 1, 0.36, 1) 80ms both; }
+.ob-stag-2 { animation: obStagger 360ms cubic-bezier(0.22, 1, 0.36, 1) 160ms both; }
+.ob-stag-3 { animation: obStagger 360ms cubic-bezier(0.22, 1, 0.36, 1) 240ms both; }
+.ob-stag-4 { animation: obStagger 380ms cubic-bezier(0.22, 1, 0.36, 1) 320ms both; }
+.ob-win.locked {
+  opacity: .72;
+  border-style: dashed;
+}
+.ob-win.locked i {
+  background: rgba(255, 255, 255, .08);
+  color: #94A3B8;
+}
+.ob-lock-tag {
+  margin-left: auto;
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, .07);
+  color: #CBD5E1;
+  white-space: nowrap;
 }
 .ob-kicker {
   display: inline-flex;
@@ -1134,6 +1179,8 @@
   gap: 10px;
 }
 .ob-cta {
+  position: relative;
+  overflow: hidden;
   width: 100%;
   height: 50px;
   border: 0;
@@ -1146,8 +1193,18 @@
   cursor: pointer;
   transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1), background 180ms ease;
 }
+.ob-cta::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 42%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .42), transparent);
+  pointer-events: none;
+  animation: obSheen 4.2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
 .ob-cta:hover { background: var(--accent-hover, #DC2228); }
-.ob-cta:active { transform: translate3d(0px, 0px, 0) scale(0.985); }
+.ob-cta:active { transform: translate3d(0px, 0px, 0) scale(0.97); }
 .ob-cta:disabled { opacity: .55; cursor: not-allowed; }
 .ob-links {
   display: flex;
@@ -1166,7 +1223,7 @@
 }
 .ob-link:hover { color: #F2F2F3; }
 @media (prefers-reduced-motion: reduce) {
-  .ob-orb-1, .ob-orb-2, .ob-mark, .ob-stage.dir-next, .ob-stage.dir-prev {
+  .ob-orb-1, .ob-orb-2, .ob-mark, .ob-mark::after, .ob-cta::after, .ob-stag-1, .ob-stag-2, .ob-stag-3, .ob-stag-4, .ob-stage.dir-next, .ob-stage.dir-prev {
     animation: none !important;
   }
   .ob-progress i::after, .ob-card, .ob-chip, .ob-cta, .ob-back {
