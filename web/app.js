@@ -158,11 +158,13 @@ const navLink = ([k, l, i, desk, adm]) => `<a href="#${k}" data-tab="${k}"${desk
 // Desktop: sidebar integrada com selo T, navegação principal + gestão (Estoque, Graduação, Ajustes) e conta.
 // Mobile: topbar fixa com selo T + barra inferior de 5 itens (Painel, Alunos, Agenda, Diário, Mais).
 function renderShell() {
+  const bName = (window.TATAME_BRAND && window.TATAME_BRAND.name) || 'Tatame';
+  const bMark = typeof window.brandMarkHtml === 'function' ? window.brandMarkHtml() : 'T';
   $('#root').innerHTML = `<div class="shell"><header class="mob-bar">
-      <a class="mob-brand" href="#painel"><span class="mark" aria-hidden="true">T</span><span><b>Tatame</b><small class="mob-acad"></small></span></a>
+      <a class="mob-brand" href="#painel"><span class="mark" aria-hidden="true">${bMark}</span><span><b>${esc(bName)}</b><small class="mob-acad"></small></span></a>
       <a class="mob-me" href="#ajustes"></a></header>
     <aside class="side">
-      <a class="side-brand" href="#painel"><span class="mark" aria-hidden="true">T</span><span class="grow"><b>Tatame</b><span class="side-acad ellipsis"></span></span></a>
+      <a class="side-brand" href="#painel"><span class="mark" aria-hidden="true">${bMark}</span><span class="grow"><b>${esc(bName)}</b><span class="side-acad ellipsis"></span></span></a>
       <nav class="nav" aria-label="Navegação principal">${TABS_MAIN.map(navLink).join('')}
         <span class="nav-sep" aria-hidden="true">Gestão</span>${TABS_MGMT.map(navLink).join('')}
         <button type="button" class="nav-more" data-act="more-menu" aria-label="Mais seções">${I('more', 20)}<span>Mais</span></button></nav>
