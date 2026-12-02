@@ -559,14 +559,237 @@
     };
   }
 
+  // ===================================================================
+  // 6. Novo Fluxo de Onboarding Mobile em 60fps (Hero + 4 etapas + Aha!)
+  // ===================================================================
+  const OB = {
+    step: 0, // 0=hero, 1=papel, 2=modalidade, 3=tamanho, 4=prioridade, 5=aha
+    dir: 'next',
+    splashDone: false,
+    role: '',
+    modality: 'Jiu-Jitsu',
+    size: '41-150',
+    planRec: 'Pro',
+    priority: 'Organizar chamada e presenças'
+  };
+  const splitBlurChars = text => String(text).split('').map((ch, i) => `<span class="ob-split-ch" style="--i:${i}">${ch === ' ' ? '&nbsp;' : esc(ch)}</span>`).join('');
+  const splitBlurWords = words => words.map(([w, em], i) => `<span class="ob-blur-word" style="--i:${i}">${em ? `<em>${esc(w)}</em>` : esc(w)}</span>`).join(' ');
+  const OB_ROLES = [
+    ['owner', 'Dono / Gestor de academia', 'Quero organizar alunos, chamada, graduação e financeiro.'],
+    ['teacher', 'Professor', 'Quero dar aula com chamada rápida, diário e evolução.'],
+    ['student', 'Aluno / Responsável', 'Quero acessar meu Portal do Aluno, frequência e mensalidades.']
+  ];
+  const OB_MODS = ['Jiu-Jitsu', 'No-Gi', 'Muay Thai', 'Judô', 'MMA', 'Boxe', 'Outra'];
+  const OB_SIZES = [
+    ['0-40', 'Até 40 alunos', 'Plano Gratuito (até 40 alunos + chamada) · evolua para o Essencial quando precisar', 'Essencial'],
+    ['41-150', '41 a 150 alunos', 'Comece no Plano Gratuito · desbloqueie até 150 alunos no Pro', 'Pro'],
+    ['150+', '150+ alunos', 'Comece no Plano Gratuito · desbloqueie alunos ilimitados no Master', 'Master']
+  ];
+  const OB_PRIOS = [
+    ['Organizar chamada e presenças', 'Check-in em 1 toque e controle de frequência por turma.'],
+    ['Controlar mensalidades e Pix', 'Cobrança automática, recibos e visão de inadimplência.'],
+    ['Acompanhar graduações', 'Critérios de faixa/grau e histórico completo de cada aluno.'],
+    ['Reduzir evasão', 'Radar de alunos ausentes e ações rápidas de retenção.']
+  ];
+
+  function renderOnboarding(step = 0, dir = 'next', errMsg = '') {
+    OB.step = step;
+    OB.dir = dir;
+    AX.view = 'onboarding';
+    const showTop = step >= 1;
+    const progStep = Math.min(4, step);
+    let bodyHtml = '';
+
+    if (step === 0) {
+      const heroWords = [['Sua', false], ['academia', false], ['no', false], ['ritmo', true], ['do', true], ['tatame.', true]];
+      bodyHtml = `
+        <div class="ob-hero-center">
+          <div class="ob-mark" aria-hidden="true">T</div>
+          <span class="ob-kicker ob-stag-1">Plano Gratuito · Até 40 alunos + chamada</span>
+          <h1 class="ob-h1">${splitBlurWords(heroWords)}</h1>
+          <p class="ob-lead ob-stag-3">Comece grátis com até 40 alunos e chamada em 1 toque. Desbloqueie mensalidades, graduações e relatórios quando quiser evoluir.</p>
+        </div>
+        <div class="ob-foot ob-stag-4">
+          <button type="button" class="ob-cta" id="ob-start">Começar grátis</button>
+          <div class="ob-links">
+            <button type="button" class="ob-link" id="ob-login">Já tenho conta</button>
+            <button type="button" class="ob-link" id="ob-invite">Recebi um convite</button>
+          </div>
+        </div>`;
+    } else if (step === 1) {
+      bodyHtml = `
+        <span class="ob-kicker">Etapa 1 de 4</span>
+        <h1 class="ob-h1">Qual é o seu <em>papel</em>?</h1>
+        <p class="ob-lead">Toque em uma opção para adaptarmos o app ao seu dia a dia.</p>
+        <div class="ob-cards">
+          ${OB_ROLES.map(([k, t, d]) => `<button type="button" class="ob-card${OB.role === k ? ' on' : ''}" data-ob-role="${k}">
+            <span><b>${t}</b><small>${d}</small></span>${axIco('right', 18)}
+          </button>`).join('')}
+        </div>`;
+    } else if (step === 2) {
+      bodyHtml = `
+        <span class="ob-kicker">Etapa 2 de 4</span>
+        <h1 class="ob-h1">Modalidade <em>principal</em></h1>
+        <p class="ob-lead">Usamos isso para sugerir faixas, turmas e estrutura inicial.</p>
+        <div class="ob-chips">
+          ${OB_MODS.map(m => `<button type="button" class="ob-chip${OB.modality === m ? ' on' : ''}" data-ob-mod="${esc(m)}">${esc(m)}</button>`).join('')}
+        </div>`;
+    } else if (step === 3) {
+      bodyHtml = `
+        <span class="ob-kicker">Etapa 3 de 4</span>
+        <h1 class="ob-h1">Tamanho da <em>academia</em></h1>
+        <p class="ob-lead">No Plano Gratuito você gerencia até 40 alunos e faz chamada sem cartão.</p>
+        <div class="ob-cards">
+          ${OB_SIZES.map(([k, t, d, p]) => `<button type="button" class="ob-card${OB.size === k ? ' on' : ''}" data-ob-size="${k}" data-ob-plan="${p}">
+            <span><b>${t}</b><small>${d}</small></span>${axIco('right', 18)}
+          </button>`).join('')}
+        </div>`;
+    } else if (step === 4) {
+      bodyHtml = `
+        <span class="ob-kicker">Etapa 4 de 4</span>
+        <h1 class="ob-h1">Principal <em>prioridade</em> hoje</h1>
+        <p class="ob-lead">Vamos destacar esse objetivo assim que você entrar no app.</p>
+        <div class="ob-cards">
+          ${OB_PRIOS.map(([t, d]) => `<button type="button" class="ob-card${OB.priority === t ? ' on' : ''}" data-ob-prio="${esc(t)}">
+            <span><b>${t}</b><small>${d}</small></span>${axIco('right', 18)}
+          </button>`).join('')}
+        </div>`;
+    } else {
+      bodyHtml = `
+        <span class="ob-kicker">Plano Gratuito · Até 40 alunos + chamada</span>
+        <h1 class="ob-h1">Preparamos o Tatame para <em>${esc(OB.modality)}.</em></h1>
+        <p class="ob-lead">Foco inicial: <b>${esc(OB.priority)}</b></p>
+        <div class="ob-wins">
+          <div class="ob-win"><i>✓</i><span><b>Até 40 alunos ativos</b> cadastrados na academia</span><span class="ob-lock-tag" style="background:var(--accent-soft);color:var(--accent-fg)">Gratuito</span></div>
+          <div class="ob-win"><i>✓</i><span><b>Chamada em 1 toque</b> e registro de presenças</span><span class="ob-lock-tag" style="background:var(--accent-soft);color:var(--accent-fg)">Gratuito</span></div>
+          <div class="ob-win locked"><i>🔒</i><span><b>Acima de 40 alunos</b> + Portal do Aluno completo</span><span class="ob-lock-tag">Plano Pago</span></div>
+          <div class="ob-win locked"><i>🔒</i><span><b>Mensalidades, Pix, graduações, relatórios &amp; radar</b></span><span class="ob-lock-tag">Plano Pago</span></div>
+        </div>
+        ${alertHtml('ob-reg-err', 'err', errMsg)}
+        <form id="ob-reg-form" class="stack" style="gap:10px" novalidate>
+          <label class="field"><span>Nome da academia</span>
+            <input class="input" name="academy_name" maxlength="80" placeholder="Ex.: Tatame Central BJJ" required></label>
+          <label class="field"><span>Seu e-mail</span>
+            <input class="input" name="email" type="email" autocomplete="email" inputmode="email" placeholder="voce@academia.com" required></label>
+          ${pwInput('password', 'Crie uma senha (mín. 10 caracteres)', 'new-password', { min: 10 })}
+          <div class="ob-foot" style="padding-top:8px">
+            <button type="submit" class="ob-cta">Entrar no Plano Gratuito</button>
+            <div class="ob-links">
+              <button type="button" class="ob-link" id="ob-login">Já tenho conta</button>
+            </div>
+          </div>
+        </form>`;
+    }
+
+    const showSplash = step === 0 && !OB.splashDone && !(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    if (showSplash) OB.splashDone = true;
+
+    $('#root').innerHTML = `<div class="ob-shell">
+      ${showSplash ? `<div class="ob-splash" id="ob-splash" role="presentation" title="Toque para pular">
+        <div class="ob-aurora" aria-hidden="true"></div>
+        <div class="ob-splash-mark" aria-hidden="true">T</div>
+        <div class="ob-split-word" aria-label="TATAME">${splitBlurChars('TATAME')}</div>
+        <div class="ob-splash-sub">Artes Marciais · Gestão &amp; Tatame</div>
+      </div>` : ''}
+      <div class="ob-bg-grid" aria-hidden="true"></div>
+      <div class="ob-orb ob-orb-1" aria-hidden="true"></div>
+      <div class="ob-orb ob-orb-2" aria-hidden="true"></div>
+      <div class="ob-wrap">
+        ${showTop ? `<div class="ob-top">
+          <button type="button" class="ob-back" id="ob-back" aria-label="Voltar">${axIco('left', 18)}</button>
+          <div class="ob-progress" aria-hidden="true">${[1, 2, 3, 4].map(n => `<i class="${progStep >= n ? 'on' : ''}"></i>`).join('')}</div>
+          <span class="ob-step-lbl">${step <= 4 ? `${step}/4` : 'Pronto'}</span>
+        </div>` : ''}
+        <div class="ob-stage dir-${dir}">${bodyHtml}</div>
+      </div>
+    </div>`;
+
+    const splashEl = $('#ob-splash');
+    if (splashEl) {
+      const dismissSplash = () => {
+        if (splashEl.classList.contains('out')) return;
+        splashEl.classList.add('out');
+        setTimeout(() => splashEl.remove(), 440);
+      };
+      splashEl.onclick = dismissSplash;
+      setTimeout(dismissSplash, 1950);
+    }
+
+    const backBtn = $('#ob-back');
+    if (backBtn) backBtn.onclick = () => renderOnboarding(Math.max(0, step - 1), 'prev');
+    const startBtn = $('#ob-start');
+    if (startBtn) startBtn.onclick = () => renderOnboarding(1, 'next');
+    const loginBtn = $('#ob-login');
+    if (loginBtn) loginBtn.onclick = () => renderEntry();
+    const invBtn = $('#ob-invite');
+    if (invBtn) invBtn.onclick = () => renderInvite();
+
+    $$('[data-ob-role]').forEach(b => b.onclick = () => {
+      OB.role = b.dataset.obRole;
+      if (OB.role === 'student') {
+        const st = $('.ob-stage');
+        if (st) { st.style.transition = 'opacity 220ms ease, transform 220ms ease'; st.style.opacity = '0'; st.style.transform = 'translate3d(-16px, 0px, 0)'; }
+        setTimeout(() => { location.href = '/aluno/'; }, 210);
+        return;
+      }
+      renderOnboarding(2, 'next');
+    });
+    $$('[data-ob-mod]').forEach(b => b.onclick = () => {
+      OB.modality = b.dataset.obMod;
+      renderOnboarding(3, 'next');
+    });
+    $$('[data-ob-size]').forEach(b => b.onclick = () => {
+      OB.size = b.dataset.obSize;
+      OB.planRec = b.dataset.obPlan || 'Pro';
+      renderOnboarding(4, 'next');
+    });
+    $$('[data-ob-prio]').forEach(b => b.onclick = () => {
+      OB.priority = b.dataset.obPrio;
+      try { localStorage.setItem('tatame_onboarding_prefs', JSON.stringify({ role: OB.role, modality: OB.modality, size: OB.size, planRec: OB.planRec, priority: OB.priority, at: Date.now() })); } catch {}
+      renderOnboarding(5, 'next');
+    });
+
+    const regForm = $('#ob-reg-form');
+    if (regForm) {
+      regForm.onsubmit = async e => {
+        e.preventDefault();
+        const b = formObj(regForm);
+        setAlert('ob-reg-err', 'err', '');
+        if (!String(b.academy_name || '').trim() || String(b.academy_name).trim().length < 2) return setAlert('ob-reg-err', 'err', 'Informe o nome da sua academia.');
+        if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(b.email || '').trim())) return setAlert('ob-reg-err', 'err', 'Informe um e-mail válido.');
+        if (String(b.password || '').length < 10) return setAlert('ob-reg-err', 'err', 'A senha precisa ter pelo menos 10 caracteres.');
+        const btn = regForm.querySelector('button[type=submit]');
+        btn.disabled = true; btn.textContent = 'Criando sua academia…';
+        const emailPrefix = String(b.email).trim().split('@')[0].replace(/[._-]+/g, ' ').trim();
+        const adminName = emailPrefix.length >= 2 ? emailPrefix.replace(/\b\w/g, c => c.toUpperCase()) : 'Gestor Tatame';
+        try {
+          await api('POST', '/api/public/academies/register', {
+            academy_name: String(b.academy_name).trim(),
+            primary_modality: OB.modality === 'Outra' ? 'Artes Marciais Mistas' : OB.modality,
+            name: adminName,
+            email: String(b.email).trim(),
+            password: b.password
+          });
+          try { localStorage.setItem('tatame_onboarding_prefs', JSON.stringify({ role: OB.role, modality: OB.modality, size: OB.size, planRec: OB.planRec, priority: OB.priority, at: Date.now() })); } catch {}
+          location.hash = '#painel';
+          await start();
+        } catch (ex) {
+          setAlert('ob-reg-err', 'err', ex.message || 'Não foi possível criar a academia.');
+          btn.disabled = false; btn.textContent = 'Entrar no Plano Gratuito';
+        }
+      };
+    }
+  }
+
   // Sobrescreve os pontos de entrada de app.js mantendo compatibilidade total com init(), logout e 401.
   window.renderLogin = function (msg = '', setup = false) {
     S.setupNeeded = !!setup;
     const tk = location.hash.match(/^#\/(convite|recuperar)\?token=([A-Za-z0-9%_-]{32,})/);
     if (tk && !setup) return renderTokenInvite(tk[1], decodeURIComponent(tk[2]));
-    if (!setup && location.hash === '#criar-academia') return renderRegisterAcademy(msg);
+    if (!setup && location.hash === '#criar-academia') return renderOnboarding(1, 'next');
     if (setup) return renderSetup(msg);
-    return renderEntry(msg, msg && /redefinida/i.test(msg) ? 'ok' : 'err');
+    if (msg || location.hash === '#entrar') return renderEntry(msg, msg && /redefinida/i.test(msg) ? 'ok' : 'err');
+    return renderOnboarding(0, 'next');
   };
   window.renderReset = function (msg = '') {
     return renderResetView(msg);
