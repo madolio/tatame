@@ -40,7 +40,7 @@
 
   window.brandFullHtml = function (maxH = 220) {
     const b = window.TATAME_BRAND;
-    return `<img src="${b.fullLogoUrl}" alt="${b.name} — ${b.tagline}" style="max-height:${maxH}px;width:auto;max-width:86%;object-fit:contain;display:block;filter:drop-shadow(0 12px 32px rgba(229,56,59,.28))">`;
+    return `<img src="${b.fullLogoUrl}" alt="${b.name} — ${b.tagline}" style="max-height:${maxH}px;width:auto;max-width:86%;object-fit:contain;display:block;margin:0 auto;filter:drop-shadow(0 12px 32px rgba(229,56,59,.28))">`;
   };
 
   // Modal não destrutivo de upgrade do Plano Gratuito (41º aluno ou recurso pago)
