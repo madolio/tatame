@@ -736,3 +736,11 @@ table.rules.rules-ro td.num.empty-val { color: var(--faint); font-weight: 400; }
     font-weight: 700;
   }
 }
+
+/* Emblema da marca oficial sobre fundo escuro #0A0A0B */
+.mark:has(img) {
+  background: #0A0A0B;
+  border: 1px solid var(--accent-line, rgba(229, 56, 59, .42));
+  box-shadow: 0 4px 14px rgba(var(--accent-rgb, 229, 56, 59), .22);
+  padding: 2px;
+}

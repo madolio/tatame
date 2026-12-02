@@ -15,25 +15,32 @@
   window.TATAME_BRAND = Object.freeze({
     name: 'Tatame',
     shortName: 'Tatame',
-    tagline: 'Artes Marciais · Gestão & Tatame',
+    tagline: 'Gestão inteligente para quem vive a arte suave.',
     markText: 'T',
-    logoUrl: '', // Preencha com '/icons/logo.svg' ou '/icons/logo.png' quando tiver a nova logo
+    logoUrl: '/icons/logo-mark.png',
+    fullLogoUrl: '/icons/logo-full.png',
     freePlanMaxStudents: 40,
     assets: {
       iconSvg: '/icon.svg',
       icon192: '/icons/icon-192.png',
       icon512: '/icons/icon-512.png',
-      appleTouch: '/icons/apple-touch-icon.png'
+      appleTouch: '/icons/apple-touch-icon.png',
+      splash: '/icons/splash-1024.png'
     }
   });
 
-  // Helper reutilizável para renderizar o selo da marca (imagem ou letra)
+  // Helper reutilizável para renderizar o selo da marca (emblema pantera + jacaré)
   window.brandMarkHtml = function () {
     const b = window.TATAME_BRAND;
     if (b.logoUrl) {
-      return `<img src="${b.logoUrl}" alt="${b.name}" style="width:100%;height:100%;object-fit:cover;border-radius:inherit;display:block">`;
+      return `<img src="${b.logoUrl}" alt="${b.name}" style="width:100%;height:100%;object-fit:contain;border-radius:inherit;display:block;padding:2px">`;
     }
     return b.markText;
+  };
+
+  window.brandFullHtml = function (maxH = 220) {
+    const b = window.TATAME_BRAND;
+    return `<img src="${b.fullLogoUrl}" alt="${b.name} — ${b.tagline}" style="max-height:${maxH}px;width:auto;max-width:86%;object-fit:contain;display:block;filter:drop-shadow(0 12px 32px rgba(229,56,59,.28))">`;
   };
 
   // Modal não destrutivo de upgrade do Plano Gratuito (41º aluno ou recurso pago)

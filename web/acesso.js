@@ -56,7 +56,7 @@
     $('#root').innerHTML = `<div class="ax-page"><div class="ax-shell">
       <header class="ax-topbar">
         <a class="ax-brand" href="#acesso" data-ax="home">
-          <span class="mark" aria-hidden="true">T</span>
+          <span class="mark" aria-hidden="true">${typeof window.brandMarkHtml === 'function' ? window.brandMarkHtml() : 'T'}</span>
           <span class="ax-brand-text"><b>Tatame</b><span>${esc(acad)}</span></span>
         </a>
         <a class="ax-portal-link" href="/aluno/">Portal do Aluno ${axIco('external', 14)}</a>
@@ -604,7 +604,7 @@
       const heroWords = [['Sua', false], ['academia', false], ['no', false], ['ritmo', true], ['do', true], ['tatame.', true]];
       bodyHtml = `
         <div class="ob-hero-center">
-          <div class="ob-mark" aria-hidden="true">T</div>
+          <div class="ob-mark" style="background:#0A0A0B;border:1px solid var(--accent-line,rgba(229,56,59,.42))" aria-hidden="true">${typeof window.brandMarkHtml === 'function' ? window.brandMarkHtml() : 'T'}</div>
           <span class="ob-kicker ob-stag-1">Plano Gratuito · Até 40 alunos + chamada</span>
           <h1 class="ob-h1">${splitBlurWords(heroWords)}</h1>
           <p class="ob-lead ob-stag-3">Comece grátis com até 40 alunos e chamada em 1 toque. Desbloqueie mensalidades, graduações e relatórios quando quiser evoluir.</p>
@@ -687,9 +687,7 @@
     $('#root').innerHTML = `<div class="ob-shell">
       ${showSplash ? `<div class="ob-splash" id="ob-splash" role="presentation" title="Toque para pular">
         <div class="ob-aurora" aria-hidden="true"></div>
-        <div class="ob-splash-mark" aria-hidden="true">T</div>
-        <div class="ob-split-word" aria-label="TATAME">${splitBlurChars('TATAME')}</div>
-        <div class="ob-splash-sub">Artes Marciais · Gestão &amp; Tatame</div>
+        <div class="ob-stag-1">${typeof window.brandFullHtml === 'function' ? window.brandFullHtml(240) : `<div class="ob-splash-mark" aria-hidden="true">T</div>`}</div>
       </div>` : ''}
       <div class="ob-bg-grid" aria-hidden="true"></div>
       <div class="ob-orb ob-orb-1" aria-hidden="true"></div>
