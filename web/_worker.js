@@ -34,7 +34,7 @@ const SECURITY_HEADERS = {
   'x-content-type-options': 'nosniff', 'x-frame-options': 'DENY', 'referrer-policy': 'strict-origin-when-cross-origin',
   'content-security-policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
 };
-class HttpError extends Error { constructor(status, message) { super(message); this.status = status; } }
+class HttpError extends Error { constructor(status, message, code) { super(message); this.status = status; this.code = code; } }
 const json = (data, status = 200, headers = {}) => new Response(JSON.stringify(data), {
   status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', ...headers }
 });
@@ -165,9 +165,29 @@ const run = (db, sql, ...p) => db.prepare(sql).bind(...p).run();
 
 const DEFAULT_ACADEMY_ID = '00000000-0000-4000-8000-000000000001';
 const TRIAL_DAYS = 7;
-const SAAS_PLAN_CODES = ['essencial', 'pro', 'master'];
+const FREE_PLAN_CODE = 'free';
+const FREE_STUDENT_LIMIT = 40;
+const PAID_PLAN_CODES = ['essencial', 'pro', 'master'];
+const SAAS_PLAN_CODES = [FREE_PLAN_CODE, ...PAID_PLAN_CODES];
+
+const subscriptionSandboxEnabled = env => !billingGatewayStatus(env).configured && env?.TATAME_BILLING_SANDBOX === '1';
+const paidFeature = () => new HttpError(403, 'Este recurso está disponível nos planos pagos.', 'PLAN_UPGRADE_REQUIRED');
+const freeStaffPath = path => /^\/api\/(?:me(?:\/password)?|state|admin\/subscription(?:\/(?:checkout|sandbox-activate))?)$/.test(path)
+  || /^\/api\/lessons(?:\/[0-9a-f-]{36})?$/.test(path)
+  || /^\/api\/students(?:\/[0-9a-f-]{36}(?:\/(?:reactivate|delete-preview))?)?$/.test(path)
+  || path.startsWith('/api/superadmin/');
 const SAAS_BILLING_CYCLES = ['monthly', 'yearly'];
 const SAAS_PLANS = [
+  {
+    code: FREE_PLAN_CODE,
+    name: 'Plano Gratuito',
+    tagline: 'Cadastro de alunos e chamada no tatame.',
+    max_students: FREE_STUDENT_LIMIT,
+    price_monthly_cents: 0,
+    price_yearly_cents: 0,
+    price_yearly_monthly_cents: 0,
+    features: ['Até 40 alunos ativos', 'Chamada e histórico de presenças']
+  },
   {
     code: 'essencial',
     name: 'Essencial',
@@ -559,6 +579,13 @@ async function getAcademyRow(rawDb, academyId, fallbackName = null) {
   return row;
 }
 
+function staffAcademySummary(row, settings, role) {
+  if (!row) return null;
+  const name = row.id === DEFAULT_ACADEMY_ID ? settings.academy_name || row.name : row.name;
+  if (role === 'admin') return academyTrialMetrics({ ...row, name });
+  return { id: row.id, name, primary_modality: row.primary_modality, plan_code: row.plan_code };
+}
+
 async function buildSubscriptionPayload(rawDb, scopedDb, academyId, env) {
   const settings = await getSettings(scopedDb);
   const acad = await getAcademyRow(rawDb, academyId, settings.academy_name || null);
@@ -568,7 +595,7 @@ async function buildSubscriptionPayload(rawDb, scopedDb, academyId, env) {
     first(scopedDb, 'SELECT count(*) n FROM staff WHERE active = 1'),
     first(scopedDb, 'SELECT count(*) n FROM classes WHERE active = 1')
   ]);
-  const currentPlan = SAAS_PLANS.find(p => p.code === summary.plan_code) || SAAS_PLANS[1];
+  const currentPlan = SAAS_PLANS.find(p => p.code === summary.plan_code) || SAAS_PLANS.find(p => p.code === 'pro');
   let history = [];
   try {
     const hRows = await all(rawDb, `SELECT id, event, at, detail FROM audit_log
@@ -588,7 +615,7 @@ async function buildSubscriptionPayload(rawDb, scopedDb, academyId, env) {
       active_classes: clsCount?.n || 0
     },
     plans: SAAS_PLANS,
-    gateway: billingGatewayStatus(env),
+    gateway: { ...billingGatewayStatus(env), sandbox_enabled: subscriptionSandboxEnabled(env) },
     history
   };
 }
@@ -716,11 +743,13 @@ async function currentStaff(req, db, ctx = {}, hasAcad = false) {
   const token = cookieOf(req, COOKIE);
   if (!token || !/^[0-9a-f]{64}$/.test(token)) return null;
   const th = await sha256(token);
-  const cols = hasAcad ? 's.id, s.name, s.email, s.role, s.belt, s.academy_id, a.expires_at, a.created_at' : 's.id, s.name, s.email, s.role, s.belt, a.expires_at, a.created_at';
+  const cols = hasAcad ? `s.id, s.name, s.email, s.role, s.belt, s.academy_id, a.expires_at, a.created_at,
+    (SELECT plan_code FROM academies WHERE id = s.academy_id) AS academy_plan_code` : 's.id, s.name, s.email, s.role, s.belt, a.expires_at, a.created_at';
   const row = await first(raw, `SELECT ${cols} FROM auth_sessions a JOIN staff s ON s.id = a.staff_id
     WHERE a.token_hash = ? AND a.expires_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now') AND s.active = 1`, th);
   if (!row) return null;
-  const { expires_at, created_at, ...me } = row;
+  const { expires_at, created_at, academy_plan_code, ...me } = row;
+  ctx.planCode = academy_plan_code;
   if (!me.academy_id) me.academy_id = DEFAULT_ACADEMY_ID;
   const now = Date.now(), cap = Date.parse(created_at) + SESSION_MAX_DAYS * 864e5;
   if (now >= cap) { await run(raw, 'DELETE FROM auth_sessions WHERE token_hash = ?', th); return null; }
@@ -1066,7 +1095,7 @@ const AUDIT_EVENTS = {
   invite_entry_consumed: { target: [null], outcomes: ['ok'], anon: true, detail: { convite: AUD_ID, perfil: AUD_ONE('admin', 'professor', 'student', 'guardian') } },
   invite_recovery_consumed: { target: [null, 'staff'], outcomes: ['ok'], anon: true, detail: { convite: AUD_ID, perfil: AUD_ONE('admin', 'professor', 'student', 'guardian') } },
   // ----- SaaS Multi-Academia e Assinatura (migração 017). Sem dados pessoais: só plano, ciclo, dias de teste e modo do gateway. -----
-  academy_registered: { target: ['staff'], outcomes: ['ok'], detail: { plano: AUD_ONE(...SAAS_PLAN_CODES), dias_teste: AUD_INT(1, 30) } },
+  academy_registered: { target: ['staff'], outcomes: ['ok'], detail: { plano: AUD_ONE(...SAAS_PLAN_CODES), dias_teste: AUD_INT(0, 30) } },
   subscription_checkout_intent: { target: [null], outcomes: ['ok'], detail: { plano: AUD_ONE(...SAAS_PLAN_CODES), ciclo: AUD_ONE(...SAAS_BILLING_CYCLES), modo: AUD_ONE('demo', 'live') } },
   subscription_activated: { target: [null], outcomes: ['ok'], anon: true, detail: { plano: AUD_ONE(...SAAS_PLAN_CODES), ciclo: AUD_ONE(...SAAS_BILLING_CYCLES), modo: AUD_ONE('sandbox', 'live') } },
   pix_payment_settled: { target: ['student'], outcomes: ['ok'], anon: true, detail: { cobranca: AUD_ID, valor: AUD_INT(1, 100000000) } },
@@ -1283,6 +1312,7 @@ async function portalRoute(req, rawDb, path, method, body, ctx, scopedTables = n
       ]);
       throw new HttpError(401, PORTAL_LOGIN_BAD);
     }
+    if (hasAcad && (await getAcademyRow(rawDb, a.academy_id))?.plan_code === FREE_PLAN_CODE) throw paidFeature();
     const elig = await portalEligibility(accDb, a);
     if (!elig.ok) { await portalDenied(accDb, a, 'login', elig.motivo); throw new HttpError(403, PORTAL_BLOCKED); }
     const s = await newPortalSession(accDb, a.id);
@@ -1307,6 +1337,7 @@ async function portalRoute(req, rawDb, path, method, body, ctx, scopedTables = n
   // ----- daqui em diante: só conta do portal com sessão válida e acesso liberado (isolada por academy_id) -----
   const me = await currentPortal(req, rawDb, ctx, scopedTables);
   if (!me) throw new HttpError(401, 'Sessão expirada. Entre novamente.');
+  if (hasAcad && (await getAcademyRow(rawDb, me.academy_id))?.plan_code === FREE_PLAN_CODE) throw paidFeature();
   db = hasAcad ? tenantDb(rawDb, me.academy_id, scopedTables) : rawDb;
 
   if (path === '/api/portal/me' && method === 'GET') {
@@ -2718,14 +2749,16 @@ const activeException = (db, lessonId, classId, date) => first(db, `SELECT * FRO
 
 const instructorExists = async (db, id) => { if (id && !(await first(db, 'SELECT id FROM staff WHERE id = ?', id))) bad('Instrutor não encontrado.'); };
 
-async function saveLesson(db, staff, b, id) {
+async function saveLesson(db, staff, b, id, isFree = false) {
   // Tipos e formatos conferidos antes de qualquer consulta (V7).
   const classIn = idOf(b.class_id, 'Turma'), instructorIn = idOf(b.instructor_id, 'Instrutor');
   const studentIds = [...new Set(list(b.student_ids, 'Alunos da chamada').map(s => idOf(s, 'Aluno da chamada', true)))];
-  const techIds = [...new Set(list(b.technique_ids, 'Técnicas da aula').map(t => int(t, 1, 1e9, 'Técnica da aula', true)))];
+  const requestedTechs = [...new Set(list(b.technique_ids, 'Técnicas da aula').map(t => int(t, 1, 1e9, 'Técnica da aula', true)))];
   // Edição: o estado anterior vem do banco (nunca do cliente) e vai para a auditoria no mesmo batch da alteração.
   const before = id ? await lessonSnapshot(db, id) : null;
   if (id && !before) throw new HttpError(404, 'Aula não encontrada.');
+  if (isFree && (requestedTechs.length || b.notes)) throw paidFeature();
+  const techIds = isFree ? before?.technique_ids || [] : requestedTechs;
   const ext = await hasAgendaExt(db);
   const cls = classIn ? await first(db, 'SELECT * FROM classes WHERE id = ?', classIn) : null;
   if (classIn && !cls) bad('Turma não encontrada.');
@@ -2736,7 +2769,7 @@ async function saveLesson(db, staff, b, id) {
     start_time: b.start_time || (cls && cls.start_time), end_time: b.end_time || (cls && cls.end_time),
     modality: oneOf(b.modality, ['gi', 'nogi', 'livre'], 'Modalidade', cls ? cls.modality : 'gi'),
     title: str(b.title, { max: 120, field: 'Tema da aula' }),
-    notes: str(b.notes, { max: 2000, field: 'Observações' }),
+    notes: isFree ? before?.notes || null : str(b.notes, { max: 2000, field: 'Observações' }),
     // Na edição, sem instrutor informado, o responsável registrado é mantido (corrigir a chamada de outra pessoa não troca o responsável).
     instructor_id: instructorIn || (before ? before.instructor_id : (cls && cls.instructor_id) || staff.id)
   };
@@ -2772,6 +2805,7 @@ async function saveLesson(db, staff, b, id) {
   if (rollIn === 0 && studentIds.length) bad('Há alunos presentes: a chamada não pode ser marcada como não realizada.');
   const roll = studentIds.length ? 1 : rollIn !== null ? rollIn : id ? before.roll_called : 0;
   // Presença é um fato que já aconteceu: aula futura não aceita chamada.
+  if (isFree && o.date > todayStr()) throw paidFeature();
   if (o.date > todayStr() && (studentIds.length || roll === 1)) bad('Aula futura não pode ter chamada.');
   // Aula cancelada (ou dia de feriado) não recebe chamada: restaurar primeiro. Presença já registrada nunca é apagada por isso.
   const realized = !!before && (before.roll_called === 1 || before.student_ids.length > 0);   // aula já realizada: corrigir a chamada nunca é bloqueado
@@ -2781,7 +2815,7 @@ async function saveLesson(db, staff, b, id) {
     stmts.push(db.prepare('UPDATE lessons SET class_id=?, date=?, start_time=?, end_time=?, modality=?, title=?, notes=?, instructor_id=?, roll_called=? WHERE id=?')
       .bind(o.class_id, o.date, o.start_time, o.end_time, o.modality, o.title, o.notes, o.instructor_id, roll, id));
     stmts.push(db.prepare('DELETE FROM attendance WHERE lesson_id = ?').bind(id));
-    stmts.push(db.prepare('DELETE FROM lesson_techniques WHERE lesson_id = ?').bind(id));
+    if (!isFree) stmts.push(db.prepare('DELETE FROM lesson_techniques WHERE lesson_id = ?').bind(id));
     // Só registra se a aula ainda existe no momento do batch (excluída no meio do caminho: o UPDATE não muda nada e não há evento).
     stmts.push(audit(db, 'lesson_updated', { actor: staff.id, target: ['lesson', id], detail: { lesson_id: id, before: lessonForAudit(before),
       after: { ...lessonForAudit(o), roll_called: roll, student_ids: studentIds.slice().sort(), technique_ids: techIds.slice().sort((x, y) => x - y) } } },
@@ -2796,8 +2830,8 @@ async function saveLesson(db, staff, b, id) {
   // por aluno + 1 por técnica + 1 por aluno x técnica). Mesmo resultado: quem estava na aula passa a ter cada técnica
   // como "vista em aula" (nível 1), sem rebaixar ninguém.
   if (studentIds.length) stmts.push(db.prepare('INSERT INTO attendance (lesson_id, student_id) SELECT ?, value FROM json_each(?)').bind(id, sJson));
-  if (techIds.length) stmts.push(db.prepare('INSERT INTO lesson_techniques (lesson_id, technique_id) SELECT ?, value FROM json_each(?)').bind(id, tJson));
-  if (studentIds.length && techIds.length) stmts.push(db.prepare(`INSERT INTO skills (student_id, technique_id, level, updated_by)
+  if (!isFree && techIds.length) stmts.push(db.prepare('INSERT INTO lesson_techniques (lesson_id, technique_id) SELECT ?, value FROM json_each(?)').bind(id, tJson));
+  if (!isFree && studentIds.length && techIds.length) stmts.push(db.prepare(`INSERT INTO skills (student_id, technique_id, level, updated_by)
       SELECT s.value, t.value, 1, ? FROM json_each(?) s, json_each(?) t WHERE true
       ON CONFLICT (student_id, technique_id) DO UPDATE SET level = 1, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), updated_by = excluded.updated_by WHERE skills.level < 1`).bind(staff.id, sJson, tJson));
   try { await db.batch(stmts); }
@@ -2875,15 +2909,21 @@ async function agenda(db, from, to) {
   return { from, to, today, items, regulars, capabilities: { cancel: ext } };
 }
 
-async function lessonOut(db, id) {
+async function lessonOut(db, id, isFree = false) {
   const l = await first(db, 'SELECT * FROM lessons WHERE id = ?', id);
   if (!l) throw new HttpError(404, 'Aula não encontrada.');
   l.student_ids = (await all(db, 'SELECT student_id FROM attendance WHERE lesson_id = ?', id)).map(r => r.student_id);
-  l.technique_ids = (await all(db, 'SELECT technique_id FROM lesson_techniques WHERE lesson_id = ?', id)).map(r => r.technique_id);
+  l.technique_ids = isFree ? [] : (await all(db, 'SELECT technique_id FROM lesson_techniques WHERE lesson_id = ?', id)).map(r => r.technique_id);
+  if (isFree) delete l.notes;
   return l;
 }
 
-async function studentDetail(db, id) {
+function freeStudent({ metrics, notes, ...student }) {
+  const { age, classes_total, weekly_avg, last_attendance } = metrics;
+  return { ...student, metrics: { age, classes_total, weekly_avg, last_attendance } };
+}
+
+async function studentDetail(db, id, isFree = false) {
   const C = await computeAll(db);
   const st = C.students.find(s => s.id === id);
   if (!st) throw new HttpError(404, 'Aluno não encontrado.');
@@ -2900,6 +2940,10 @@ async function studentDetail(db, id) {
   for (const l of lessons) { const k = l.class_name || 'Aula avulsa'; byClass[k] = (byClass[k] || 0) + 1; }
   const seenCount = {};
   for (const l of lessons) for (const t of C.lessonTechs.get(l.id) || []) seenCount[t] = (seenCount[t] || 0) + 1;
+  if (isFree) return {
+    student: freeStudent(st), lessons: lessons.slice(0, 120), weekly,
+    history_counts: { presencas: st.metrics.classes_total, graduacoes: promotions.length, avaliacoes: skills.length, registros: history.length }
+  };
   return { student: st, lessons: lessons.slice(0, 120), promotions, skills, history, weekly, by_class: byClass, seen: seenCount };
 }
 
@@ -7690,13 +7734,18 @@ async function route(req, env, url, ctx) {
 
   if (path === '/api/webhooks/billing' && method === 'POST') {
     const whMode = checkWebhookSecret(env?.BILLING_WEBHOOK_SECRET);
+    if (whMode === 'sandbox' && !subscriptionSandboxEnabled(env)) throw new HttpError(401, 'Webhook sandbox indisponível neste ambiente.');
     if (!hasAcad) throw new HttpError(501, 'Módulo multi-academia indisponível.');
     const b = await body();
     const targetAcadId = str(b.academy_id, { min: 4, max: 80, field: 'academy_id', required: true });
     const acad = await first(rawDb, 'SELECT * FROM academies WHERE id = ?', targetAcadId);
     if (!acad) throw new HttpError(404, 'Academia não encontrada.');
     const nextStatus = oneOf(b.status, ['active', 'past_due', 'canceled'], 'Status', 'active');
-    const nextPlan = oneOf(b.plan_code, SAAS_PLAN_CODES, 'Plano', acad.plan_code);
+    const nextPlan = oneOf(b.plan_code, PAID_PLAN_CODES, 'Plano', acad.plan_code === FREE_PLAN_CODE ? null : acad.plan_code);
+    if (!nextPlan) bad('Informe um plano pago para a cobrança.');
+    if (acad.plan_code === FREE_PLAN_CODE && b.status !== 'active') {
+      throw new HttpError(409, 'A ativação do plano pago exige confirmação da assinatura.');
+    }
     const nextCycle = oneOf(b.billing_cycle, SAAS_BILLING_CYCLES, 'Ciclo', acad.billing_cycle);
     const nowIso = new Date().toISOString();
     const scopedTarget = tenantDb(rawDb, targetAcadId);
@@ -7709,7 +7758,7 @@ async function route(req, env, url, ctx) {
     return json({ ok: true, academy_id: targetAcadId, subscription_status: nextStatus, plan_code: nextPlan, billing_cycle: nextCycle });
   }
 
-  // ---------- Onboarding SaaS self-service: criar nova academia + 1º Admin + Trial de 7 dias ----------
+  // ---------- Onboarding SaaS self-service: criar nova academia + 1º Admin + Plano Gratuito ----------
   if (path === '/api/public/academies/register' && method === 'POST') {
     if (!hasAcad) throw new HttpError(501, 'Cadastro multi-academia ainda não disponível neste banco.');
     const net = networkOf(req.headers.get('cf-connecting-ip'));
@@ -7735,7 +7784,6 @@ async function route(req, env, url, ctx) {
     const { hash, salt } = await hashPassword(pw);
     const nowMs = Date.now();
     const nowIso = new Date(nowMs).toISOString();
-    const trialEndsAt = new Date(nowMs + TRIAL_DAYS * 864e5).toISOString();
     const token = hex(crypto.getRandomValues(new Uint8Array(32)));
     const sessExp = new Date(nowMs + SESSION_DAYS * 864e5).toISOString();
     const scopedNew = tenantDb(rawDb, academyId);
@@ -7743,7 +7791,7 @@ async function route(req, env, url, ctx) {
     try {
       await rawDb.batch([
         rawDb.prepare(`INSERT INTO academies (id, name, slug, primary_modality, plan_code, subscription_status, billing_cycle, trial_ends_at, created_at, updated_at)
-          VALUES (?, ?, ?, ?, 'pro', 'trialing', 'monthly', ?, ?, ?)`).bind(academyId, academyName, slug, primaryModality, trialEndsAt, nowIso, nowIso),
+          VALUES (?, ?, ?, ?, ?, 'active', 'monthly', NULL, ?, ?)`).bind(academyId, academyName, slug, primaryModality, FREE_PLAN_CODE, nowIso, nowIso),
         rawDb.prepare(`INSERT INTO academy_settings (academy_id, key, value, updated_at) VALUES (?, 'academy_name', ?, ?)`).bind(academyId, academyName, nowIso),
         rawDb.prepare(`INSERT INTO academy_settings (academy_id, key, value, updated_at) VALUES (?, 'portal_terms_required', '1', ?)`).bind(academyId, nowIso),
         rawDb.prepare(`INSERT INTO staff (id, name, email, pass_hash, pass_salt, role, belt, active, academy_id)
@@ -7751,7 +7799,7 @@ async function route(req, env, url, ctx) {
         rawDb.prepare('INSERT INTO auth_sessions (token_hash, staff_id, expires_at) VALUES (?, ?, ?)').bind(await sha256(token), staffId, sessExp),
         rawDb.prepare("DELETE FROM auth_sessions WHERE expires_at < strftime('%Y-%m-%dT%H:%M:%fZ', 'now')"),
         rawDb.prepare('INSERT INTO login_attempts (key) VALUES (?)').bind(ipKey),
-        audit(scopedNew, 'academy_registered', { actor: staffId, target: ['staff', staffId], detail: { plano: 'pro', dias_teste: TRIAL_DAYS } })._rawStmt
+        audit(scopedNew, 'academy_registered', { actor: staffId, target: ['staff', staffId], detail: { plano: FREE_PLAN_CODE, dias_teste: 0 } })._rawStmt
       ]);
     } catch (e) {
       if (/UNIQUE constraint failed: staff\.email/i.test(String(e?.message || e))) throw new HttpError(409, 'Já existe uma conta cadastrada com este e-mail.');
@@ -7764,8 +7812,8 @@ async function route(req, env, url, ctx) {
     h.append('set-cookie', await deviceCookie(staffRow));
     const acadOut = academyTrialMetrics({
       id: academyId, name: academyName, slug, primary_modality: primaryModality,
-      plan_code: 'pro', subscription_status: 'trialing', billing_cycle: 'monthly',
-      trial_ends_at: trialEndsAt, created_at: nowIso
+      plan_code: FREE_PLAN_CODE, subscription_status: 'active', billing_cycle: 'monthly',
+      trial_ends_at: null, created_at: nowIso
     }, nowMs);
     return new Response(JSON.stringify({
       ok: true,
@@ -7781,7 +7829,7 @@ async function route(req, env, url, ctx) {
   if (mx && (method === 'GET' || method === 'POST')) {
     if (!hasAcad) throw new HttpError(501, 'Aula experimental ainda não disponível neste banco.');
     const acad = await first(rawDb, 'SELECT * FROM academies WHERE lower(slug) = lower(?)', mx[1]);
-    const gone = !acad || acad.subscription_status === 'canceled' || academyTrialMetrics(acad).trial_expired;
+    const gone = !acad || acad.plan_code === FREE_PLAN_CODE || acad.subscription_status === 'canceled' || academyTrialMetrics(acad).trial_expired;
     if (gone) throw new HttpError(404, 'Esta página não está disponível.');
     const sdb = tenantDb(rawDb, acad.id);
     const classes = await all(sdb, 'SELECT id, name, weekday, start_time, end_time, modality, level FROM classes WHERE active = 1 ORDER BY weekday, start_time, name COLLATE NOCASE LIMIT 60');
@@ -7832,6 +7880,7 @@ async function route(req, env, url, ctx) {
     const th = await inviteHashToken(token);
     const row = await first(rawDb, 'SELECT * FROM access_invites WHERE token_hash = ?', th);
     if (!row) throw new HttpError(404, 'Convite não encontrado.');
+    if (hasAcad && (await getAcademyRow(rawDb, row.academy_id))?.plan_code === FREE_PLAN_CODE) throw paidFeature();
     const st = inviteStatusOf(row);
     if (st === 'utilizado') throw new HttpError(410, 'Este link já foi utilizado (uso único).');
     if (st === 'revogado') throw new HttpError(410, 'Este link foi revogado pela academia.');
@@ -8120,6 +8169,8 @@ async function route(req, env, url, ctx) {
   }
   const academyId = me.academy_id || DEFAULT_ACADEMY_ID;
   db = hasAcad ? tenantDb(rawDb, academyId, scopedTables) : rawDb;
+  const isFree = ctx.planCode === FREE_PLAN_CODE;
+  if (isFree && !freeStaffPath(path)) throw paidFeature();
   // Matriz de acesso (ver README, "Perfis"). Professor faz o dia a dia; o que está marcado com admin() é só do administrador.
   // Editar ou excluir chamada e desfazer graduação: o professor só mexe no que ele mesmo registrou há menos de OWN_DAYS dias.
   // V6: cada negação abaixo deixa um action_denied (ação tentada + motivo + alvo, sem dados), com o limite de auditDenied. A regra
@@ -8143,9 +8194,8 @@ async function route(req, env, url, ctx) {
 
   if (path === '/api/me' && method === 'GET') {
     const settings = await getSettings(db);
-    const acadRow = hasAcad ? await getAcademyRow(rawDb, academyId, settings.academy_name || null) : null;
-    const academy = acadRow ? academyTrialMetrics(acadRow) : null;
-    return json({ me, settings, ...(academy ? { academy: me.role === 'admin' ? academy : { id: academy.id, name: academy.name, primary_modality: academy.primary_modality } } : {}) });
+    const academy = staffAcademySummary(hasAcad ? await getAcademyRow(rawDb, academyId) : null, settings, me.role);
+    return json({ me, settings: academy?.plan_code === FREE_PLAN_CODE ? { academy_name: settings.academy_name } : settings, ...(academy ? { academy } : {}) });
   }
   // V9: troca da própria senha. Limite de PW_CHANGE_MAX conferências da senha atual por conta em 15 min (vale de qualquer IP:
   // a chave é a conta). Cada tentativa RESERVA a vaga antes de calcular o hash, num único INSERT condicionado (atômico): mesmo
@@ -8183,35 +8233,49 @@ async function route(req, env, url, ctx) {
   // Estado completo para o app
   if (path === '/api/state' && method === 'GET') {
     const C = await computeAll(db);
-    const [staff, settings, cm] = await Promise.all([all(db, 'SELECT id, name, email, role, belt, active FROM staff ORDER BY name'), getSettings(db), classCountsMap(db)]);
+    const [staff, settings] = await Promise.all([all(db, 'SELECT id, name, email, role, belt, active FROM staff ORDER BY name'), getSettings(db)]);
+    const academy = staffAcademySummary(hasAcad ? await getAcademyRow(rawDb, academyId) : null, settings, me.role);
+    const dash = await dashboard(db, C);
+    if (academy?.plan_code === FREE_PLAN_CODE) {
+      return json({
+        me, academy, settings: { academy_name: settings.academy_name }, today: C.today,
+        students: C.students.map(freeStudent), classes: C.core.classes, techniques: [],
+        staff: staff.map(({ email, ...member }) => member),
+        dashboard: { todays: dash.todays.map(({ lesson, ...slot }) => ({
+          ...slot, lesson: lesson ? { id: lesson.id, n: lesson.n, roll_called: lesson.roll_called } : null
+        })) }
+      });
+    }
+    const cm = await classCountsMap(db);
     const classesOut = C.core.classes.map(c => attachClassMetrics(c, cm.counts, cm.enrolledIds));
-    const acadRow = hasAcad ? await getAcademyRow(rawDb, academyId, settings.academy_name || null) : null;
-    const academy = acadRow ? academyTrialMetrics(acadRow) : null;
     return json({
       me, settings, today: C.today, students: C.students, classes: classesOut, techniques: techniqueStats(C),
       rules: Object.values(C.core.rules), staff: me.role === 'admin' ? staff : staff.map(({ email, ...s }) => s),
-      retention: { risk_days: C.core.riskDays }, dashboard: await dashboard(db, C), labels: { skills: SKILL_LABELS, experience: EXPERIENCE, learning: LEARNING },
-      ...(academy ? { academy: me.role === 'admin' ? academy : { id: academy.id, name: academy.name, primary_modality: academy.primary_modality } } : {})
+      retention: { risk_days: C.core.riskDays }, dashboard: dash, labels: { skills: SKILL_LABELS, experience: EXPERIENCE, learning: LEARNING },
+      ...(academy ? { academy } : {})
     });
   }
 
   // ---------- alunos ----------
   if (path === '/api/students' && method === 'POST') {
-    const o = await STUDENT_FIELDS(await body(), null);
+    const b = await body();
+    if (isFree && b.notes) throw paidFeature();
+    const o = await STUDENT_FIELDS(b, null);
     const id = uuid();
     const cols = Object.keys(o);
     await db.batch([
       db.prepare(`INSERT INTO students (id, ${cols.join(',')}) VALUES (?, ${cols.map(() => '?').join(',')})`).bind(id, ...cols.map(c => o[c])),
       audit(db, 'student_created', { actor: me.id, target: ['student', id], detail: { situacao: o.status, faixa: o.belt, graus: o.degrees } })
     ]);
-    if (o.status === 'ativo' && (await hasComm(db))) {
+    if (!isFree && o.status === 'ativo' && (await hasComm(db))) {
       await commTriggerWelcomeIfEnabled(db, env, me.id, id).catch(() => {});
     }
-    return json(await studentDetail(db, id), 201);
+    return json(await studentDetail(db, id, isFree), 201);
   }
   if ((m = path.match(/^\/api\/students\/([0-9a-f-]{36})$/))) {
     const id = m[1];
     if (method === 'GET') {
+      if (isFree) return json(await studentDetail(db, id, true));
       const [detail, crm_lead, enrollments] = await Promise.all([
         studentDetail(db, id),
         first(db, `SELECT l.id, l.name, l.converted_at, cb.name converted_by_name FROM crm_leads l LEFT JOIN staff cb ON cb.id = l.converted_by
@@ -8236,7 +8300,9 @@ async function route(req, env, url, ctx) {
     const T = ['student', id], alive = { where: 'EXISTS (SELECT 1 FROM students WHERE id = ?)', params: [id] };
     if (method === 'PUT') {
       let o;
-      try { o = await STUDENT_FIELDS(await body(), ex, me.role === 'admin'); }
+      const b = await body();
+      if (isFree && b.notes) throw paidFeature();
+      try { o = await STUDENT_FIELDS(isFree ? { ...b, notes: ex.notes } : b, ex, me.role === 'admin'); }
       catch (e) { if (e instanceof HttpError && e.status === 403) await auditDenied(db, me.id, 'student_graduation_fix', 'requer_admin', T); throw e; }
       const cols = Object.keys(o);
       // Eventos (V6) no mesmo batch e ANTES do UPDATE (as condições olham o estado anterior): só nomes de campos, nunca valores
@@ -8250,7 +8316,7 @@ async function route(req, env, url, ctx) {
         { where: 'EXISTS (SELECT 1 FROM students WHERE id = ? AND status <> ?)', params: [id, o.status] }));
       if (grad.length) { const antes = Object.fromEntries(GRADUATION_FIELDS.map(k => [k, ex[k]])); evs.push(audit(db, 'student_graduation_corrected', { actor: me.id, target: T, detail: { antes, depois: { ...antes, ...Object.fromEntries(grad.map(k => [k, o[k]])) } } }, alive)); }
       await db.batch([...evs, db.prepare(`UPDATE students SET ${cols.map(c => c + ' = ?').join(', ')}, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?`).bind(...cols.map(c => o[c]), id)]);
-      return json(await studentDetail(db, id));
+      return json(await studentDetail(db, id, isFree));
     }
     if (method === 'DELETE') {
       await admin('student_delete', T);
@@ -8938,15 +9004,15 @@ async function route(req, env, url, ctx) {
     const rows = await all(db, `SELECT l.*, c.name class_name, s.name instructor_name, (SELECT count(*) FROM attendance a WHERE a.lesson_id = l.id) attendees,
       (SELECT group_concat(technique_id) FROM lesson_techniques t WHERE t.lesson_id = l.id) techs
       FROM lessons l LEFT JOIN classes c ON c.id = l.class_id LEFT JOIN staff s ON s.id = l.instructor_id WHERE l.date BETWEEN ? AND ? ORDER BY l.date DESC, l.start_time DESC LIMIT 500`, from, to);
-    return json(rows.map(r => ({ ...r, technique_ids: r.techs ? String(r.techs).split(',').map(Number) : [], techs: undefined })));
+    return json(rows.map(r => ({ ...r, notes: isFree ? undefined : r.notes, technique_ids: !isFree && r.techs ? String(r.techs).split(',').map(Number) : [], techs: undefined })));
   }
-  if (path === '/api/lessons' && method === 'POST') { const id = await saveLesson(db, me, await body(), null); return json(await lessonOut(db, id), 201); }
+  if (path === '/api/lessons' && method === 'POST') { const id = await saveLesson(db, me, await body(), null, isFree); return json(await lessonOut(db, id, isFree), 201); }
   if ((m = path.match(/^\/api\/lessons\/([0-9a-f-]{36})$/))) {
-    if (method === 'GET') return json(await lessonOut(db, m[1]));
+    if (method === 'GET') return json(await lessonOut(db, m[1], isFree));
     const ex = await first(db, 'SELECT id, created_by, created_at FROM lessons WHERE id = ?', m[1]);
     if (!ex) throw new HttpError(404, 'Aula não encontrada.');
     // V3: a edição substitui a lista de presença inteira, então segue a MESMA regra da exclusão (autor + menos de OWN_DAYS dias, ou admin).
-    if (method === 'PUT') { await ownRecent(ex.created_by, ex.created_at, 'chamadas', 'lesson_update', ['lesson', ex.id]); await saveLesson(db, me, await body(), m[1]); return json(await lessonOut(db, m[1])); }
+    if (method === 'PUT') { await ownRecent(ex.created_by, ex.created_at, 'chamadas', 'lesson_update', ['lesson', ex.id]); await saveLesson(db, me, await body(), m[1], isFree); return json(await lessonOut(db, m[1], isFree)); }
     if (method === 'DELETE') {
       await ownRecent(ex.created_by, ex.created_at, 'chamadas', 'lesson_delete', ['lesson', ex.id]);
       const before = await lessonSnapshot(db, m[1]);
@@ -9578,11 +9644,11 @@ async function route(req, env, url, ctx) {
     const cond = 'EXISTS (SELECT 1 FROM students WHERE id = ? AND status = ?)', cp = [sid, st.status];
     const res = await db.batch([
       audit(db, 'student_status_changed', { actor: me.id, target: ['student', sid], detail: { de: st.status, para: 'ativo' } }, { where: cond, params: cp }),
-      db.prepare(`INSERT INTO crm_interactions (id, student_id, kind, body, occurred_at, staff_id) SELECT ?, ?, 'sistema', ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), ? WHERE ${cond}`)
-        .bind(uuid(), sid, `Cadastro reativado (estava ${st.status}). O retorno conta com a presença confirmada na chamada.`, me.id, ...cp),
+      ...(isFree ? [] : [db.prepare(`INSERT INTO crm_interactions (id, student_id, kind, body, occurred_at, staff_id) SELECT ?, ?, 'sistema', ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), ? WHERE ${cond}`)
+        .bind(uuid(), sid, `Cadastro reativado (estava ${st.status}). O retorno conta com a presença confirmada na chamada.`, me.id, ...cp)]),
       db.prepare("UPDATE students SET status = 'ativo', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ? AND status = ?").bind(...cp)
     ]);
-    if (res[2].meta?.changes !== 1) throw new HttpError(409, 'O cadastro mudou enquanto você reativava. Recarregue e tente de novo.');
+    if (res.at(-1).meta?.changes !== 1) throw new HttpError(409, 'O cadastro mudou enquanto você reativava. Recarregue e tente de novo.');
     return json({ ok: true, status: 'ativo' });
   }
 
@@ -11129,7 +11195,7 @@ async function route(req, env, url, ctx) {
     await admin('subscription_manage');
     if (!hasAcad) throw new HttpError(501, 'Módulo de planos e assinatura ainda não disponível.');
     const b = await body();
-    const planCode = oneOf(b.plan_code, SAAS_PLAN_CODES, 'Plano', null);
+    const planCode = oneOf(b.plan_code, PAID_PLAN_CODES, 'Plano', null);
     if (!planCode) bad('Escolha um plano válido (Essencial, Pro ou Master).');
     const billingCycle = oneOf(b.billing_cycle, SAAS_BILLING_CYCLES, 'Ciclo de cobrança', 'monthly');
     const plan = SAAS_PLANS.find(p => p.code === planCode);
@@ -11169,10 +11235,9 @@ async function route(req, env, url, ctx) {
   if (path === '/api/admin/subscription/sandbox-activate' && method === 'POST') {
     await admin('subscription_manage');
     if (!hasAcad) throw new HttpError(501, 'Módulo de planos e assinatura ainda não disponível.');
-    const gw = billingGatewayStatus(env);
-    if (gw.configured) throw new HttpError(403, 'Ativação sandbox indisponível quando o gateway real está configurado.');
+    if (!subscriptionSandboxEnabled(env)) throw new HttpError(403, 'Ativação sandbox indisponível neste ambiente.');
     const b = await body();
-    const planCode = oneOf(b.plan_code, SAAS_PLAN_CODES, 'Plano', null);
+    const planCode = oneOf(b.plan_code, PAID_PLAN_CODES, 'Plano', null);
     if (!planCode) bad('Escolha um plano válido (Essencial, Pro ou Master).');
     const billingCycle = oneOf(b.billing_cycle, SAAS_BILLING_CYCLES, 'Ciclo de cobrança', 'monthly');
     const nowIso = new Date().toISOString();
@@ -11360,13 +11425,14 @@ async function route(req, env, url, ctx) {
           (SELECT MAX(l.at) FROM audit_log l WHERE l.academy_id = a.id) last_activity
         FROM academies a ORDER BY a.created_at DESC`);
       const nowMs = Date.now();
-      let trialing = 0, active = 0, expired = 0, canceled = 0, mrrCents = 0;
+      let trialing = 0, active = 0, paidActive = 0, expired = 0, canceled = 0, mrrCents = 0;
       const academies = rows.map(r => {
         const m = academyTrialMetrics(r, nowMs);
-        const plan = SAAS_PLANS.find(p => p.code === r.plan_code) || SAAS_PLANS[1];
+        const plan = SAAS_PLANS.find(p => p.code === r.plan_code) || SAAS_PLANS.find(p => p.code === 'pro');
         const isExp = (r.subscription_status === 'trialing' && m.trial_expired) || r.subscription_status === 'past_due';
         if (r.subscription_status === 'active') {
           active++;
+          if (r.plan_code !== FREE_PLAN_CODE) paidActive++;
           mrrCents += r.billing_cycle === 'yearly' ? plan.price_yearly_monthly_cents : plan.price_monthly_cents;
         } else if (isExp) {
           expired++;
@@ -11400,14 +11466,14 @@ async function route(req, env, url, ctx) {
       for (const a of academies) {
         if (a.created_at && a.created_at >= cutoff30) newLast30d++;
         if (a.subscription_status === 'active' && byPlan[a.plan_code]) {
-          const pl = SAAS_PLANS.find(p => p.code === a.plan_code) || SAAS_PLANS[1];
+          const pl = SAAS_PLANS.find(p => p.code === a.plan_code) || SAAS_PLANS.find(p => p.code === 'pro');
           byPlan[a.plan_code].active_count++;
           byPlan[a.plan_code].mrr_cents += a.billing_cycle === 'yearly' ? pl.price_yearly_monthly_cents : pl.price_monthly_cents;
         }
       }
       const churnDenom = active + canceled;
       const churnPct = churnDenom > 0 ? Math.round((canceled / churnDenom) * 1000) / 10 : 0;
-      const ticketMedioCents = active > 0 ? Math.round(mrrCents / active) : 0;
+      const ticketMedioCents = paidActive > 0 ? Math.round(mrrCents / paidActive) : 0;
       const totalActiveStudents = academies.reduce((s, a) => s + (a.active_students || 0), 0);
       const totalActiveClasses = academies.reduce((s, a) => s + (a.active_classes || 0), 0);
       return json({
@@ -11435,7 +11501,7 @@ async function route(req, env, url, ctx) {
       style: { brand_name: 'Tatame', primary_color: '#ef4444', support_email: 'suporte@madolio.com.br', support_whatsapp: '5511982322989' },
       domains: { app_domain: 'tatame.madolio.com.br', lp_domain: 'tatame.madolio.com', admin_domain: 'admin.madolio.com.br', lp_upstream_url: 'https://tatame-landing.sneakpeek.workers.dev/' },
       scripts: { head_snippet: '', custom_css: '' },
-      plans: { trial_days: TRIAL_DAYS, default_plan: 'pro' },
+      plans: { trial_days: TRIAL_DAYS, default_plan: FREE_PLAN_CODE },
       offers: { promo_banner: '', cta_label: 'Começar 7 dias grátis', cta_url: 'https://tatame.madolio.com.br/#criar-academia' }
     };
 
@@ -11510,7 +11576,7 @@ async function route(req, env, url, ctx) {
         first(rawDb, 'SELECT COUNT(*) c FROM classes WHERE academy_id = ? AND active = 1', targetId)
       ]);
       const m = academyTrialMetrics(acad);
-      const plan = SAAS_PLANS.find(p => p.code === acad.plan_code) || SAAS_PLANS[1];
+      const plan = SAAS_PLANS.find(p => p.code === acad.plan_code) || SAAS_PLANS.find(p => p.code === 'pro');
       return json({
         academy: {
           ...m,
@@ -11537,6 +11603,7 @@ async function route(req, env, url, ctx) {
 
       const reason = str(b.reason ?? '', { min: 0, max: 240, field: 'Motivo', required: false });
       if (action === 'extend_trial') {
+        if (target.plan_code === FREE_PLAN_CODE) bad('O Plano Gratuito não tem período de teste.');
         const days = Math.max(1, Math.min(90, Math.round(Number(b.days ?? 7) || 7)));
         const baseMs = Math.max(nowMs, target.trial_ends_at ? Date.parse(target.trial_ends_at) || nowMs : nowMs);
         const nextEnd = new Date(baseMs + days * 864e5).toISOString();
@@ -11547,7 +11614,7 @@ async function route(req, env, url, ctx) {
       } else if (action === 'activate') {
         const nextPlan = oneOf(b.plan_code, SAAS_PLAN_CODES, 'Plano', target.plan_code);
         await rawDb.batch([
-          rawDb.prepare(`UPDATE academies SET subscription_status = 'active', plan_code = ?, updated_at = ? WHERE id = ?`).bind(nextPlan, nowIso, targetId),
+          rawDb.prepare(`UPDATE academies SET subscription_status = 'active', plan_code = ?, trial_ends_at = CASE WHEN ? = 'free' THEN NULL ELSE trial_ends_at END, updated_at = ? WHERE id = ?`).bind(nextPlan, nextPlan, nowIso, targetId),
           audit(scopedTarget, 'superadmin_activate', { actor: me.id, detail: { plano: nextPlan, ...(reason ? { motivo: reason } : {}) } })._rawStmt
         ]);
       } else if (action === 'suspend') {
@@ -11795,12 +11862,56 @@ export default {
       if (req.method === 'HEAD') return new Response(null, { status: upRes.status, headers: h });
       if (/text\/html/i.test(ct)) {
         let html = await upRes.text();
+        const lpPatch = `<style id="lp-patch">
+          /* Alinha o seletor de abas sem ficar torto */
+          [role="tablist"]{display:inline-flex!important;flex-wrap:nowrap!important;align-items:center!important;gap:6px!important;max-width:100%!important}
+          @media(max-width:640px){[role="tablist"]{flex-direction:column!important;border-radius:18px!important;width:100%!important}[role="tablist"] button{width:100%!important;justify-content:center!important}}
+        </style><script id="lp-patch-js">(function(){
+          function patch(){
+            // 1. Troca o selo T antigo pela nova logo oficial
+            document.querySelectorAll('a,header,footer,nav').forEach(el=>{
+              if(el.querySelector && el.textContent && el.textContent.trim().startsWith('Tatame')){
+                const spans = el.querySelectorAll('span,div');
+                spans.forEach(s=>{
+                  if(s.children.length===0 && s.textContent.trim()==='T' && !s.dataset.logoPatched){
+                    s.dataset.logoPatched='1';
+                    s.style.background='transparent';
+                    s.style.boxShadow='none';
+                    s.style.padding='0';
+                    s.innerHTML='<img src="/icons/logo-mark.png" alt="Tatame" style="width:36px;height:36px;object-fit:contain;display:block">';
+                  }
+                });
+              }
+            });
+            // 2. Corrige o card de "Sem app pesado / Precisa instalar aplicativo na loja?" -> vai ser um App
+            document.querySelectorAll('span,div,h3,h4,p').forEach(el=>{
+              if(el.children.length>0) return;
+              const t = (el.textContent||'').trim();
+              if(/^SEM APP PESADO$/i.test(t)) el.textContent='APP NO CELULAR';
+              else if(/Precisa instalar aplicativo na loja\?/i.test(t)) el.textContent='Tem aplicativo para celular?';
+              else if(/Não\. O Tatame roda direto no navegador/i.test(t)) el.textContent='Sim! O Tatame é um aplicativo para Android e iOS (e também roda no navegador do computador), leve e pronto para usar na beira do tatame.';
+            });
+            // 3. Garante CTA claro de "Teste gratuitamente" apontando para o app
+            document.querySelectorAll('a').forEach(a=>{
+              const t = (a.textContent||'').trim();
+              if(/Pedir demonstração|Ver demonstração|Começar agora/i.test(t) && !a.dataset.ctaPatched){
+                a.dataset.ctaPatched='1';
+                a.textContent='Teste gratuitamente';
+                a.href='https://tatame.madolio.com.br/#criar-academia';
+              }
+            });
+          }
+          const mo = new MutationObserver(patch);
+          mo.observe(document.documentElement,{childList:true,subtree:true});
+          if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',patch); else patch();
+        })();</script>`;
         html = html
           .replace(/(href|src)="\/(assets|telas|favicon[^"]*|apple-touch-icon[^"]*|og\.png|llms\.txt)/g, '$1="/lp/$2')
           .replace(/srcset="\/telas\//g, 'srcset="/lp/telas/')
           .replace(/,\s*\/telas\//g, ', /lp/telas/')
           .replace(/<link[^>]+rel="(?:shortcut )?icon"[^>]*>/gi, '')
-          .replace(/<\/head>/i, '<link rel="icon" type="image/png" href="/icons/logo-mark.png"><link rel="apple-touch-icon" href="/icons/apple-touch-icon.png"></head>');
+          .replace(/<\/head>/i, '<link rel="icon" type="image/png" href="/icons/logo-mark.png"><link rel="apple-touch-icon" href="/icons/apple-touch-icon.png"></head>')
+          .replace(/<\/body>/i, `${lpPatch}</body>`);
         return new Response(html, { status: upRes.status, headers: h });
       }
       if (/text\/css/i.test(ct)) {
@@ -11879,8 +11990,12 @@ export default {
       const h = new Headers(res.headers); h.append('set-cookie', ctx.cookie);
       return withCapCors(new Response(res.body, { status: res.status, headers: h }));
     } catch (e) {
-      if (e instanceof HttpError) return withCapCors(json({ error: e.message }, e.status));
+      if (e instanceof HttpError) return withCapCors(json({ error: e.message, code: e.code }, e.status));
       const msg = String(e && e.message || e);
+      if (msg.includes('FREE_STUDENT_LIMIT')) return withCapCors(json({
+        error: 'O Plano Gratuito permite até ' + FREE_STUDENT_LIMIT + ' alunos ativos.',
+        code: 'FREE_STUDENT_LIMIT', limit: FREE_STUDENT_LIMIT
+      }, 409));
       if (/UNIQUE constraint/i.test(msg)) return withCapCors(json({ error: 'Esse registro já existe.' }, 409));
       if (/CHECK constraint|FOREIGN KEY/i.test(msg)) return withCapCors(json({ error: 'Algum valor está fora do permitido.' }, 400));
       console.error(e);
