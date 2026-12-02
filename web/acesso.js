@@ -565,12 +565,15 @@
   const OB = {
     step: 0, // 0=hero, 1=papel, 2=modalidade, 3=tamanho, 4=prioridade, 5=aha
     dir: 'next',
+    splashDone: false,
     role: '',
     modality: 'Jiu-Jitsu',
     size: '41-150',
     planRec: 'Pro',
     priority: 'Organizar chamada e presenças'
   };
+  const splitBlurChars = text => String(text).split('').map((ch, i) => `<span class="ob-split-ch" style="--i:${i}">${ch === ' ' ? '&nbsp;' : esc(ch)}</span>`).join('');
+  const splitBlurWords = words => words.map(([w, em], i) => `<span class="ob-blur-word" style="--i:${i}">${em ? `<em>${esc(w)}</em>` : esc(w)}</span>`).join(' ');
   const OB_ROLES = [
     ['owner', 'Dono / Gestor de academia', 'Quero organizar alunos, chamada, graduação e financeiro.'],
     ['teacher', 'Professor', 'Quero dar aula com chamada rápida, diário e evolução.'],
@@ -598,11 +601,12 @@
     let bodyHtml = '';
 
     if (step === 0) {
+      const heroWords = [['Sua', false], ['academia', false], ['no', false], ['ritmo', true], ['do', true], ['tatame.', true]];
       bodyHtml = `
         <div class="ob-hero-center">
           <div class="ob-mark" aria-hidden="true">T</div>
           <span class="ob-kicker ob-stag-1">Tatame · Plano Free ativo</span>
-          <h1 class="ob-h1 ob-stag-2">Sua academia no <em>ritmo do tatame.</em></h1>
+          <h1 class="ob-h1">${splitBlurWords(heroWords)}</h1>
           <p class="ob-lead ob-stag-3">Comece de graça com chamada em 1 toque, turmas e Portal do Aluno. Desbloqueie recursos avançados só quando precisar.</p>
         </div>
         <div class="ob-foot ob-stag-4">
@@ -677,7 +681,16 @@
         </form>`;
     }
 
+    const showSplash = step === 0 && !OB.splashDone && !(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    if (showSplash) OB.splashDone = true;
+
     $('#root').innerHTML = `<div class="ob-shell">
+      ${showSplash ? `<div class="ob-splash" id="ob-splash" role="presentation" title="Toque para pular">
+        <div class="ob-aurora" aria-hidden="true"></div>
+        <div class="ob-splash-mark" aria-hidden="true">T</div>
+        <div class="ob-split-word" aria-label="TATAME">${splitBlurChars('TATAME')}</div>
+        <div class="ob-splash-sub">Artes Marciais · Gestão &amp; Tatame</div>
+      </div>` : ''}
       <div class="ob-bg-grid" aria-hidden="true"></div>
       <div class="ob-orb ob-orb-1" aria-hidden="true"></div>
       <div class="ob-orb ob-orb-2" aria-hidden="true"></div>
@@ -690,6 +703,17 @@
         <div class="ob-stage dir-${dir}">${bodyHtml}</div>
       </div>
     </div>`;
+
+    const splashEl = $('#ob-splash');
+    if (splashEl) {
+      const dismissSplash = () => {
+        if (splashEl.classList.contains('out')) return;
+        splashEl.classList.add('out');
+        setTimeout(() => splashEl.remove(), 440);
+      };
+      splashEl.onclick = dismissSplash;
+      setTimeout(dismissSplash, 1950);
+    }
 
     const backBtn = $('#ob-back');
     if (backBtn) backBtn.onclick = () => renderOnboarding(Math.max(0, step - 1), 'prev');
