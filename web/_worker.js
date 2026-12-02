@@ -11798,7 +11798,9 @@ export default {
         html = html
           .replace(/(href|src)="\/(assets|telas|favicon[^"]*|apple-touch-icon[^"]*|og\.png|llms\.txt)/g, '$1="/lp/$2')
           .replace(/srcset="\/telas\//g, 'srcset="/lp/telas/')
-          .replace(/,\s*\/telas\//g, ', /lp/telas/');
+          .replace(/,\s*\/telas\//g, ', /lp/telas/')
+          .replace(/<link[^>]+rel="(?:shortcut )?icon"[^>]*>/gi, '')
+          .replace(/<\/head>/i, '<link rel="icon" type="image/png" href="/icons/logo-mark.png"><link rel="apple-touch-icon" href="/icons/apple-touch-icon.png"></head>');
         return new Response(html, { status: upRes.status, headers: h });
       }
       if (/text\/css/i.test(ct)) {
