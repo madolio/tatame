@@ -22,6 +22,7 @@ async function mundo() {
   const slugA = DB.raw.prepare('SELECT slug FROM academies ORDER BY created_at LIMIT 1').get().slug;
   const classA = (await call(A, 'POST', '/api/classes', { name: 'Fundamentos Leão', weekday: 2, start_time: '19:00', end_time: '20:00' })).body.id;
   const regB = await call('', 'POST', '/api/public/academies/register', { academy_name: 'Dojo do Norte', primary_modality: 'Jiu-Jitsu', name: 'Dona Norte', email: 'norte@x.test', password: 'outra-senha-99' });
+  DB.raw.prepare("UPDATE academies SET plan_code = 'pro' WHERE id = ?").run(regB.body.academy.id);
   const B = regB.cookie, slugB = regB.body.academy.slug;
   const classB = (await call(B, 'POST', '/api/classes', { name: 'Noite Norte', weekday: 4, start_time: '20:00', end_time: '21:00' })).body.id;
   return { DB, call, A, B, slugA, slugB, classA, classB };
@@ -76,7 +77,7 @@ await step('6. academia cancelada ou com teste vencido deixa de receber pedidos 
   const { DB, call, slugA, slugB } = await mundo();
   DB.raw.exec("UPDATE academies SET subscription_status = 'canceled' WHERE slug = '" + slugA + "'");
   assert.equal((await call('', 'GET', `/api/public/academies/${slugA}/experimental`)).status, 404); assert.equal((await call('', 'POST', `/api/public/academies/${slugA}/experimental`, ok)).status, 404);
-  DB.raw.exec("UPDATE academies SET trial_ends_at = '2020-01-01T00:00:00.000Z' WHERE slug = '" + slugB + "'");
+  DB.raw.exec("UPDATE academies SET subscription_status = 'trialing', trial_ends_at = '2020-01-01T00:00:00.000Z' WHERE slug = '" + slugB + "'");
   assert.equal((await call('', 'GET', `/api/public/academies/${slugB}/experimental`)).status, 404, 'teste de 7 dias vencido');
 });
 

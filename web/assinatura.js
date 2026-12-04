@@ -70,7 +70,8 @@
       const d = await api('GET', '/api/admin/subscription');
       SUB.data = d;
       SUB.loaded = true;
-      if (d && d.academy) S.academyInfo = d.academy;
+      if (d.academy?.plan_code !== S.academyInfo?.plan_code) await refresh();
+      else if (d.academy) S.academyInfo = d.academy;
     } catch (e) {
       SUB.err = e.message || 'Não foi possível carregar os dados do plano e assinatura.';
     } finally {
@@ -79,8 +80,119 @@
     }
   }
 
+  let sdkLoad;
+  function loadAbacatePay() {
+    if (window.AbacatePay?.create) return Promise.resolve(window.AbacatePay);
+    sdkLoad ||= new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = 'https://abacatepay.com/abacatepay.js';
+      const fail = () => {
+        script.remove();
+        reject(new Error('Não foi possível carregar o formulário da AbacatePay.'));
+      };
+      script.onload = () => window.AbacatePay?.create ? resolve(window.AbacatePay) : fail();
+      script.onerror = fail;
+      document.head.appendChild(script);
+    }).catch(error => { sdkLoad = null; throw error; });
+    return sdkLoad;
+  }
+
+  async function openAbacatePayDev(planCode, cycle) {
+    const plan = SUB.data.plans.find(item => item.code === planCode);
+    if (!plan || plan.code === 'free') return;
+    const amount = cycle === 'yearly' ? plan.price_yearly_cents : plan.price_monthly_cents;
+    let checkout, closed = false, ready = false, canTokenize = false, busy = false, finished = false;
+    let request, customer;
+    const dialog = sheet(`${sheetHead('Pagamento de teste · AbacatePay')}
+      <p>${esc(plan.name)} · ${brl(amount)} · ${cycle === 'yearly' ? 'Total anual' : 'Mensal'}</p>
+      <p class="muted small">Use apenas os dados de teste. A assinatura da academia continua como está.</p>
+      <form class="stack" id="sub-dev-card-form">
+        <label class="field"><span>Nome</span><input class="input" name="name" required minlength="2" maxlength="100"></label>
+        <label class="field"><span>E-mail</span><input class="input" type="email" name="email" required></label>
+        <label class="field"><span>CPF ou CNPJ</span><input class="input" name="taxId" inputmode="numeric" required maxlength="18"></label>
+        <label class="field"><span>Celular com DDD</span><input class="input" type="tel" name="cellphone" required maxlength="22"></label>
+        <div id="sub-dev-card" style="background:#fff;border-radius:12px;padding:12px"></div>
+        <p class="small" role="status" aria-live="polite">Carregando formulário do cartão…</p>
+        <button type="submit" class="btn primary full" disabled>Pagar ${brl(amount)} em DEV</button>
+      </form>`, { onClose() { closed = true; checkout?.destroy(); } });
+    const form = dialog.querySelector('form');
+    const pay = form.querySelector('button');
+    const message = form.querySelector('[role=status]');
+    const updateButton = () => { pay.disabled = !ready || !canTokenize || busy || finished; };
+    const onError = error => {
+      if (closed) return;
+      message.textContent = error?.code === 'THREE_DS_FAILED'
+        ? 'A autenticação do cartão não foi concluída. Tente novamente.'
+        : error?.code === 'NETWORK'
+          ? 'A conexão falhou ao preparar o cartão. Confira a internet e tente novamente.'
+        : 'Não foi possível preparar o cartão de teste. Confira os dados e tente novamente.';
+    };
+    const charge = async result => {
+      if (!result?.token) { onError(); return; }
+      try {
+        const payment = await api('POST', '/api/admin/subscription/abacatepay-dev', {
+          token: result.token, customer, amount, plan_code: plan.code, billing_cycle: cycle
+        });
+        const approved = ['APPROVED', 'PAID'].includes(payment.status);
+        finished = approved || ['PENDING', 'PROCESSING', 'AUTHORIZED'].includes(payment.status);
+        message.textContent = approved
+          ? 'Pagamento DEV aprovado.'
+          : finished ? 'Pagamento DEV em processamento. Confira o resultado no painel da AbacatePay.'
+            : 'Pagamento DEV encerrado sem aprovação. Confira os dados antes de tentar novamente.';
+      } catch (error) {
+        const connectionLost = error.status === 0;
+        finished = connectionLost || error.data?.code === 'CHECKOUT_STATUS_UNKNOWN';
+        message.textContent = connectionLost
+          ? 'A conexão caiu. Confira a cobrança no painel DEV antes de tentar novamente.'
+          : error.message;
+      }
+    };
+    const onSuccess = result => {
+      if (!closed && busy && !request) request = charge(result);
+    };
+    try {
+      const sdk = await loadAbacatePay();
+      if (closed) return;
+      checkout = sdk.create({
+        publicKey: 'pk_RLfnmrWHmK5dcynsPDJ03zGF', amount,
+        onCardChange(state) { canTokenize = state.canTokenize; updateButton(); },
+        onSuccess, onError
+      });
+      await checkout.mount(form.querySelector('#sub-dev-card'));
+      if (closed) { checkout.destroy(); return; }
+      ready = true;
+      message.textContent = 'Confira os dados e pague com o cartão de teste.';
+      updateButton();
+    } catch {
+      if (!closed) message.textContent = 'O formulário do cartão está indisponível. Feche esta tela e tente novamente.';
+      return;
+    }
+    form.onsubmit = async event => {
+      event.preventDefault();
+      if (busy || finished) return;
+      if (!ready || !checkout.canTokenize) { onError(); return; }
+      busy = true;
+      request = null;
+      customer = Object.fromEntries(new FormData(form));
+      updateButton();
+      message.textContent = 'Processando pagamento de teste…';
+      try {
+        onSuccess(await checkout.tokenize(customer));
+        await request;
+      } catch (error) {
+        onError(error);
+      } finally {
+        customer = null;
+        busy = false;
+        canTokenize = checkout.canTokenize;
+        updateButton();
+      }
+    };
+  }
+
   async function selectPlan(planCode) {
     if (!isAdmin() || SUB.busyPlan) return;
+    if (SUB.data?.abacatepay_dev) return openAbacatePayDev(planCode, SUB.cycle);
     SUB.busyPlan = planCode;
     SUB.lastCheckout = null;
     if (route()[0] === 'assinatura') render();
@@ -92,7 +204,7 @@
       SUB.lastCheckout = res;
       if (res.subscription) {
         SUB.data = res.subscription;
-        if (res.subscription.academy) S.academyInfo = res.subscription.academy;
+        if (res.subscription.academy?.plan_code !== S.academyInfo?.plan_code) await refresh();
       }
       toast(res.message || 'Intenção de plano registrada.', 'success');
     } catch (e) {
@@ -194,7 +306,7 @@
             <span class="tk-badge ${stCls}">${esc(stLabel)}</span>
           </div>
           <p class="tk-sub" style="margin:0">
-            ${ac.subscription_status === 'trialing'
+            ${ac.plan_code === 'free' ? 'Até 40 alunos ativos e chamada, sem prazo de expiração.' : ac.subscription_status === 'trialing'
               ? (ac.trial_expired
                 ? `Seu período de teste grátis encerrou em <b>${fmtDateBr(ac.trial_ends_at)}</b>. Escolha um plano abaixo para continuar.`
                 : `Você está no teste grátis de 7 dias: <b>${esc(trialDaysText(ac.trial_days_left))}</b> (até <b>${fmtDateBr(ac.trial_ends_at)}</b>).`)
@@ -209,7 +321,7 @@
             <span class="tk-sub">Intenção registrada: <b>${esc(intentPlan ? intentPlan.name : intent.plan_code)}</b> (${intent.billing_cycle === 'yearly' ? 'Anual' : 'Mensal'}) em ${fmtDateBr(intent.requested_at)}</span>
             <div style="display:flex;gap:8px;align-items:center">
               <span class="tk-badge pending">Aguardando gateway</span>
-              ${!gw.configured ? `<button type="button" class="tk-btn primary sm" data-sub-sandbox="${esc(intent.plan_code)}" data-sub-sb-cycle="${esc(intent.billing_cycle)}">Ativar agora (Sandbox)</button>` : ''}
+              ${gw.sandbox_enabled ? `<button type="button" class="tk-btn primary sm" data-sub-sandbox="${esc(intent.plan_code)}" data-sub-sb-cycle="${esc(intent.billing_cycle)}">Ativar agora (Sandbox)</button>` : ''}
             </div>
           </div>` : ''}
         </section>
@@ -246,12 +358,12 @@
           const isPending = intent && intent.plan_code === p.code && intent.billing_cycle === SUB.cycle;
           const isBusy = SUB.busyPlan === p.code;
           const priceCents = isYearly ? p.price_yearly_monthly_cents : p.price_monthly_cents;
-          const yearlyNote = isYearly ? `Cobrado anualmente (${brl(p.price_yearly_cents)}/ano)` : 'Sem fidelidade · cancele quando quiser';
-          const ctaLabel = isBusy
+          const yearlyNote = p.code === 'free' ? 'Sem cartão e sem prazo' : isYearly ? `Cobrado anualmente (${brl(p.price_yearly_cents)}/ano)` : 'Sem fidelidade · cancele quando quiser';
+          const ctaLabel = d.abacatepay_dev && !isCurrent && p.code !== 'free' ? 'Testar pagamento com cartão' : isBusy
             ? 'Registrando…'
             : isCurrent
               ? 'Plano atual'
-              : isPending
+              : p.code === 'free' ? 'Plano de entrada' : isPending
                 ? 'Intenção registrada'
                 : (ac.subscription_status === 'trialing' ? `Escolher ${p.name}` : `Mudar para ${p.name}`);
           return `<article class="tk-card sub-plan-card${p.highlight ? ' is-highlight' : ''}${isCurrent ? ' is-current' : ''}">
@@ -271,7 +383,7 @@
               </ul>
             </div>
             <div class="sub-plan-foot">
-              <button type="button" class="tk-btn ${p.highlight ? 'primary' : 'secondary'}" data-sub-pick="${esc(p.code)}" ${isCurrent || isBusy ? 'disabled' : ''}>
+              <button type="button" class="tk-btn ${p.highlight ? 'primary' : 'secondary'}" data-sub-pick="${esc(p.code)}" ${isCurrent || isBusy || p.code === 'free' ? 'disabled' : ''}>
                 ${isBusy ? '<span class="tk-spin" aria-hidden="true"></span>' : ''}${esc(ctaLabel)}
               </button>
             </div>
@@ -290,7 +402,7 @@
         ${(d.history || []).length ? `<ul style="list-style:none;margin:8px 0 0;padding:0;display:flex;flex-direction:column;gap:8px">
           ${d.history.map(h => {
             const labels = {
-              academy_registered: 'Trial de 7 dias iniciado',
+              academy_registered: 'Academia cadastrada',
               subscription_checkout_intent: 'Solicitação de plano registrada',
               subscription_activated: 'Assinatura ativada / renovada',
               superadmin_activate: 'Assinatura ativada pelo suporte',

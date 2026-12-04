@@ -117,7 +117,8 @@ await step('7. isolamento: outra academia não vê nem aceita termos desta (404)
   const DB = makeD1(); DB.load(path.join(ROOT, 'db/schema.sql')); const { call, adm, ANA, TEO } = await cenario(DB);
   await call(adm, 'PUT', '/api/settings/terms', { required: true });
   const reg = await call('', 'POST', '/api/public/academies/register', { academy_name: 'Academia Dois', primary_modality: 'Jiu-Jitsu', name: 'Dona Dois', email: 'dois@x.test', password: 'outra-senha-99' });
-  assert.equal(reg.status, 201); const dois = reg.cookie;
+  assert.equal(reg.status, 201); DB.raw.prepare("UPDATE academies SET plan_code = 'pro' WHERE id = ?").run(reg.body.academy.id);
+  const dois = reg.cookie;
   assert.equal(DB.raw.prepare("SELECT value FROM academy_settings WHERE key = 'portal_terms_required' AND academy_id = ?").get(DB.raw.prepare("SELECT academy_id FROM staff WHERE email = 'dois@x.test'").get().academy_id).value, '1', 'academia nova já nasce exigindo o termo');
   assert.equal((await call(dois, 'GET', `/api/students/${ANA}/terms`)).status, 404, 'a academia dois não enxerga o aluno da primeira');
   const mine = (await call(dois, 'POST', '/api/students', { name: 'Aluna Dois', birth_date: '1999-01-01', start_date: '2025-01-10' })).body.student.id;

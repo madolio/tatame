@@ -80,8 +80,8 @@ function loadSW(source, scope) {
 }
 
 const SW = [
-  { name: 'equipe', file: 'sw.js', scope: '/', offline: '/offline.html', marker: 'Sem conexão', nav: '/agenda', expectVersion: 'tatame-pwa-55' },
-  { name: 'Portal', file: 'aluno/sw.js', scope: '/aluno/', offline: '/aluno/offline.html', marker: 'sem conexão', nav: '/aluno/agenda', expectVersion: 'tatame-aluno-17' }
+  { name: 'equipe', file: 'sw.js', scope: '/', offline: '/offline.html', marker: 'Sem conexão', nav: '/agenda', expectVersion: 'tatame-pwa-57' },
+  { name: 'Portal', file: 'aluno/sw.js', scope: '/aluno/', offline: '/aluno/offline.html', marker: 'sem conexão', nav: '/aluno/agenda', expectVersion: 'tatame-aluno-18' }
 ];
 
 await step('o servidor de teste reproduz o Pages: 308 em .html, 200 no endereço sem extensão', async () => {
@@ -100,6 +100,12 @@ for (const s of SW) {
   const shell = JSON.parse(src.match(/const SHELL = (\[[\s\S]*?\]);/)[1].replace(/'/g, '"'));
 
   await step(`${s.name}: versão ${s.expectVersion}`, async () => { assert.equal(loadSW(src, s.scope).version, s.expectVersion); });
+  if (s.scope === '/') {
+    await step('equipe: console web fora da interceptação do Service Worker', async () => {
+      const worker = loadSW(src, s.scope);
+      assert.equal(await worker.navigate('/superadmin/'), undefined);
+    });
+  }
 
   await step(`${s.name}: instalação conclui e o cache tem a lista inteira, com respostas válidas`, async () => {
     const sw = loadSW(src, s.scope); await sw.install(); await sw.activate();

@@ -172,11 +172,18 @@ const SAAS_PLAN_CODES = [FREE_PLAN_CODE, ...PAID_PLAN_CODES];
 
 const subscriptionSandboxEnabled = env => !billingGatewayStatus(env).configured && env?.TATAME_BILLING_SANDBOX === '1';
 const paidFeature = () => new HttpError(403, 'Este recurso está disponível nos planos pagos.', 'PLAN_UPGRADE_REQUIRED');
-const freeStaffPath = path => /^\/api\/(?:me(?:\/password)?|state|admin\/subscription(?:\/(?:checkout|sandbox-activate))?)$/.test(path)
+const freeStaffPath = path => /^\/api\/(?:me(?:\/password)?|logout-all|state|admin\/subscription(?:\/(?:checkout|sandbox-activate|abacatepay-dev))?)$/.test(path)
   || /^\/api\/lessons(?:\/[0-9a-f-]{36})?$/.test(path)
   || /^\/api\/students(?:\/[0-9a-f-]{36}(?:\/(?:reactivate|delete-preview))?)?$/.test(path)
   || path.startsWith('/api/superadmin/');
 const SAAS_BILLING_CYCLES = ['monthly', 'yearly'];
+const ABACATEPAY_CARD_STATUSES = ['APPROVED', 'PAID', 'PENDING', 'PROCESSING', 'AUTHORIZED', 'FAILED', 'DECLINED', 'CANCELED', 'CANCELLED', 'EXPIRED', 'REFUNDED', 'DISPUTED'];
+function abacatePayDevEnabled(env, url) {
+  return ['localhost', '127.0.0.1'].includes(url.hostname)
+    && env?.ABACATEPAY_ENV === 'DEV'
+    && /^abc_dev_[A-Za-z0-9]+$/.test(env.ABACATEPAY_API_KEY || '');
+}
+
 const SAAS_PLANS = [
   {
     code: FREE_PLAN_CODE,
@@ -930,6 +937,7 @@ const AUDIT_EVENTS = {
   // ----- novos (6.4-C): staff_id NULL -----
   setup_completed: { target: ['staff'], outcomes: ['ok'], detail: { papel: AUD_ONE('admin') } },
   logout: { target: ['staff'], outcomes: ['ok'] },
+  staff_sessions_revoked: { target: ['staff'], outcomes: ['ok'] },
   // ator_papel: o papel de quem cadastrou, conferido no banco no mesmo comando do INSERT (professor cadastra professor).
   staff_created: { target: ['staff'], outcomes: ['ok'], detail: { papel: AUD_ONE(...ROLES), ator_papel: AUD_ONE(...ROLES) } },
   staff_updated: { target: ['staff'], outcomes: ['ok'], detail: { campos: AUD_LIST(AUD_ONE('name', 'belt'), 2) } },
@@ -1097,11 +1105,16 @@ const AUDIT_EVENTS = {
   // ----- SaaS Multi-Academia e Assinatura (migração 017). Sem dados pessoais: só plano, ciclo, dias de teste e modo do gateway. -----
   academy_registered: { target: ['staff'], outcomes: ['ok'], detail: { plano: AUD_ONE(...SAAS_PLAN_CODES), dias_teste: AUD_INT(0, 30) } },
   subscription_checkout_intent: { target: [null], outcomes: ['ok'], detail: { plano: AUD_ONE(...SAAS_PLAN_CODES), ciclo: AUD_ONE(...SAAS_BILLING_CYCLES), modo: AUD_ONE('demo', 'live') } },
+  subscription_abacatepay_dev: { target: [null], outcomes: ['ok'], detail: {
+    plano: AUD_ONE(...PAID_PLAN_CODES), ciclo: AUD_ONE(...SAAS_BILLING_CYCLES),
+    centavos: AUD_INT(100, 1000000), status: AUD_ONE(...ABACATEPAY_CARD_STATUSES, 'GATEWAY_AUTH', 'TOKEN_INVALID', 'TOKEN_AMOUNT', 'REJECTED', 'UNKNOWN')
+  } },
   subscription_activated: { target: [null], outcomes: ['ok'], anon: true, detail: { plano: AUD_ONE(...SAAS_PLAN_CODES), ciclo: AUD_ONE(...SAAS_BILLING_CYCLES), modo: AUD_ONE('sandbox', 'live') } },
   pix_payment_settled: { target: ['student'], outcomes: ['ok'], anon: true, detail: { cobranca: AUD_ID, valor: AUD_INT(1, 100000000) } },
   superadmin_extend_trial: { target: [null], outcomes: ['ok'], detail: { dias: AUD_INT(1, 90) } },
   superadmin_activate: { target: [null], outcomes: ['ok'], detail: { plano: AUD_ONE(...SAAS_PLAN_CODES) } },
   superadmin_suspend: { target: [null], outcomes: ['ok'], detail: {} },
+  superadmin_academy_viewed: { target: [null], outcomes: ['ok'], detail: {} },
   superadmin_config_saved: { target: [null], outcomes: ['ok'], detail: { secao: AUD_ONE('style', 'domains', 'scripts', 'plans', 'offers', 'all') } }
 };
 // Valores da linha, já conferidos. target = [tipo, id] ou null. targetSql: id do alvo calculado no banco (técnica recém-criada).
@@ -1217,14 +1230,14 @@ async function portalStaffView(db, student, me) {
       l.id link_id, l.relation, l.created_by l_by, l.created_at l_at,
       (SELECT expires_at FROM portal_invites i WHERE i.account_id = a.id AND i.used_at IS NULL AND i.revoked_at IS NULL AND i.attempts < ${PORTAL_INVITE_MAX_ATTEMPTS} AND i.expires_at > ${nowIsoSql}) inv_exp
     FROM portal_links l JOIN portal_accounts a ON a.id = l.account_id WHERE l.student_id = ? AND l.revoked_at IS NULL ORDER BY l.relation DESC, a.name COLLATE NOCASE`, student.id);
-  const own = (by, at) => me.role === 'admin' || (by === me.id && Date.now() - Date.parse(at) < 7 * 864e5);
+  const canRevoke = me.role === 'admin';
   const accounts = [];
   for (const r of rows) {
     const elig = await portalEligibility(db, r);
     const state = r.active !== 1 ? 'bloqueado' : r.activated_at ? (elig.ok ? 'ativo' : 'bloqueado') : r.inv_exp ? 'convite_pendente' : 'sem_acesso';
     accounts.push({ account_id: r.id, link_id: r.link_id, kind: r.kind, relation: r.relation, name: r.name, email: r.email, state,
       motivo: elig.ok ? null : elig.motivo, activated_at: r.activated_at, last_login_at: r.last_login_at, invite_expires_at: r.inv_exp,
-      can_revoke_link: own(r.l_by, r.l_at), can_revoke_account: own(r.a_by, r.a_at) });
+      can_revoke_link: canRevoke, can_revoke_account: canRevoke });
   }
   const selfBlock = student.status === 'inativo' ? 'aluno_inativo' : portalAgeBlock(student.birth_date);
   // Convites por link (72h) ainda pendentes para este aluno, da Gestão de Convites. Nunca inclui token nem hash.
@@ -7678,6 +7691,35 @@ function isMinorDate(birthDate, refDate = todayStr()) {
   if (rm < bm || (rm === bm && rd < bd)) age--;
   return age < 18;
 }
+async function requireInvitePlan(db, row, hasAcad) {
+  if (!hasAcad) return;
+  const academy = await getAcademyRow(db, row.academy_id);
+  if (!academy) throw new HttpError(410, 'Academia indisponível.');
+  if (academy.plan_code === FREE_PLAN_CODE) throw paidFeature();
+}
+
+async function checkInviteStudent(db, row) {
+  const student = await first(db, 'SELECT name, status, birth_date FROM students WHERE id = ?', row.student_id);
+  if (!student) throw new HttpError(404, 'Aluno não encontrado.');
+  const block = student.status === 'inativo' ? 'aluno_inativo' : row.target_role === 'student' ? portalAgeBlock(student.birth_date) : null;
+  if (block) throw new HttpError(409, PORTAL_STAFF_AGE_MSG[block] || 'Este aluno não pode receber este convite.', 'INVITE_INELIGIBLE');
+  return student;
+}
+
+function revokePendingInvites(db, actor, condition, ...params) {
+  return db.prepare(`UPDATE access_invites SET revoked_at = ${nowIsoSql}, revoked_by = ?
+    WHERE used_at IS NULL AND revoked_at IS NULL AND (${condition})`).bind(actor, ...params);
+}
+
+function inviteBatchGuard(db, condition, params) {
+  return [
+    db.prepare(`INSERT INTO invite_acceptance_guard (ok) SELECT CASE WHEN (${condition}) THEN 1 ELSE 0 END`).bind(...params),
+    db.prepare('DELETE FROM invite_acceptance_guard')
+  ];
+}
+
+const inviteGuardFailed = e => /CHECK constraint failed: ok = 1/i.test(String(e?.message || e));
+
 function buildInviteLink(url, kind, targetRole, token) {
   const isPortal = targetRole === 'student' || targetRole === 'guardian';
   const basePath = isPortal ? '/aluno/' : '/';
@@ -7866,9 +7908,15 @@ async function route(req, env, url, ctx) {
     const token = String(url.searchParams.get('token') || '').trim();
     if (token.length < 32) return json({ valid: false, status: 'invalido' }, 404);
     const th = await inviteHashToken(token);
-    const row = await first(rawDb, 'SELECT id, kind, target_role, email, name, expires_at, used_at, revoked_at FROM access_invites WHERE token_hash = ?', th);
+    const row = await first(rawDb, 'SELECT * FROM access_invites WHERE token_hash = ?', th);
     if (!row) return json({ valid: false, status: 'invalido' }, 404);
     const status = inviteStatusOf(row);
+    if (status === 'pendente') {
+      await requireInvitePlan(rawDb, row, hasAcad);
+      if (row.kind === 'entry' && row.student_id) {
+        await checkInviteStudent(hasAcad ? tenantDb(rawDb, row.academy_id, scopedTables) : rawDb, row);
+      }
+    }
     return json({ valid: status === 'pendente', status, kind: row.kind, target_role: row.target_role, email: row.email, name: row.name, expires_at: row.expires_at }, status === 'pendente' ? 200 : 410);
   }
 
@@ -7880,7 +7928,7 @@ async function route(req, env, url, ctx) {
     const th = await inviteHashToken(token);
     const row = await first(rawDb, 'SELECT * FROM access_invites WHERE token_hash = ?', th);
     if (!row) throw new HttpError(404, 'Convite não encontrado.');
-    if (hasAcad && (await getAcademyRow(rawDb, row.academy_id))?.plan_code === FREE_PLAN_CODE) throw paidFeature();
+    await requireInvitePlan(rawDb, row, hasAcad);
     const st = inviteStatusOf(row);
     if (st === 'utilizado') throw new HttpError(410, 'Este link já foi utilizado (uso único).');
     if (st === 'revogado') throw new HttpError(410, 'Este link foi revogado pela academia.');
@@ -7895,7 +7943,9 @@ async function route(req, env, url, ctx) {
 
     // 1) TODAS as validações que podem recusar o convite (409/404) acontecem ANTES de ele ser marcado como usado: um conflito
     //    nunca "queima" o link. O resultado é um plano: as instruções a gravar e a resposta.
-    let stmts, result;
+    let stmts, result, existingPortalLogin = false, ownStudent;
+    const acceptedIds = [row.id];
+    let accountGuard = [];
     if (row.kind === 'entry') {
       if (row.target_role === 'admin' || row.target_role === 'professor') {
         const existsStaff = await first(rawDb, 'SELECT id FROM staff WHERE lower(email) = lower(?)', row.email);
@@ -7907,7 +7957,7 @@ async function route(req, env, url, ctx) {
         ];
         result = { ok: true, kind: 'entry', target_role: row.target_role, account_id: sid };
       } else {
-        const accGlobal = await first(rawDb, 'SELECT id, academy_id, active, kind FROM portal_accounts WHERE lower(email) = lower(?)', row.email);
+        const accGlobal = await first(rawDb, 'SELECT id, academy_id, active, kind, pass_hash, activated_at FROM portal_accounts WHERE lower(email) = lower(?)', row.email);
         if (accGlobal && hasAcad && accGlobal.academy_id && accGlobal.academy_id !== invAcademyId) {
           throw new HttpError(409, 'Já existe uma conta do portal com este e-mail em outra academia.');
         }
@@ -7918,23 +7968,29 @@ async function route(req, env, url, ctx) {
             WHERE l.student_id = ? AND l.relation = 'self' AND l.revoked_at IS NULL AND a.active = 1 AND a.id <> ?`, row.student_id, accGlobal ? accGlobal.id : '')) {
           throw new HttpError(409, 'Este aluno já tem conta própria no portal.');
         }
+        if (accGlobal) accountGuard = ['portal_accounts', accGlobal.id, accGlobal.pass_hash];
         const accId = accGlobal ? accGlobal.id : uuid();
         stmts = [];
         if (!accGlobal) {
           stmts.push(invDb.prepare(`INSERT INTO portal_accounts (id, email, name, kind, pass_hash, pass_salt, active, activated_at) VALUES (?, ?, ?, ?, ?, ?, 1, ${nowIsoSql})`).bind(accId, row.email.toLowerCase(), name, row.target_role, hash, salt));
-        } else {
+        } else if (!accGlobal.activated_at) {
           stmts.push(invDb.prepare(`UPDATE portal_accounts SET pass_hash = ?, pass_salt = ?, activated_at = coalesce(activated_at, ${nowIsoSql}) WHERE id = ? AND active = 1`).bind(hash, salt, accId));
         }
+        existingPortalLogin = Boolean(accGlobal?.activated_at);
         if (row.student_id) {
-          stmts.push(invDb.prepare('INSERT OR IGNORE INTO portal_links (id, account_id, student_id, relation) VALUES (?, ?, ?, ?)').bind(uuid(), accId, row.student_id, row.target_role === 'guardian' ? 'guardian' : 'self'));
+          const student = await checkInviteStudent(invDb, row);
+          if (row.target_role === 'student') ownStudent = student;
+          stmts.push(invDb.prepare('INSERT INTO portal_links (id, account_id, student_id, relation) VALUES (?, ?, ?, ?) ON CONFLICT(account_id, student_id) WHERE revoked_at IS NULL DO NOTHING').bind(uuid(), accId, row.student_id, row.target_role === 'guardian' ? 'guardian' : 'self'));
         }
         // Um único acesso vale para todos os alunos convidados para este e-mail (ex.: responsável por dois filhos): os outros convites
         // de entrada pendentes do mesmo e-mail e perfil, nesta academia, são aceitos junto (vínculos criados e convites marcados como usados).
         const siblings = await all(invDb, `SELECT id, student_id FROM access_invites WHERE lower(email) = lower(?) AND kind = 'entry' AND target_role = ? AND id <> ?
           AND student_id IS NOT NULL AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?`, row.email, row.target_role, row.id, nowIso);
-        for (const s of siblings) {
-          stmts.push(invDb.prepare('INSERT OR IGNORE INTO portal_links (id, account_id, student_id, relation) VALUES (?, ?, ?, ?)').bind(uuid(), accId, s.student_id, row.target_role === 'guardian' ? 'guardian' : 'self'));
-          stmts.push(invDb.prepare('UPDATE access_invites SET used_at = ? WHERE id = ? AND used_at IS NULL').bind(nowIso, s.id));
+        for (const sibling of row.target_role === 'guardian' ? siblings : []) {
+          const student = await first(invDb, "SELECT id FROM students WHERE id = ? AND status <> 'inativo'", sibling.student_id);
+          if (!student) continue;
+          acceptedIds.push(sibling.id);
+          stmts.push(invDb.prepare("INSERT INTO portal_links (id, account_id, student_id, relation) VALUES (?, ?, ?, 'guardian') ON CONFLICT(account_id, student_id) WHERE revoked_at IS NULL DO NOTHING").bind(uuid(), accId, sibling.student_id));
         }
         stmts.push(audit(invDb, 'invite_entry_consumed', { detail: { convite: row.id, perfil: row.target_role } }));
         result = { ok: true, kind: 'entry', target_role: row.target_role, account_id: accId };
@@ -7942,9 +7998,10 @@ async function route(req, env, url, ctx) {
     } else {
       if (row.target_role === 'admin' || row.target_role === 'professor') {
         const stf = row.staff_id
-          ? await first(invDb, 'SELECT id FROM staff WHERE id = ? AND active = 1', row.staff_id)
-          : await first(invDb, 'SELECT id FROM staff WHERE lower(email) = lower(?) AND active = 1', row.email);
+          ? await first(invDb, 'SELECT id, pass_hash FROM staff WHERE id = ? AND active = 1', row.staff_id)
+          : await first(invDb, 'SELECT id, pass_hash FROM staff WHERE lower(email) = lower(?) AND active = 1', row.email);
         if (!stf) throw new HttpError(404, 'Conta da equipe ativa não encontrada para recuperação.');
+        accountGuard = ['staff', stf.id, stf.pass_hash];
         // Senha nova = fim de TODAS as sessões abertas da conta (mesmo padrão do portal e da troca de senha da equipe).
         stmts = [
           invDb.prepare('UPDATE staff SET pass_hash = ?, pass_salt = ? WHERE id = ?').bind(hash, salt, stf.id),
@@ -7954,10 +8011,11 @@ async function route(req, env, url, ctx) {
         result = { ok: true, kind: 'recovery', target_role: row.target_role, account_id: stf.id };
       } else {
         const acc = row.portal_account_id
-          ? await first(invDb, 'SELECT id FROM portal_accounts WHERE id = ? AND active = 1', row.portal_account_id)
-          : await first(invDb, 'SELECT id FROM portal_accounts WHERE lower(email) = lower(?) AND active = 1', row.email);
+          ? await first(invDb, 'SELECT id, pass_hash FROM portal_accounts WHERE id = ? AND active = 1', row.portal_account_id)
+          : await first(invDb, 'SELECT id, pass_hash FROM portal_accounts WHERE lower(email) = lower(?) AND active = 1', row.email);
         // Recuperação nunca reativa conta desativada pela academia (um link emitido antes da desativação não a traz de volta).
         if (!acc) throw new HttpError(404, 'Conta do portal ativa não encontrada para recuperação.');
+        accountGuard = ['portal_accounts', acc.id, acc.pass_hash];
         stmts = [
           invDb.prepare(`UPDATE portal_accounts SET pass_hash = ?, pass_salt = ?, activated_at = coalesce(activated_at, ${nowIsoSql}) WHERE id = ? AND active = 1`).bind(hash, salt, acc.id),
           invDb.prepare('DELETE FROM portal_sessions WHERE account_id = ?').bind(acc.id),
@@ -7967,35 +8025,56 @@ async function route(req, env, url, ctx) {
       }
     }
 
-    // 2) Marca como utilizado atomicamente (uso único + expiração estrita no banco): quem ganhar esta disputa grava.
-    const claim = await run(rawDb, 'UPDATE access_invites SET used_at = ? WHERE id = ? AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?', nowIso, row.id, nowIso);
-    if (claim?.meta?.changes !== 1) throw new HttpError(410, 'Este link não está mais disponível para uso.');
-
-    // 3) Grava. Se a gravação falhar (ex.: o mesmo e-mail cadastrado por outra via no meio do caminho), o convite é devolvido:
-    //    só a marcação feita por ESTA requisição é desfeita (mesmo used_at), e o erro original segue para quem chamou.
+    // O CHECK aborta o lote inteiro se o convite, a conta ou o plano mudou durante a validação.
+    const ids = JSON.stringify(acceptedIds);
+    const planCheck = hasAcad ? " AND EXISTS (SELECT 1 FROM academies WHERE id = ? AND plan_code <> 'free')" : '';
+    const accountCheck = accountGuard.length
+      ? ` AND EXISTS (SELECT 1 FROM ${accountGuard[0]} WHERE id = ? AND active = 1 AND pass_hash IS ?)` : '';
+    const studentCheck = row.kind === 'entry' && row.student_id ? ` AND NOT EXISTS (
+      SELECT 1 FROM access_invites i LEFT JOIN students s ON s.id = i.student_id
+      WHERE i.id IN (SELECT value FROM json_each(?)) AND (s.id IS NULL OR s.status = 'inativo')
+    )` : '';
+    const ageCheck = ownStudent ? ' AND EXISTS (SELECT 1 FROM students WHERE id = ? AND birth_date IS ?)' : '';
+    const condition = `(SELECT count(*) FROM access_invites
+      WHERE id IN (SELECT value FROM json_each(?)) AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ${nowIsoSql}) = ?${planCheck}${accountCheck}${studentCheck}${ageCheck}`;
     try {
-      await invDb.batch(stmts);
+      await invDb.batch([
+        ...inviteBatchGuard(rawDb, condition, [
+          ids, acceptedIds.length, ...(hasAcad ? [invAcademyId] : []), ...accountGuard.slice(1),
+          ...(studentCheck ? [ids] : []), ...(ownStudent ? [row.student_id, ownStudent.birth_date] : [])
+        ]),
+        invDb.prepare('UPDATE access_invites SET used_at = ? WHERE id IN (SELECT value FROM json_each(?))').bind(nowIso, ids),
+        ...stmts
+      ]);
     } catch (e) {
-      await run(rawDb, 'UPDATE access_invites SET used_at = NULL WHERE id = ? AND used_at = ?', row.id, nowIso).catch(() => {});
-      if (/UNIQUE constraint failed/i.test(String(e && e.message))) throw new HttpError(409, 'Já existe uma conta com este e-mail.');
+      if (inviteGuardFailed(e)) {
+        await requireInvitePlan(rawDb, row, hasAcad);
+        throw new HttpError(410, 'Este link não está mais disponível para uso.');
+      }
+      if (/UNIQUE constraint failed/i.test(String(e?.message || e))) throw new HttpError(409, 'A conta ou o vínculo já existe.');
       throw e;
     }
-    // 4) Quem aceita o convite já entra: equipe recebe a sessão da equipe; portal recebe a sessão do portal, se a regra de acesso
-    //    liberar a conta (aluno inativo, sem vínculo ou política etária: a conta fica pronta, mas sem sessão, e a resposta diz o motivo).
-    if (row.target_role === 'admin' || row.target_role === 'professor') {
-      const token = hex(crypto.getRandomValues(new Uint8Array(32)));
-      await run(rawDb, 'INSERT INTO auth_sessions (token_hash, staff_id, expires_at) VALUES (?, ?, ?)', await sha256(token), result.account_id, new Date(Date.now() + SESSION_DAYS * 864e5).toISOString());
-      const h = new Headers({ 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
-      h.append('set-cookie', sessionCookie(token, SESSION_DAYS * 86400));
-      h.append('set-cookie', await deviceCookie({ id: result.account_id, pass_hash: hash }));
-      return new Response(JSON.stringify({ ...result, session: true }), { status: 200, headers: h });
+    // A conta e seus vínculos já foram gravados. Se a sessão falhar, o login continua disponível.
+    if (existingPortalLogin) return json({ ...result, session: false, motivo: 'conta_existente' });
+    try {
+      if (row.target_role === 'admin' || row.target_role === 'professor') {
+        const device = await deviceCookie({ id: result.account_id, pass_hash: hash });
+        const cookie = await createSession(rawDb, result.account_id);
+        const h = new Headers({ 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
+        h.append('set-cookie', cookie);
+        h.append('set-cookie', device);
+        return new Response(JSON.stringify({ ...result, session: true }), { status: 200, headers: h });
+      }
+      const pacc = await first(invDb, 'SELECT * FROM portal_accounts WHERE id = ?', result.account_id);
+      const elig = await portalEligibility(invDb, pacc);
+      if (!elig.ok) return json({ ...result, session: false, motivo: elig.motivo });
+      const ps = await newPortalSession(invDb, pacc.id);
+      await run(invDb, 'INSERT INTO portal_sessions (token_hash, account_id, expires_at) VALUES (?, ?, ?)', ps.th, pacc.id, ps.exp);
+      return portalJson({ ...result, session: true }, 200, ps.cookie);
+    } catch (e) {
+      console.error(e);
+      return json({ ...result, session: false, motivo: 'login_necessario' });
     }
-    const pacc = await first(invDb, 'SELECT * FROM portal_accounts WHERE id = ?', result.account_id);
-    const elig = await portalEligibility(invDb, pacc);
-    if (!elig.ok) return json({ ...result, session: false, motivo: elig.motivo });
-    const ps = await newPortalSession(invDb, pacc.id);
-    await run(invDb, 'INSERT INTO portal_sessions (token_hash, account_id, expires_at) VALUES (?, ?, ?)', ps.th, pacc.id, ps.exp);
-    return portalJson({ ...result, session: true }, 200, ps.cookie);
   }
 
   if (path === '/api/status' && method === 'GET') {
@@ -8191,6 +8270,14 @@ async function route(req, env, url, ctx) {
     catch (e) { if (e instanceof HttpError && e.status === 403) throw new HttpError(403, 'A chamada desta aula foi aberta por outra pessoa da equipe. Só o administrador ou quem a abriu decide as solicitações dela.'); throw e; }
   };
   let m;
+
+  if (path === '/api/logout-all' && method === 'POST') {
+    await db.batch([
+      db.prepare('DELETE FROM auth_sessions WHERE staff_id = ?').bind(me.id),
+      audit(db, 'staff_sessions_revoked', { actor: me.id, target: ['staff', me.id] })
+    ]);
+    return json({ ok: true }, 200, { 'set-cookie': sessionCookie('', 0) });
+  }
 
   if (path === '/api/me' && method === 'GET') {
     const settings = await getSettings(db);
@@ -8519,14 +8606,18 @@ async function route(req, env, url, ctx) {
     const l = await first(db, 'SELECT * FROM portal_links WHERE id = ?', m[1]);
     if (!l) throw new HttpError(404, 'Vínculo não encontrado.');
     if (l.revoked_at) throw new HttpError(409, 'Este vínculo já foi revogado.');
-    await ownRecent(l.created_by, l.created_at, 'acessos ao portal', 'portal_link_revoke', ['student', l.student_id]);
+    await admin('portal_link_revoke', ['student', l.student_id]);
+    const account = await first(db, 'SELECT id, email, kind FROM portal_accounts WHERE id = ?', l.account_id);
     const last = !(await first(db, 'SELECT 1 x FROM portal_links WHERE account_id = ? AND id <> ? AND revoked_at IS NULL', l.account_id, l.id));
     const G = 'EXISTS (SELECT 1 FROM portal_links WHERE id = ? AND revoked_at IS NULL)';
     const res = await db.batch([
       audit(db, 'portal_link_revoked', { actor: me.id, target: ['student', l.student_id], detail: { conta: l.account_id, aluno: l.student_id, vinculo: l.id, relacao: l.relation, sessoes_encerradas: last, convites_invalidados: last } }, { where: G, params: [l.id] }),
       db.prepare(`UPDATE portal_links SET revoked_at = ${nowIsoSql}, revoked_by = ? WHERE id = ? AND revoked_at IS NULL`).bind(me.id, l.id),
-      ...(last ? [db.prepare('DELETE FROM portal_sessions WHERE account_id = ? AND NOT EXISTS (SELECT 1 FROM portal_links WHERE account_id = ? AND revoked_at IS NULL)').bind(l.account_id, l.account_id),
-        db.prepare(`UPDATE portal_invites SET revoked_at = ${nowIsoSql} WHERE account_id = ? AND used_at IS NULL AND revoked_at IS NULL AND NOT EXISTS (SELECT 1 FROM portal_links WHERE account_id = ? AND revoked_at IS NULL)`).bind(l.account_id, l.account_id)] : [])
+      db.prepare('DELETE FROM portal_sessions WHERE account_id = ? AND NOT EXISTS (SELECT 1 FROM portal_links WHERE account_id = ? AND revoked_at IS NULL)').bind(l.account_id, l.account_id),
+      db.prepare(`UPDATE portal_invites SET revoked_at = ${nowIsoSql} WHERE account_id = ? AND used_at IS NULL AND revoked_at IS NULL AND NOT EXISTS (SELECT 1 FROM portal_links WHERE account_id = ? AND revoked_at IS NULL)`).bind(l.account_id, l.account_id),
+      ...((account && await hasAccessInvites(db)) ? [revokePendingInvites(db, me.id,
+        "target_role = ? AND lower(email) = lower(?) AND ((kind = 'entry' AND student_id = ?) OR (kind = 'recovery' AND NOT EXISTS (SELECT 1 FROM portal_links WHERE account_id = ? AND revoked_at IS NULL)))",
+        account.kind, account.email, l.student_id, l.account_id)] : [])
     ]);
     if (res[1].meta?.changes !== 1) throw new HttpError(409, 'Este vínculo já foi revogado.');
     return json({ ok: true });
@@ -8536,7 +8627,7 @@ async function route(req, env, url, ctx) {
     const a = await first(db, 'SELECT * FROM portal_accounts WHERE id = ?', m[1]);
     if (!a) throw new HttpError(404, 'Conta do portal não encontrada.');
     if (a.active !== 1) throw new HttpError(409, 'Esta conta do portal já está desativada.');
-    await ownRecent(a.created_by, a.created_at, 'acessos ao portal', 'portal_account_revoke', null);
+    await admin('portal_account_revoke');
     const links = (await first(db, 'SELECT count(*) n FROM portal_links WHERE account_id = ? AND revoked_at IS NULL', a.id)).n;
     const res = await db.batch([
       audit(db, 'portal_account_revoked', { actor: me.id, detail: { conta: a.id, tipo: a.kind, vinculos_revogados: links, sessoes_encerradas: true, convites_invalidados: true } },
@@ -8546,7 +8637,7 @@ async function route(req, env, url, ctx) {
       db.prepare('DELETE FROM portal_sessions WHERE account_id = ?').bind(a.id),
       db.prepare(`UPDATE portal_invites SET revoked_at = ${nowIsoSql} WHERE account_id = ? AND used_at IS NULL AND revoked_at IS NULL`).bind(a.id),
       // Links (72h) pendentes desta conta ou deste e-mail também caem: nenhum convite antigo reativa a conta desativada.
-      ...((await hasAccessInvites(db)) ? [db.prepare(`UPDATE access_invites SET revoked_at = ${nowIsoSql}, revoked_by = ? WHERE used_at IS NULL AND revoked_at IS NULL AND (portal_account_id = ? OR lower(email) = lower(?))`).bind(me.id, a.id, a.email)] : [])
+      ...((await hasAccessInvites(db)) ? [revokePendingInvites(db, me.id, 'target_role = ? AND (portal_account_id = ? OR lower(email) = lower(?))', a.kind, a.id, a.email)] : [])
     ]);
     if (res[1].meta?.changes !== 1) throw new HttpError(409, 'Esta conta do portal já está desativada.');
     return json({ ok: true });
@@ -11188,7 +11279,68 @@ async function route(req, env, url, ctx) {
   if (path === '/api/admin/subscription' && method === 'GET') {
     await admin('subscription_manage');
     if (!hasAcad) throw new HttpError(501, 'Módulo de planos e assinatura ainda não disponível.');
-    return json(await buildSubscriptionPayload(rawDb, db, academyId, env));
+    const subscription = await buildSubscriptionPayload(rawDb, db, academyId, env);
+    return json({ ...subscription, abacatepay_dev: abacatePayDevEnabled(env, url) });
+  }
+
+  if (path === '/api/admin/subscription/abacatepay-dev' && method === 'POST') {
+    await admin('subscription_manage');
+    if (!hasAcad || !abacatePayDevEnabled(env, url)) throw new HttpError(403, 'Checkout AbacatePay DEV indisponível neste ambiente.');
+    const b = await body();
+    const plan = SAAS_PLANS.find(p => p.code === b.plan_code && p.code !== FREE_PLAN_CODE);
+    if (!plan || !SAAS_BILLING_CYCLES.includes(b.billing_cycle)) bad('Selecione um plano pago e sua periodicidade.');
+    const amount = b.billing_cycle === 'yearly' ? plan.price_yearly_cents : plan.price_monthly_cents;
+    if (b.amount !== amount) throw new HttpError(409, 'O valor do plano mudou. Atualize a tela e selecione o plano novamente.');
+    if (typeof b.token !== 'string' || !/^ctok_[\w-]{8,512}$/.test(b.token)) {
+      throw new HttpError(400, 'Token de cartão inválido. Clique em Pagar para gerar outro.', 'ABACATEPAY_DEV_TOKEN');
+    }
+    const c = b.customer;
+    if (!c || typeof c !== 'object' || Array.isArray(c)) bad('Informe os dados do pagador.');
+    const customer = {
+      name: str(c.name, { min: 2, max: 100, field: 'Nome do pagador', required: true }),
+      email: checkEmail(c.email),
+      taxId: str(c.taxId, { min: 11, max: 18, field: 'CPF ou CNPJ', required: true }).replace(/\D/g, ''),
+      cellphone: str(c.cellphone, { min: 10, max: 22, field: 'Celular', required: true }).replace(/\D/g, '')
+    };
+    if (![11, 14].includes(customer.taxId.length)) bad('Informe um CPF ou CNPJ válido.');
+    if (customer.cellphone.length < 10 || customer.cellphone.length > 13) bad('Informe um celular com DDD.');
+
+    let status = 'UNKNOWN';
+    try {
+      const response = await fetch('https://api.abacatepay.com/v2/transparents/create', {
+        method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15000),
+        headers: { authorization: `Bearer ${env.ABACATEPAY_API_KEY}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ method: 'CARD', data: { token: b.token, amount, installmentCount: 1, customer } })
+      });
+      const reply = await response.json().catch(() => null);
+      if (response.ok && reply?.success === true && reply.data?.amount === amount && reply.data.devMode === true
+        && ABACATEPAY_CARD_STATUSES.includes(reply.data.status)) {
+        status = reply.data.status;
+      } else if (response.status === 401 || response.status === 403) {
+        status = 'GATEWAY_AUTH';
+      } else if (response.status === 400 && reply?.error === 'Invalid or expired card token') {
+        status = 'TOKEN_INVALID';
+      } else if (response.status === 400 && reply?.error === 'amount does not match the tokenized amount') {
+        status = 'TOKEN_AMOUNT';
+      } else if (response.status >= 400 && response.status < 500) {
+        status = 'REJECTED';
+      }
+    } catch {
+      // A resposta pode ter se perdido depois da cobrança. Nunca reenviar o token automaticamente.
+    }
+    try {
+      await audit(db, 'subscription_abacatepay_dev', {
+        actor: me.id, detail: { plano: plan.code, ciclo: b.billing_cycle, centavos: amount, status }
+      }).run();
+    } catch {
+      console.error('Falha ao registrar o resultado do checkout DEV.');
+    }
+    if (status === 'UNKNOWN') throw new HttpError(502, 'Resultado indisponível. Confira a cobrança no painel de testes da AbacatePay antes de tentar outra vez.', 'CHECKOUT_STATUS_UNKNOWN');
+    if (status === 'GATEWAY_AUTH') throw new HttpError(503, 'Confira se a chave DEV está ativa e tem a permissão TRANSPARENT:CREATE na AbacatePay.', 'ABACATEPAY_DEV_AUTH');
+    if (status === 'TOKEN_INVALID') throw new HttpError(422, 'O token de teste expirou ou é inválido. Clique em Pagar para gerar outro. Se persistir, confira se as duas chaves são da mesma loja em DEV.', 'ABACATEPAY_DEV_TOKEN');
+    if (status === 'TOKEN_AMOUNT') throw new HttpError(409, 'O token foi gerado com outro valor. Clique em Pagar para gerar outro com o valor exibido.', 'ABACATEPAY_DEV_TOKEN_AMOUNT');
+    if (status === 'REJECTED') throw new HttpError(422, 'A AbacatePay recusou o pagamento de teste. Confira os dados e tente novamente.');
+    return json({ status, amount, mode: 'DEV' });
   }
 
   if (path === '/api/admin/subscription/checkout' && method === 'POST') {
@@ -11399,21 +11551,15 @@ async function route(req, env, url, ctx) {
     return json({ ok: true, id: sid, notes, category, remind_next_class, meta });
   }
 
-  // ---------- Painel Super-Admin (exclusivo ao dono do SaaS via SUPERADMIN_EMAILS) ----------
-  const isSuperAdmin = () => {
-    if (!me || !me.email) return false;
-    const email = String(me.email).trim().toLowerCase();
-    const rawList = String(env?.SUPERADMIN_EMAILS || '').trim();
-    if (rawList) {
-      const allowed = rawList.split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
-      return allowed.includes(email);
-    }
-    const isLocalDemo = env?.TATAME_DEMO === '1' || url.hostname === 'localhost' || url.hostname === '127.0.0.1';
-    return isLocalDemo && email === 'superadmin@tatame.demo';
-  };
-
+  // ---------- Painel Super-Admin (exclusivo ao dono do SaaS via SUPERADMIN_STAFF_IDS) ----------
   if (path.startsWith('/api/superadmin/')) {
-    if (!isSuperAdmin()) throw new HttpError(403, 'Acesso restrito ao Super-Admin da plataforma.');
+    const ids = String(env?.SUPERADMIN_STAFF_IDS || '').split(',').map(value => value.trim());
+    const host = url.hostname;
+    const hosts = String(env?.SUPERADMIN_HOSTS || 'admin.madolio.com,admin.madolio.com.br').split(',').map(value => value.trim().toLowerCase());
+    const localDemo = env?.TATAME_DEMO === '1' && ['localhost', '127.0.0.1'].includes(host);
+    if (!ids.includes(me.id) || (!hosts.includes(host) && !localDemo) || !/(?:^|;\s*)tatame_sid=[a-f0-9]{64}(?:;|$)/.test(req.headers.get('cookie') || '')) {
+      throw new HttpError(403, 'Acesso restrito ao Super-Admin da plataforma.');
+    }
     if (!hasAcad) throw new HttpError(501, 'Módulo multi-academia ainda não disponível neste banco.');
 
     if (path === '/api/superadmin/overview' && method === 'GET') {
@@ -11575,6 +11721,7 @@ async function route(req, env, url, ctx) {
         first(rawDb, "SELECT COUNT(*) c FROM students WHERE academy_id = ? AND status = 'ativo'", targetId),
         first(rawDb, 'SELECT COUNT(*) c FROM classes WHERE academy_id = ? AND active = 1', targetId)
       ]);
+      await audit(tenantDb(rawDb, targetId), 'superadmin_academy_viewed', { actor: me.id }).run();
       const m = academyTrialMetrics(acad);
       const plan = SAAS_PLANS.find(p => p.code === acad.plan_code) || SAAS_PLANS.find(p => p.code === 'pro');
       return json({
@@ -11675,18 +11822,8 @@ async function route(req, env, url, ctx) {
     if (kind === 'entry') {
       if (targetRole === 'student' || targetRole === 'guardian') {
         if (!studentId) bad('Selecione o aluno vinculado ao convite.');
-        const stu = await first(db, 'SELECT id, name, birth_date FROM students WHERE id = ?', studentId);
-        if (!stu) throw new HttpError(404, 'Aluno não encontrado.');
+        const stu = await checkInviteStudent(db, { student_id: studentId, target_role: targetRole });
         if (targetRole === 'student' && !name) name = stu.name;   // conta própria: o nome do cadastro do aluno (como no convite antigo)
-        if ((await first(db, 'SELECT status FROM students WHERE id = ?', studentId)).status === 'inativo') throw new HttpError(409, PORTAL_STAFF_AGE_MSG.aluno_inativo);
-        // Conta PRÓPRIA do aluno segue a mesma política etária do Portal (portalAgeBlock): sem data de nascimento ou menor de 18 anos
-        // (enquanto PORTAL_MINOR_POLICY estiver desligada), o convite não é emitido — ele criaria uma conta que o Portal não deixa entrar.
-        // O caminho para menores é a conta do responsável. Aluno inativo não recebe convite.
-        if (targetRole === 'student') {
-          const st = await first(db, 'SELECT status FROM students WHERE id = ?', studentId);
-          const block = st && st.status === 'inativo' ? 'aluno_inativo' : portalAgeBlock(stu.birth_date);
-          if (block) throw new HttpError(409, PORTAL_STAFF_AGE_MSG[block] || 'Este aluno não pode ter conta própria no portal.');
-        }
         // Conta do portal JÁ ATIVA com este e-mail nesta academia: vincula o aluno na hora. A pessoa já tem senha; um link de convite
         // só a obrigaria a criar outra. Mesmo comportamento do convite antigo ("responsável vinculado; ele verá o aluno ao entrar").
         const existing = await first(db, 'SELECT id, kind, active, activated_at FROM portal_accounts WHERE lower(email) = lower(?)', email);
@@ -11755,13 +11892,15 @@ async function route(req, env, url, ctx) {
     const row = await first(db, 'SELECT * FROM access_invites WHERE id = ?', id);
     if (!row) throw new HttpError(404, 'Convite não encontrado.');
     if (row.used_at) throw new HttpError(409, 'Convite já utilizado não pode ser revogado.');
-    if (row.revoked_at) return json({ ok: true, status: 'revogado' });
-    const nowIso = new Date().toISOString();
+    if (row.revoked_at) return json({ ok: true, status: 'revogado', revoked_at: row.revoked_at });
     await db.batch([
-      db.prepare('UPDATE access_invites SET revoked_at = ?, revoked_by = ? WHERE id = ? AND used_at IS NULL AND revoked_at IS NULL').bind(nowIso, me.id, id),
-      audit(db, 'invite_revoked', { actor: me.id, detail: { convite: id } })
+      audit(db, 'invite_revoked', { actor: me.id, detail: { convite: id } },
+        { where: 'EXISTS (SELECT 1 FROM access_invites WHERE id = ? AND used_at IS NULL AND revoked_at IS NULL)', params: [id] }),
+      revokePendingInvites(db, me.id, 'id = ?', id)
     ]);
-    return json({ ok: true, status: 'revogado', revoked_at: nowIso });
+    const current = await first(db, 'SELECT revoked_at FROM access_invites WHERE id = ?', id);
+    if (!current?.revoked_at) throw new HttpError(409, 'O convite não pode mais ser revogado.');
+    return json({ ok: true, status: 'revogado', revoked_at: current.revoked_at });
   }
 
   if ((m = path.match(/^\/api\/admin\/invites\/([0-9a-f-]{36})\/reissue$/)) && method === 'POST') {
@@ -11773,22 +11912,24 @@ async function route(req, env, url, ctx) {
     // Convite já consumido não se reemite: a conta já existe (entrada) ou a senha já foi trocada (recuperação). Para um novo acesso,
     // emite-se um convite novo. Revogado ou expirado continuam reemitíveis (é para isso que a reemissão existe).
     if (old.used_at) throw new HttpError(409, 'Este convite já foi utilizado e não pode ser reemitido. Emita um novo convite, se necessário.');
-    if (old.kind === 'entry' && old.student_id) {
-      const s = await first(db, 'SELECT status, birth_date FROM students WHERE id = ?', old.student_id);
-      const block = !s ? null : s.status === 'inativo' ? 'aluno_inativo' : old.target_role === 'student' ? portalAgeBlock(s.birth_date) : null;
-      if (block) throw new HttpError(409, PORTAL_STAFF_AGE_MSG[block] || 'Este aluno não pode receber este convite.');
-    }
+    if (old.kind === 'entry' && old.student_id) await checkInviteStudent(db, old);
     const token = inviteGenToken();
     const tokenHash = await inviteHashToken(token);
     const newId = uuid();
-    const nowIso = new Date().toISOString();
     const expiresAt = new Date(Date.now() + INVITE_TTL_MS).toISOString();
-    await db.batch([
-      db.prepare('UPDATE access_invites SET revoked_at = ?, revoked_by = ? WHERE id = ? AND used_at IS NULL AND revoked_at IS NULL').bind(nowIso, me.id, oldId),
-      db.prepare(`INSERT INTO access_invites (id, kind, target_role, email, name, student_id, guardian_name, guardian_email, staff_id, portal_account_id, token_hash, expires_at, reissued_from_id, created_by)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(newId, old.kind, old.target_role, old.email, old.name, old.student_id, old.guardian_name, old.guardian_email, old.staff_id, old.portal_account_id, tokenHash, expiresAt, oldId, me.id),
-      audit(db, 'invite_reissued', { actor: me.id, detail: { anterior: oldId, novo: newId } })
-    ]);
+    try {
+      await db.batch([
+        ...inviteBatchGuard(db, `EXISTS (SELECT 1 FROM access_invites WHERE id = ? AND used_at IS NULL)
+          AND NOT EXISTS (SELECT 1 FROM access_invites WHERE reissued_from_id = ? AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ${nowIsoSql})`, [oldId, oldId]),
+        revokePendingInvites(db, me.id, 'id = ?', oldId),
+        db.prepare(`INSERT INTO access_invites (id, kind, target_role, email, name, student_id, guardian_name, guardian_email, staff_id, portal_account_id, token_hash, expires_at, reissued_from_id, created_by)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(newId, old.kind, old.target_role, old.email, old.name, old.student_id, old.guardian_name, old.guardian_email, old.staff_id, old.portal_account_id, tokenHash, expiresAt, oldId, me.id),
+        audit(db, 'invite_reissued', { actor: me.id, detail: { anterior: oldId, novo: newId } })
+      ]);
+    } catch (e) {
+      if (inviteGuardFailed(e)) throw new HttpError(409, 'O convite já foi usado ou tem uma reemissão pendente.');
+      throw e;
+    }
     const inviteLink = buildInviteLink(url, old.kind, old.target_role, token);
     const commExternal = !!(env.COMM_EMAIL_API_KEY || env.COMM_WHATSAPP_TOKEN);
     return json({
@@ -11829,7 +11970,7 @@ async function route(req, env, url, ctx) {
 // Só respostas de sucesso; erros e redirecionamentos seguem como o Pages entrega.
 const SW_PATHS = new Set(['/sw.js', '/aluno/sw.js']);
 function assetCacheControl(pathname, contentType = '') {
-  if (SW_PATHS.has(pathname)) return 'no-cache, no-store, must-revalidate';
+  if (SW_PATHS.has(pathname) || /^\/superadmin(?:\/|$)/.test(pathname)) return 'no-cache, no-store, must-revalidate';
   const ct = String(contentType).toLowerCase();
   if (pathname.endsWith('/') || /\.(html|js|mjs|css|webmanifest|json)$/i.test(pathname)
     || /^(text\/html|text\/css|application\/(javascript|json|manifest\+json)|text\/javascript)\b/.test(ct)) return 'no-cache';
@@ -11950,6 +12091,12 @@ export default {
       const res = await env.ASSETS.fetch(req);
       const h = new Headers(res.headers);
       for (const [k, v] of Object.entries(SECURITY_HEADERS)) h.set(k, v);
+      if (abacatePayDevEnabled(env, url) && ['/', '/index.html'].includes(url.pathname)
+        && h.get('content-type')?.includes('text/html')) {
+        h.set('content-security-policy', SECURITY_HEADERS['content-security-policy']
+          .replace("script-src 'self'", "script-src 'self' https://abacatepay.com https://www.abacatepay.com https://assets.abacatepay.com")
+          .replace("connect-src 'self'", "connect-src 'self' https://api.abacatepay.com"));
+      }
       const cc = (res.status === 200 || res.status === 304) ? assetCacheControl(url.pathname, res.headers.get('content-type')) : null;
       if (cc) h.set('cache-control', cc);
       return new Response(res.body, { status: res.status, statusText: res.statusText, headers: h });

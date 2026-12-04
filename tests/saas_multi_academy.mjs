@@ -16,7 +16,7 @@ async function step(name, fn) {
 }
 
 function mkCaller(DB, extraEnv = {}) {
-  const env = { DB, ASSETS: { fetch: () => new Response('static') }, ...extraEnv };
+  const env = { DB, TATAME_BILLING_SANDBOX: '1', ASSETS: { fetch: () => new Response('static') }, ...extraEnv };
   return async function call(ck, method, p, body) {
     const r = await W.fetch(new Request('https://tatame.test' + p, {
       method,
@@ -120,8 +120,7 @@ assert.ok(chkReqA && chkReqA.id, 'check-in do Aluno A tem id');
 
 let adminB = '', acadB = null, profB = '', portalStuB = '', portalGuardB = '';
 
-await step('2. Cadastro de nova academia (POST /api/public/academies/register) gera trial exato de 7 dias e já autentica', async () => {
-  const before = Date.now();
+await step('2. Cadastro de nova academia (POST /api/public/academies/register) inicia no Plano Gratuito e já autentica', async () => {
   const r = await call('', 'POST', '/api/public/academies/register', {
     academy_name: 'Academia Samurai B',
     primary_modality: 'Jiu-Jitsu & No-Gi',
@@ -129,20 +128,15 @@ await step('2. Cadastro de nova academia (POST /api/public/academies/register) g
     email: 'admin@beta.test',
     password: 'cordafina-91'
   });
-  const after = Date.now();
   assert.equal(r.status, 201);
   assert.equal(r.body.ok, true);
   assert.ok(r.cookie.startsWith('tatame_sid='), 'já retorna sessão autenticada do novo Admin');
   assert.equal(r.body.academy.name, 'Academia Samurai B');
   assert.equal(r.body.academy.primary_modality, 'Jiu-Jitsu & No-Gi');
-  assert.equal(r.body.academy.subscription_status, 'trialing');
-  assert.equal(r.body.academy.trial_days_left, 7);
+  assert.equal(r.body.academy.subscription_status, 'active');
+  assert.equal(r.body.academy.plan_code, 'free');
 
-  // Prova de trial EXATO de 7 dias (7 * 86400s)
-  const createdMs = Date.parse(r.body.academy.created_at);
-  const trialEndsMs = Date.parse(r.body.academy.trial_ends_at);
-  assert.equal(trialEndsMs - createdMs, 7 * 86400 * 1000, 'trial_ends_at deve ser exatamente created_at + 7 dias');
-  assert.ok(trialEndsMs >= before + 7 * 86400 * 1000 && trialEndsMs <= after + 7 * 86400 * 1000);
+  assert.equal(r.body.academy.trial_ends_at, null);
 
   adminB = r.cookie;
   acadB = r.body.academy;
@@ -157,8 +151,9 @@ await step('2. Cadastro de nova academia (POST /api/public/academies/register) g
   const stB = await call(adminB, 'GET', '/api/state');
   assert.equal(stB.status, 200);
   assert.equal(stB.body.settings.academy_name, 'Academia Samurai B');
-  assert.equal(stB.body.academy.subscription_status, 'trialing');
-  assert.equal(stB.body.academy.trial_days_left, 7);
+  assert.equal(stB.body.academy.subscription_status, 'active');
+  assert.equal(stB.body.academy.plan_code, 'free');
+  DB.raw.prepare("UPDATE academies SET plan_code = 'pro' WHERE id = ?").run(stB.body.academy.id);
 });
 
 await step('3. Isolamento real entre Academia A e Academia B (alunos, turmas, aulas, financeiro, check-in e convites)', async () => {
@@ -258,18 +253,18 @@ await step('4. Assinatura SaaS: Admin consulta/prepara plano (modo demonstraçã
   assert.equal((await call(portalGuardB, 'GET', '/api/admin/subscription')).status, 403);
   assert.equal((await call(portalGuardB, 'POST', '/api/admin/subscription/checkout', { plan_code: 'pro', billing_cycle: 'monthly' })).status, 403);
 
-  // Admin da Academia B -> 200 com trial de 7 dias, catálogo (Essencial, Pro, Master) e gateway em modo demonstração
+  // Admin da Academia B -> 200 com plano ativo, catálogo de planos gratuitos e pagos e gateway em modo demonstração
   const sub = await call(adminB, 'GET', '/api/admin/subscription');
   assert.equal(sub.status, 200);
   assert.equal(sub.body.academy.id, acadB.id);
-  assert.equal(sub.body.academy.subscription_status, 'trialing');
-  assert.equal(sub.body.academy.trial_days_left, 7);
-  assert.deepEqual(sub.body.plans.map(p => p.code), ['essencial', 'pro', 'master']);
+  assert.equal(sub.body.academy.subscription_status, 'active');
+  assert.equal(sub.body.academy.trial_days_left, 0);
+  assert.deepEqual(sub.body.plans.map(p => p.code), ['free', 'essencial', 'pro', 'master']);
   assert.equal(sub.body.gateway.configured, false);
   assert.equal(sub.body.gateway.mode, 'demo');
   assert.match(sub.body.gateway.status_label, /modo demonstração/i);
 
-  // Checkout sem BILLING_* NÃO simula cobrança real: registra intenção e mantém status trialing
+  // Checkout sem BILLING_* NÃO simula cobrança real: registra intenção e mantém o plano ativo
   const chk = await call(adminB, 'POST', '/api/admin/subscription/checkout', { plan_code: 'master', billing_cycle: 'yearly' });
   assert.equal(chk.status, 200);
   assert.equal(chk.body.ok, true);
@@ -278,7 +273,7 @@ await step('4. Assinatura SaaS: Admin consulta/prepara plano (modo demonstraçã
   assert.match(chk.body.status_label, /modo demonstração/i);
   assert.equal(chk.body.intent.plan_code, 'master');
   assert.equal(chk.body.intent.billing_cycle, 'yearly');
-  assert.equal(chk.body.subscription.academy.subscription_status, 'trialing', 'não ativa cobrança fictícia');
+  assert.equal(chk.body.subscription.academy.plan_code, 'pro', 'a intenção não altera o plano atual');
   assert.equal(chk.body.subscription.academy.pending_intent.plan_code, 'master');
   assert.equal(chk.body.subscription.academy.pending_intent.billing_cycle, 'yearly');
 
@@ -289,4 +284,4 @@ await step('4. Assinatura SaaS: Admin consulta/prepara plano (modo demonstraçã
 });
 
 if (fails > 0) process.exit(1);
-console.log('\nSAAS MULTI-ACADEMIA, TRIAL 7 DIAS E ASSINATURA OK');
+console.log('\nSAAS MULTI-ACADEMIA, PLANO GRATUITO E ASSINATURA OK');

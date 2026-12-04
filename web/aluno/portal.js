@@ -10,23 +10,30 @@
   const store = { get: k => { try { return sessionStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { v == null ? sessionStorage.removeItem(k) : sessionStorage.setItem(k, v); } catch {} } };
 
   // Estado: só o que a API devolveu. me = { account: { name, kind }, students: [{ id, name }] }.
-  const S = { academy: '', me: null, sid: null, notice: null, agFilter: 'all', agCache: null, attDay: null, attCache: null };
+  const previousLogout = store.get('tp-logout');
+  store.set('tp-logout', null);
+  const logoutNotice = previousLogout === 'all' ? 'Você saiu de todos os aparelhos.' : 'Você saiu do portal.';
+  const S = { academy: '', me: null, sid: null, notice: previousLogout ? { kind: 'info', text: logoutNotice } : null, agFilter: 'all', agCache: null, attDay: null, attCache: null };
 
   // ---------- API ----------
-  class ApiError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
+  class ApiError extends Error { constructor(status, msg, code) { super(msg); this.status = status; this.code = code; } }
   async function api(method, path, body) {
     let r;
     try {
       r = await fetch(path, { method, credentials: 'same-origin', cache: 'no-store', headers: { 'content-type': 'application/json', 'x-tatame': '1' }, body: body ? JSON.stringify(body) : undefined });
     } catch { throw new ApiError(0, 'Sem conexão. Verifique sua internet e tente de novo.'); }
     const data = await r.json().catch(() => ({}));
-    if (!r.ok) throw new ApiError(r.status, data.error || 'Algo deu errado. Tente de novo.');
+    if (!r.ok) throw new ApiError(r.status, data.error || 'Algo deu errado. Tente de novo.', data.code);
     return data;
   }
   // Chamada autenticada: 401 = sessão encerrada (expirou, saiu de outro aparelho, acesso revogado ou regra de acesso).
   async function authed(method, path, body) {
     try { return await api(method, path, body); }
-    catch (e) { if (e.status === 401) endSession('Sua sessão terminou. Entre novamente para continuar.'); throw e; }
+    catch (e) {
+      if (e.code === 'PLAN_UPGRADE_REQUIRED') endSession('O Portal do Aluno está indisponível no plano atual da academia.');
+      else if (e.status === 401) endSession('Sua sessão terminou. Entre novamente para continuar.');
+      throw e;
+    }
   }
   function endSession(msg) {
     // Duas chamadas podem receber 401 juntas (a tela e a reconferência): só a primeira encerra, senão a segunda redesenha a
@@ -679,7 +686,7 @@
           <p class="hint">De 10 a 128 caracteres, diferente da atual. Evite senhas óbvias e não use seu e-mail ou nome.</p>
           <button class="btn" type="submit">Salvar nova senha</button></form></div>
       <div class="card"><h2>Sessão</h2><p class="hint" style="margin-bottom:14px">Esqueceu a senha? Peça à academia um novo convite: ele serve para criar outra senha.</p>
-        <div class="stack"><button class="btn ghost" data-act="logout">Sair</button>
+        <div class="stack"><a class="btn ghost" href="/">Voltar ao app da equipe</a><button class="btn ghost" data-act="logout">Trocar conta</button>
         <button class="btn ghost" data-act="logout-all">Sair de todos os aparelhos</button></div></div>`;
   }
   // Troca de senha: POST /api/portal/password { current, password }. O servidor confere a senha atual (com limite), encerra
@@ -788,7 +795,7 @@
     } catch { info = { status: 'sem_rede' }; }
     const box = $('#inv-box'); if (!box || hashToken() !== token) return;
     if (!info.valid) {
-      const msg = info.status === 'sem_rede' ? 'Sem conexão. Verifique sua internet e tente de novo.' : info.status === 'indisponivel' ? 'Os convites por link ainda não estão disponíveis nesta academia.' : (INV_STATUS_MSG[info.status] || INV_STATUS_MSG.invalido);
+      const msg = ['PLAN_UPGRADE_REQUIRED', 'INVITE_INELIGIBLE'].includes(info.code) ? info.error : info.status === 'sem_rede' ? 'Sem conexão. Verifique sua internet e tente de novo.' : info.status === 'indisponivel' ? 'Os convites por link ainda não estão disponíveis nesta academia.' : (INV_STATUS_MSG[info.status] || INV_STATUS_MSG.invalido);
       box.innerHTML = `<div class="alert error" role="alert">${esc(msg)}</div><p class="switch"><a class="link-btn" href="#/entrar">Ir para o login</a></p>`;
       return;
     }
@@ -815,6 +822,7 @@
           f.reset();   // a senha some do formulário assim que o servidor aceita
           history.replaceState(null, '', location.pathname + '#/entrar');   // o token não fica no endereço nem no histórico
           if (r.session) { S.notice = { kind: 'ok', text: recovery ? 'Senha nova criada. As outras sessões foram encerradas.' : 'Acesso ativado. Bem-vindo ao portal!' }; await enter(); }
+          else if (['conta_existente', 'login_necessario'].includes(r.motivo)) { S.notice = { kind: 'ok', text: 'Acesso confirmado. Entre com a sua senha.' }; render(); }
           else { S.notice = { kind: 'error', text: blockedMsg({ message: 'Sua conta foi criada, mas o acesso ao portal ainda não está liberado. Fale com a academia.' }) }; render(); }
         } catch (err) { f.password.value = ''; f.confirm.value = ''; showErr(err.message); }
       });
@@ -931,8 +939,12 @@
     }
     if (act === 'logout' || act === 'logout-all') {
       el.disabled = true;
-      try { await api('POST', act === 'logout' ? '/api/portal/logout' : '/api/portal/logout-all'); } catch {}
-      endSession(act === 'logout' ? 'Você saiu do portal.' : 'Você saiu de todos os aparelhos.');
+      try { await api('POST', act === 'logout' ? '/api/portal/logout' : '/api/portal/logout-all'); }
+      catch (e) { if (e.status !== 401) { S.notice = { kind: 'error', text: e.message }; render(); return; } }
+      store.set('tp-sid', null);
+      store.set('tp-logout', act === 'logout-all' ? 'all' : 'current');
+      history.replaceState(null, '', location.pathname + '#/entrar');
+      location.reload();
     }
   });
   document.addEventListener('input', e => {

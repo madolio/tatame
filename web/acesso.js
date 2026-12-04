@@ -1,7 +1,7 @@
-/* TATAME — Experiência de acesso, onboarding multi-academia (7 dias grátis) e primeiro acesso.
+/* TATAME — Experiência de acesso, onboarding multi-academia (Plano Gratuito) e primeiro acesso.
    Carregado depois de app.js. Usa os helpers e tokens de app.js ($, esc, api, belt, formObj, start, S, BELTS, cap).
    Regras de segurança preservadas integralmente:
-   - Criação self-service de nova academia via POST /api/public/academies/register (trial automático de 7 dias, tenant isolado);
+   - Criação self-service de nova academia via POST /api/public/academies/register (Plano Gratuito, tenant isolado);
    - Criação inicial via POST /api/setup quando o servidor indica setup_needed = true (com setup_code);
    - Convite por LINK (72h, uso único; /api/invites/public/check e /consume): o link de equipe abre aqui (#/convite?token=…,
      #/recuperar?token=…); o de aluno/responsável abre no Portal (/aluno/). O convite por código foi desativado;
@@ -50,7 +50,7 @@
     const acad = acadStr || 'Gestão de academias';
     const title = heroTitle || 'Sua academia organizada <em>desde o primeiro treino.</em>';
     const lead = heroLead || (S.setupNeeded ? 'Comece criando sua academia ou entre usando o convite enviado pela sua equipe.'
-      : 'Entre na sua academia, ative um convite ou crie sua própria academia com 7 dias grátis.');
+      : 'Entre na sua academia, ative um convite ou crie sua academia no Plano Gratuito.');
     const kick = kicker || (S.setupNeeded ? 'Primeiro acesso · Nova instalação' : 'Tatame SaaS · Multi-academia');
 
     $('#root').innerHTML = `<div class="ax-page"><div class="ax-shell">
@@ -71,7 +71,7 @@
             <div class="ax-pillar"><span class="ax-pillar-ic">${axIco('medal', 18)}</span><div><b>Graduação e evolução técnica</b><span>Critérios claros por faixa, histórico imutável e acompanhamento individual.</span></div></div>
             <div class="ax-pillar"><span class="ax-pillar-ic">${axIco('users', 18)}</span><div><b>Portal do aluno e CRM integrados</b><span>Comunicação com alunos, responsáveis e interessados sem planilhas soltas.</span></div></div>
           </div>
-          <div class="ax-trust">${axIco('shield', 18)}<span>Dados 100% isolados por academia · Teste grátis de 7 dias sem cartão</span></div>
+          <div class="ax-trust">${axIco('shield', 18)}<span>Dados isolados por academia · Plano Gratuito sem cartão</span></div>
         </section>
         <section class="ax-panel" aria-live="polite">${panelHtml}</section>
       </div>
@@ -161,8 +161,8 @@
         <button type="button" class="ax-path primary" data-ax="path-create" id="ax-path-create">
           <span class="ax-path-ic">${axIco('plus', 20)}</span>
           <span class="ax-path-body">
-            <span class="ax-path-top"><b>${fresh ? 'Criar minha academia' : 'Criar minha academia — 7 dias grátis'}</b><span class="ax-badge good">${fresh ? 'Disponível agora' : '7 dias grátis'}</span></span>
-            <span>${fresh ? 'Configure sua academia e o primeiro acesso administrativo.' : 'Crie o espaço isolado da sua academia e comece o teste grátis agora.'}</span>
+            <span class="ax-path-top"><b>${fresh ? 'Criar minha academia' : 'Criar minha academia — Plano Gratuito'}</b><span class="ax-badge good">${fresh ? 'Disponível agora' : 'Plano Gratuito'}</span></span>
+            <span>${fresh ? 'Configure sua academia e o primeiro acesso administrativo.' : 'Cadastre até 40 alunos ativos e faça a chamada sem cartão.'}</span>
           </span>
           <span class="ax-path-arr">${axIco('right', 18)}</span>
         </button>`;
@@ -294,21 +294,21 @@
   }
 
   // ===================================================================
-  // 2b. Onboarding SaaS self-service — Criar minha academia (7 dias grátis)
+  // 2b. Onboarding SaaS self-service — Criar minha academia (Plano Gratuito)
   // ===================================================================
   function renderRegisterAcademy(msg = '') {
     AX.view = 'register';
     axShell(`
       <div class="ax-flow-head">
         <button type="button" class="ax-back" data-ax="home">${axIco('left', 16)} Voltar</button>
-        <h2>Criar minha academia — 7 dias grátis</h2>
-        <p>Comece em menos de 1 minuto com ambiente exclusivo, dados isolados e 7 dias grátis sem cartão.</p>
+        <h2>Criar minha academia — Plano Gratuito</h2>
+        <p>Comece em menos de 1 minuto com ambiente exclusivo, dados isolados e sem cartão.</p>
       </div>
 
       <div class="ax-steps" aria-label="Etapas do cadastro">
         <div class="ax-step on"><i>1</i><span>Academia</span></div>
         <div class="ax-step on"><i>2</i><span>Responsável</span></div>
-        <div class="ax-step"><i>3</i><span>7 dias grátis</span></div>
+        <div class="ax-step"><i>3</i><span>Plano Gratuito</span></div>
       </div>
 
       ${alertHtml('reg-err', 'err', msg)}
@@ -336,7 +336,7 @@
           </div>
         </div>
 
-        <button class="btn block ax-submit" type="submit">Criar academia e começar 7 dias grátis</button>
+        <button class="btn block ax-submit" type="submit">Criar academia no Plano Gratuito</button>
       </form>
 
       <div class="ax-sub-actions" style="margin-top:14px">
@@ -344,9 +344,9 @@
         <button type="button" class="ax-link-btn" data-ax="path-invite">Já tenho um convite</button>
       </div>
     `, {
-      kicker: 'Onboarding self-service · 7 dias grátis',
+      kicker: 'Onboarding self-service · Plano Gratuito',
       heroTitle: 'Sua academia no ar <em>em poucos minutos.</em>',
-      heroLead: 'Ambiente 100% isolado com chamada, agenda, graduação, financeiro, convites e Portal do Aluno.'
+      heroLead: 'Cadastre até 40 alunos ativos e faça a chamada no Plano Gratuito.'
     });
 
     const form = $('#ax-register-form');
@@ -440,7 +440,7 @@
     if (AX.view !== 'token-invite') return;
     if (!info.valid) {
       const m = info.status === 'sem_rede' ? 'Sem conexão com o servidor. Verifique sua internet e tente novamente.'
-        : info.status === 'indisponivel' ? 'Os convites por link ainda não estão disponíveis nesta instalação.' : (TK_STATUS_MSG[info.status] || TK_STATUS_MSG.invalido);
+        : ['PLAN_UPGRADE_REQUIRED', 'INVITE_INELIGIBLE'].includes(info.code) ? info.error : info.status === 'indisponivel' ? 'Os convites por link ainda não estão disponíveis nesta instalação.' : (TK_STATUS_MSG[info.status] || TK_STATUS_MSG.invalido);
       return frame(`${alertHtml('tk-err', 'err', m)}<button type="button" class="btn block ax-submit" data-ax="home">Ir para o login</button>`);
     }
     if (info.target_role === 'student' || info.target_role === 'guardian') { location.href = `/aluno/#/${kind}?token=${encodeURIComponent(token)}`; return; }
@@ -473,7 +473,11 @@
         if (!res.ok) { form.elements.password.value = ''; form.elements.password_confirm.value = ''; return setAlert('tk-err', 'err', data.error || 'Não foi possível aceitar o convite. Tente novamente.'); }
         form.reset();
         history.replaceState(null, '', location.pathname);   // o token não fica no endereço nem no histórico
-        location.reload();   // já com a sessão aberta pelo servidor
+        if (!data.session) {
+          history.replaceState(null, '', location.pathname + '#entrar');
+          return renderEntry('Acesso confirmado. Entre com a sua senha.', 'ok');
+        }
+        location.reload();
       } catch {
         setAlert('tk-err', 'err', 'Sem conexão com o servidor. Verifique sua internet e tente novamente.');
       } finally { btn.classList.remove('loading'); btn.disabled = false; }
@@ -581,9 +585,10 @@
   ];
   const OB_MODS = ['Jiu-Jitsu', 'No-Gi', 'Muay Thai', 'Judô', 'MMA', 'Boxe', 'Outra'];
   const OB_SIZES = [
-    ['0-40', 'Até 40 alunos', 'Plano Gratuito (até 40 alunos + chamada) · evolua para o Essencial quando precisar', 'Essencial'],
-    ['41-150', '41 a 150 alunos', 'Comece no Plano Gratuito · desbloqueie até 150 alunos no Pro', 'Pro'],
-    ['150+', '150+ alunos', 'Comece no Plano Gratuito · desbloqueie alunos ilimitados no Master', 'Master']
+    ['0-40', 'Até 40 alunos', 'Plano Gratuito · até 40 alunos + chamada', 'Plano Gratuito'],
+    ['41-80', '41 a 80 alunos', 'Comece no Plano Gratuito · evolua para o Essencial', 'Essencial'],
+    ['81-250', '81 a 250 alunos', 'Comece no Plano Gratuito · evolua para o Pro', 'Pro'],
+    ['251+', '251 alunos ou mais', 'Comece no Plano Gratuito · desbloqueie alunos ilimitados no Master', 'Master']
   ];
   const OB_PRIOS = [
     ['Organizar chamada e presenças', 'Check-in em 1 toque e controle de frequência por turma.'],

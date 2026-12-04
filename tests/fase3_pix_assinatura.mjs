@@ -11,7 +11,7 @@ DB.load(path.join(ROOT, 'db/schema.sql'));
 DB.load(path.join(ROOT, 'db/seed_tecnicas.sql'));
 
 const makeEnv = (extra = {}) => ({ DB, ...extra, ASSETS: { fetch: async () => new Response('nf', { status: 404 }) } });
-const env = makeEnv({});
+const env = makeEnv({ TATAME_BILLING_SANDBOX: '1' });
 
 const call = async (ck, method, p, body, { customEnv = env, headers = {} } = {}) => {
   const h = { 'content-type': 'application/json', 'x-tatame': '1', cookie: ck || '', ...headers };
@@ -36,6 +36,7 @@ const reg = await call('', 'POST', '/api/public/academies/register', {
 assert.equal(reg.status, 201);
 const ckAdmin = reg.ck;
 const acadId = reg.j.academy.id;
+DB.raw.prepare("UPDATE academies SET plan_code = 'pro' WHERE id = ?").run(acadId);
 
 assert.equal((await call(ckAdmin, 'PUT', '/api/fin/portal-settings', { enabled: 1 })).status, 200);
 
@@ -131,7 +132,7 @@ console.log('ok   sandbox-confirm no Portal (403 em live, 200 em sandbox)');
 // 5. Fluxo de Assinatura SaaS (histórico, ativação sandbox e webhook billing)
 const subBefore = await call(ckAdmin, 'GET', '/api/admin/subscription');
 assert.equal(subBefore.status, 200);
-assert.equal(subBefore.j.academy.subscription_status, 'trialing');
+assert.equal(subBefore.j.academy.subscription_status, 'active');
 assert.ok(Array.isArray(subBefore.j.history) && subBefore.j.history.length >= 1, 'histórico de assinatura presente');
 
 const actSb = await call(ckAdmin, 'POST', '/api/admin/subscription/sandbox-activate', { plan_code: 'master', billing_cycle: 'yearly' });

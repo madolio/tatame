@@ -28,6 +28,7 @@ const reg = await call('', 'POST', '/api/public/academies/register', {
   name: 'Admin Custom', email: 'adm.cz@tatame.test', password: 'Senha-Custom-Admin-1'
 });
 assert.equal(reg.status, 201);
+DB.raw.prepare("UPDATE academies SET plan_code = 'pro' WHERE id = ?").run(reg.j.academy.id);
 const ckAdm = reg.ck;
 
 const prof = await call(ckAdm, 'POST', '/api/staff', {

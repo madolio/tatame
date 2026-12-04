@@ -16,7 +16,8 @@
 
   if (!isNative || !API_BASE_URL) return;
 
-  const TOKEN_KEY = location.pathname.startsWith('/aluno') ? 'tatame_portal_token' : 'tatame_staff_token';
+  const portalPage = /^\/aluno(?:\/|$)/.test(location.pathname);
+  const TOKEN_KEY = portalPage ? 'tatame_portal_token' : 'tatame_staff_token';
   const origFetch = window.fetch.bind(window);
 
   window.fetch = async function (input, init) {
@@ -26,12 +27,14 @@
       const nextInit = Object.assign({}, init || {}, { credentials: 'include' });
       const headers = new Headers(nextInit.headers || (input instanceof Request ? input.headers : undefined));
       const tok = localStorage.getItem(TOKEN_KEY);
-      if (tok && !headers.has('x-tatame-token')) headers.set('x-tatame-token', tok);
+      const portalApi = /^\/api\/portal\/(?!accounts\/|links\/)/.test(urlStr);
+      const sameSession = portalApi === portalPage;
+      if (tok && sameSession && !headers.has('x-tatame-token')) headers.set('x-tatame-token', tok);
       nextInit.headers = headers;
       const res = await origFetch(target, nextInit);
       const newTok = res.headers.get('x-tatame-token');
-      if (newTok) localStorage.setItem(TOKEN_KEY, newTok);
-      if (urlStr.includes('/logout') && res.ok) localStorage.removeItem(TOKEN_KEY);
+      if (newTok && (sameSession || urlStr === '/api/invites/public/consume')) localStorage.setItem(TOKEN_KEY, newTok);
+      if (sameSession && /\/logout(?:-all)?$/.test(urlStr) && (res.ok || res.status === 401)) localStorage.removeItem(TOKEN_KEY);
       return res;
     }
     return origFetch(input, init);

@@ -125,9 +125,11 @@ await step('link vencido (72 h): explica', async () => {
   await fillActivate(page, 'bruno@x.test', exp.code);
   assert.match(await linkErr(page), /expirou/);
 });
-await step('conta própria de menor de 18: bloqueada com a mensagem de acesso indisponível (política atual)', async () => {
+await step('conta própria de menor de 18: link bloqueado antes de pedir senha', async () => {
   await fillActivate(page, 'mia@x.test', miaCode);
-  await page.waitForSelector('#f-login'); assert.match(await page.textContent('.alert.error'), /ainda não está liberado/); await shot(page, 'ativar-menor');
+  assert.match(await linkErr(page), /Use uma conta de responsável/);
+  assert.equal(await page.locator('#f-inv [name=password]').count(), 0);
+  await shot(page, 'ativar-menor');
 });
 await step('ativação certa: entra no portal, formulário limpo, nada sensível no armazenamento do navegador', async () => {
   await fillActivate(page, 'ana@x.test', anaInv.code);

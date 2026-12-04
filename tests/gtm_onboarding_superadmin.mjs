@@ -28,7 +28,7 @@ const makeEnv = (extra = {}) => ({
   }
 });
 
-const env = makeEnv({ SUPERADMIN_EMAILS: 'dono@tatame.test' });
+const env = makeEnv({ SUPERADMIN_HOSTS: 'tatame.test' });
 const call = async (ck, method, p, body, customEnv = env, host = 'https://tatame.test') => {
   const r = await W.fetch(new Request(host + p, {
     method,
@@ -65,6 +65,7 @@ const reg1 = await call('', 'POST', '/api/public/academies/register', {
   password: 'Senha-Forte-Alpha-1'
 });
 assert.equal(reg1.status, 201, 'registro da Academia Alpha');
+DB.raw.prepare("UPDATE academies SET plan_code = 'pro' WHERE id = ?").run(reg1.j.academy.id);
 const ckAlpha = reg1.ck;
 
 let ob = await call(ckAlpha, 'GET', '/api/admin/onboarding');
@@ -105,6 +106,7 @@ const reg2 = await call('', 'POST', '/api/public/academies/register', {
   password: 'Senha-Forte-Beta-1'
 });
 assert.equal(reg2.status, 201);
+DB.raw.prepare("UPDATE academies SET plan_code = 'pro' WHERE id = ?").run(reg2.j.academy.id);
 const ckBeta = reg2.ck;
 const profCreate = await call(ckBeta, 'POST', '/api/staff', {
   name: 'Prof Beta', email: 'prof.beta@tatame.test', password: 'Senha-Prof-Beta-1', role: 'professor'
@@ -135,9 +137,13 @@ const regSA = await call('', 'POST', '/api/public/academies/register', {
 });
 assert.equal(regSA.status, 201);
 const ckSA = regSA.ck;
+const emailOnly = makeEnv({ SUPERADMIN_HOSTS: 'tatame.test', SUPERADMIN_EMAILS: 'dono@tatame.test' });
+assert.equal((await call(ckSA, 'GET', '/api/superadmin/overview', null, emailOnly)).status, 403);
+env.SUPERADMIN_STAFF_IDS = regSA.j.me.id;
+assert.equal((await call(ckSA, 'GET', '/api/superadmin/overview', null, env, 'https://other.test')).status, 403);
 
 const saOv = await call(ckSA, 'GET', '/api/superadmin/overview');
-assert.equal(saOv.status, 200, '200 para Super-Admin autorizado via SUPERADMIN_EMAILS');
+assert.equal(saOv.status, 200, '200 para Super-Admin autorizado por ID provisionado');
 assert.ok(saOv.j.kpis.total_academies >= 3, 'lista múltiplas academias');
 assert.equal(typeof saOv.j.kpis.ticket_medio_cents, 'number', 'overview devolve ticket_medio_cents');
 const alphaRow = saOv.j.academies.find(a => a.name === 'Academia Alpha');
@@ -176,7 +182,7 @@ assert.equal(sus.status, 200);
 assert.equal(sus.j.academy.subscription_status, 'canceled');
 
 const audits = DB.raw.prepare("SELECT event FROM audit_log WHERE academy_id = ? AND event LIKE 'superadmin_%'").all(betaRow.id).map(r => r.event);
-assert.deepEqual(audits.sort(), ['superadmin_activate', 'superadmin_extend_trial', 'superadmin_suspend'], 'ações do Super-Admin registradas em auditoria');
+assert.deepEqual(audits.sort(), ['superadmin_academy_viewed', 'superadmin_activate', 'superadmin_extend_trial', 'superadmin_suspend'], 'ações do Super-Admin registradas em auditoria');
 
 // Sem SUPERADMIN_EMAILS em host não-local: bloqueado (403)
 const envNoSa = makeEnv({});
@@ -184,7 +190,7 @@ assert.equal((await call(ckSA, 'GET', '/api/superadmin/overview', null, envNoSa,
 console.log('ok   Super-Admin (401 anônimo, 403 Admin/Professor, 200 Super-Admin, ações + auditoria)');
 // 4. Roteamento de domínios oficiais + Proxy reverso da LP (/lp e /lp/*)
 const envLp = makeEnv({
-  SUPERADMIN_EMAILS: 'dono@tatame.test',
+  SUPERADMIN_STAFF_IDS: regSA.j.me.id,
   LP_FETCH: async u => {
     const p = new URL(u).pathname;
     if (p === '/') return new Response('<html><head><link rel="stylesheet" href="/assets/app.css"><img src="/telas/alunos.webp"></head><body>Tatame LP</body></html>', { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } });

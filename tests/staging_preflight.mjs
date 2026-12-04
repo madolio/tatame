@@ -14,10 +14,10 @@ let fails = 0;
 const ok = (c, m) => { if (c) console.log('ok ', m); else { fails++; console.log('FAIL', m); } };
 const review = reviewChain();
 
-console.log('-- migrações 004 a 018 --');
-ok(review.length === 19 && review.every((r, i) => Number(r.num) === i), 'cadeia 000 a 018 contígua, sem lacuna nem repetição');
-ok(violations(review, { from: 4 }).length === 0, '004 a 018: nenhuma violação (só aditivas, todas com reversão que remove só o que criaram)');
-ok(review.slice(4).every(r => r.dangerous.length === 0 && r.seedsOutside.length === 0 && r.hasRollback), 'nenhum DROP, DELETE, UPDATE nem recriação de tabela depois da 003');
+console.log('-- migrações 004 a 020 --');
+ok(review.length === 21 && review.every((r, i) => Number(r.num) === i), 'cadeia 000 a 020 contígua, sem lacuna nem repetição');
+ok(violations(review, { from: 4 }).length === 0, '004 a 020: nenhuma violação, incluindo a reconstrução revisada da 019');
+ok(review.slice(4, 19).every(r => r.dangerous.length === 0 && r.seedsOutside.length === 0 && r.hasRollback) && review[19].rebuild, '004 a 018 aditivas e reconstrução da 019 revisada');
 const allViol = violations(review, { from: 0 });
 ok(allViol.length === 2 && /^000_base\.sql: sem reversão/.test(allViol[0]) && /^002_marcador_de_chamada\.sql: instrução não aditiva: UPDATE lessons SET roll_called/.test(allViol[1]),
   'as únicas exceções da cadeia são as conhecidas e já aplicadas em produção (000 sem reversão; UPDATE de preenchimento da 002)');
@@ -25,9 +25,9 @@ ok(Object.keys(KNOWN_APPLIED).join() === '000_base.sql,002_marcador_de_chamada.s
 ok(review.filter(r => r.alters.length && Number(r.num) < 17).map(r => r.num + ':' + r.alters.map(a => a.table + '.' + a.column).join('+')).join() === '002:lessons.roll_called,003:audit_log.actor_id+audit_log.target_type+audit_log.target_id+audit_log.outcome,012:classes.max_capacity'
   && review[17].alters.length === 31 && review[17].alters.every(a => a.column === 'academy_id'),
   'colunas novas em tabelas antigas: 002 (roll_called), 003 (audit_log), 012 (max_capacity) e 017 (31x academy_id)');
-ok(review.filter(r => Number(r.num) >= 4 && r.oldTriggers.length).map(r => r.num).join() === '004', 'gatilhos em tabela antiga depois da 003: só os de sobreposição de professor da 004 (aulas futuras)');
+ok(review.filter(r => Number(r.num) >= 4 && r.oldTriggers.length).map(r => r.num).join() === '004,019,020', 'gatilhos em tabelas existentes: sobreposição (004) e limite por plano (019)');
 const total = review.slice(4).reduce((a, r) => ({ t: a.t + r.tables.length, i: a.i + r.indexes.length, g: a.g + r.triggers.length }), { t: 0, i: 0, g: 0 });
-ok(total.t === 47 && total.i === 137 && total.g === 35, `004 a 018 criam ${total.t} tabelas, ${total.i} índices e ${total.g} gatilhos (qualquer mudança neste inventário precisa de revisão)`);
+ok(total.t === 52 && total.i === 138 && total.g === 41, `004 a 020 criam ${total.t} tabelas, ${total.i} índices e ${total.g} gatilhos (qualquer mudança neste inventário precisa de revisão)`);
 
 console.log('-- o revisor detecta violações --');
 const mut = (i, patch) => { const x = JSON.parse(JSON.stringify(review)); Object.assign(x[i], patch); return violations(x, { from: 4 }); };
@@ -37,6 +37,7 @@ ok(mut(13, { rbStray: ['students'] }).length === 1, 'detecta reversão que derru
 ok(mut(14, { seedsOutside: ['staff'] }).length === 1, 'detecta semente em tabela de outra migração');
 ok(mut(4, { dangerous: ['UPDATE lessons SET x = 1'] }).length === 1, 'um UPDATE novo na 004 não passa como exceção');
 ok(mut(7, { num: '009' }).length >= 1, 'detecta numeração fora de sequência');
+ok(mut(19, { rebuild: false }).some(message => /019_free_plan.*não aditiva/.test(message)), 'a exceção exige os SQLs revisados da migração 019');
 
 console.log('-- preflight: sem rede, sem segredo --');
 const tool = P('../tools/homologacao-preflight.mjs');
@@ -45,8 +46,8 @@ const run = extra => spawnSync(process.execPath, [tool], { encoding: 'utf8', env
 const clean = run({});
 ok(clean.status === 0 && /Nada remoto foi consultado ou alterado/.test(clean.stdout), 'sem variáveis definidas: exit 0 (o que falta é "pendente", não erro) e a saída diz que nada remoto foi tocado');
 ok(/\[pendente\] TATAME_EVIDENCE_DIR não definida/.test(clean.stdout) && /\[pendente\] TATAME_BACKUP_KEY_FILE não definida/.test(clean.stdout), 'lista as variáveis que faltam e como resolver');
-ok(/financeiro_d1_smoke\.sql executa sobre a cadeia 000\.\.018 aplicada em SQLite local com ok = 1/.test(clean.stdout), 'a fumaça do financeiro roda sobre a cadeia 000 a 018 e termina com ok = 1');
-ok(/\[ok\]\s+19 migrações \(000 a 018\)/.test(clean.stdout) && /schema esperado depois da cadeia completa: [0-9a-f]{16}…/.test(clean.stdout), 'relata 19 migrações e o schema esperado');
+ok(/financeiro_d1_smoke\.sql executa sobre a cadeia 000\.\.020 aplicada em SQLite local com ok = 1/.test(clean.stdout), 'a fumaça do financeiro roda sobre a cadeia 000 a 020 e termina com ok = 1');
+ok(/\[ok\]\s+21 migrações \(000 a 020\)/.test(clean.stdout) && /schema esperado depois da cadeia completa: [0-9a-f]{16}…/.test(clean.stdout), 'relata 21 migrações e o schema esperado');
 const SEG = 'segredo-que-nao-pode-aparecer-9f3a';
 const leak = run({ TATAME_CHECK_PASSWORD: SEG, TATAME_CHECK_EMAIL: 'verif-' + SEG + '@x.test' });
 ok(leak.status === 0 && !leak.stdout.includes(SEG) && !leak.stderr.includes(SEG) && /TATAME_CHECK_PASSWORD definida/.test(leak.stdout), 'variável com segredo: informa que está definida e NUNCA imprime o valor');

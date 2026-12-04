@@ -26,7 +26,7 @@ const WEB = path.join(ROOT, 'web'), PORT = Number(process.argv.slice(2).find(a =
 const DB = makeD1(); DB.load(path.join(ROOT, 'db/schema.sql')); DB.load(path.join(ROOT, 'db/seed_tecnicas.sql'));
 const SETUP = generateCode(); DB.raw.exec(buildSetupSql(SETUP));
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json', '.json': 'application/json', '.woff2': 'font/woff2', '.otf': 'font/otf' };
-const env = { DB, TATAME_DEMO: '1', SUPERADMIN_EMAILS: 'superadmin@tatame.demo', ASSETS: { fetch: async req => {
+const env = { DB, TATAME_DEMO: '1', ASSETS: { fetch: async req => {
   let p = decodeURIComponent(new URL(req.url).pathname); if (p.endsWith('/')) p += 'index.html';
   let f = path.normalize(path.join(WEB, p)); if (!f.startsWith(WEB)) return new Response('nf', { status: 404 });
   if (!fs.existsSync(f) && fs.existsSync(f + '.html')) f += '.html';   // o Pages publica cada .html no endereço sem extensão (/experimental, /privacidade…)
@@ -314,6 +314,7 @@ for (const [name, source, ph] of [['Marcos Tavares', 'instagram', '(11) 98811-22
 
 // ---------- Super-Admin + academias fictícias extras para gestão SaaS ----------
 await api('POST', '/api/staff', { name: LOGINS.superadmin.name, email: LOGINS.superadmin.email, password: LOGINS.superadmin.password, role: 'admin', belt: 'preta' });
+env.SUPERADMIN_STAFF_IDS = DB.raw.prepare('SELECT id FROM staff WHERE email = ?').get(LOGINS.superadmin.email).id;
 const extraAcads = [
   ['Alliance Zona Sul', 'alliance-zona-sul', 'Jiu-Jitsu', 'pro', 'active', 'monthly', null],
   ['Dojo Dragão Branco', 'dojo-dragao-branco', 'Judô', 'essencial', 'trialing', 'monthly', new Date(Date.now() + 5 * 864e5).toISOString()],

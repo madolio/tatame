@@ -93,8 +93,8 @@ ok((await entry(BIA, 'bia@x.test')).status === 201, 'aluno trancado (adulto) rec
   raw.prepare('UPDATE students SET birth_date = ? WHERE id = ?').run(yearsAgo(16), CAIO);
   ok((await call('POST', `/api/admin/invites/${c.invite.id}/reissue`, { cookie: admin, body: {} })).status === 409, 'data de nascimento corrigida para menor: reemissão da conta própria recusada');
   const r = await accept(c.token);
-  ok(r.status === 200 && r.body.session === false && r.body.motivo === 'politica_etaria_pendente', 'o link já emitido cria a conta, mas a sessão não abre (a idade é conferida de novo)');
-  ok((await view(CAIO)).body.accounts[0].motivo === 'politica_etaria_pendente', 'a situação mostra o motivo do bloqueio');
+  ok(r.status === 409, 'o aceite confere a idade antes de criar conta ou gravar o vínculo');
+  ok((await view(CAIO)).body.accounts.length === 0 && raw.prepare('SELECT used_at FROM access_invites WHERE id = ?').get(c.invite.id).used_at === null, 'o bloqueio não cria conta nem consome o link');
   raw.prepare('UPDATE students SET birth_date = ? WHERE id = ?').run(yearsAgo(35), CAIO); }
 
 console.log('-- responsável --');

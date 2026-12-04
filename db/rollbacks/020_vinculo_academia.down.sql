@@ -1,0 +1,4 @@
+DROP TRIGGER students_keep_link_academy;
+DROP TRIGGER portal_accounts_keep_link_academy;
+DROP TRIGGER portal_links_same_academy;
+DROP TABLE invite_acceptance_guard;

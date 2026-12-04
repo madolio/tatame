@@ -79,13 +79,15 @@ async function api(method, path, body) {
   } catch { throw new ApiError(0, 'Sem conexão com o servidor. Verifique sua internet.'); }
   const data = await r.json().catch(() => ({}));
   if (r.status === 401 && path !== '/api/login') { S.loaded = false; renderLogin('Sua sessão expirou. Entre novamente.'); throw new ApiError(401, data.error || 'Sessão expirada.'); }
+  if (data.code === 'FREE_STUDENT_LIMIT') window.showFreeUpgradeModal?.({ reason: data.error });
+  if (data.code === 'PLAN_UPGRADE_REQUIRED') showPaidFeature();
   if (!r.ok) throw new ApiError(r.status, data.error || 'Algo deu errado. Tente de novo.', data);
   return data;
 }
 async function busy(btn, fn, okMsg) {
   if (btn) btn.classList.add('loading');
   try { const r = await fn(); if (okMsg) toast(okMsg, 'success'); return r; }
-  catch (e) { if (e.status !== 401) toast(e.message || 'Erro inesperado.', 'error'); console.error(e); return undefined; }
+  catch (e) { if (e.status !== 401 && !['FREE_STUDENT_LIMIT', 'PLAN_UPGRADE_REQUIRED'].includes(e.data?.code)) { toast(e.message || 'Erro inesperado.', 'error'); console.error(e); } return undefined; }
   finally { if (btn) btn.classList.remove('loading'); }
 }
 
@@ -128,6 +130,7 @@ const canUndo = (staffId, createdAt) => isAdmin() || (staffId === S.me.id && Dat
 async function refresh() {
   const st = await api('GET', '/api/state');
   const acadInfo = st.academy || null;
+  if (S.academyInfo?.plan_code !== acadInfo?.plan_code) { detail = null; lessonsCache = null; S.ui.stuFilter = 'ativos'; }
   delete st.academy;
   Object.assign(S, st, { loaded: true, academyInfo: acadInfo });
   if (st.settings && st.settings.academy_name) S.academy = st.settings.academy_name;
@@ -148,6 +151,13 @@ const TABS_MAIN = [['painel', 'Painel', 'home', false], ['alunos', 'Alunos', 'us
 // Gestão (só no desktop; no celular entram pelo "Mais"). Financeiro e Inteligência são exclusivos do administrador (data-admin: o shell é desenhado antes de o perfil ser conhecido).
 const TABS_MGMT = [['diario-prof', 'Diário e radar', 'edit', true], ['estoque', 'Estoque', 'box', true], ['graduacao', 'Graduação', 'medal', true], ['comunicacao', 'Comunicação', 'send', true], ['financeiro', 'Financeiro', 'money', true, true], ['inteligencia', 'Inteligência', 'list', true, true], ['convites', 'Convites', 'users', true, true], ['assinatura', 'Assinatura', 'card', true, true], ['personalizacao', 'Personalização', 'gear', true], ['ajustes', 'Ajustes', 'gear', true]];
 const MORE_ROUTES = ['diario-prof', 'tecnicas', 'estoque', 'produto', 'graduacao', 'grad-sistema', 'comunicacao', 'comunicado', 'financeiro', 'inteligencia', 'convites', 'assinatura', 'personalizacao', 'ajustes'];
+const onFreePlan = () => S.academyInfo?.plan_code === 'free';
+const freeRoutes = new Set(['painel', 'alunos', 'aluno', 'aulas', 'assinatura', 'conta']);
+const showPaidFeature = feature => window.showFreeUpgradeModal?.({
+  title: 'Recurso de plano pago',
+  reason: 'Este recurso está disponível nos planos pagos.',
+  feature
+});
 const route = () => (location.hash.replace('#', '') || 'painel').split('/');
 // Alunos tem subabas (CRM, decisão D2 em docs/crm.md), cada uma com o próprio endereço: #alunos, #interessados e #acompanhamento.
 // A barra inferior do celular tem 6 itens (Painel, Alunos, Check-in, Agenda, Diário e Mais); o resto entra pelo "Mais".
@@ -181,6 +191,7 @@ function renderSide(r) {
     a.classList.toggle('on', on);
     if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
     if (a.dataset.admin) a.hidden = !isAdmin();
+    if (t === 'aulas') a.querySelector('span').textContent = onFreePlan() ? 'Chamadas' : 'Agenda';
   });
   const mb = $('.nav button.nav-more');
   if (mb) mb.classList.toggle('on', MORE_ROUTES.includes(r));
@@ -192,9 +203,12 @@ function renderSide(r) {
   const ma = $('.mob-acad'); if (ma) ma.textContent = acad;
   $('.side-date').textContent = `${WDS[pd(S.today).getDay()]} · ${pd(S.today).getDate()} ${MONTHS[pd(S.today).getMonth()]}`;
   const adm = S.me.role === 'admin';
-  const roleTag = `<span class="role-pill${adm ? ' admin' : ''}">${adm ? 'Admin' : 'Professor'}</span>`;
+  const roleTag = `<span class="role-pill${adm ? ' admin' : ''}">${adm ? 'Gestor' : 'Professor'}</span>`;
   $('.side-me').innerHTML = `<span class="avatar${adm ? ' brand' : ''}">${esc(initials(S.me.name))}</span><span class="grow"><b class="ellipsis">${esc(S.me.name)}</b><small>${roleTag}</small></span>`;
-  const mm = $('.mob-me'); if (mm) mm.innerHTML = `<span class="avatar${adm ? ' brand' : ''}">${esc(initials(S.me.name))}</span>${roleTag}`;
+  const mm = $('.mob-me');
+  if (mm) mm.href = '#conta';
+  $('.side-me').href = onFreePlan() ? '#conta' : '#ajustes';
+  if (mm) mm.innerHTML = `<span class="avatar${adm ? ' brand' : ''}">${esc(initials(S.me.name))}</span>${roleTag}`;
 }
 function openMoreMenu() {
   const r = route()[0];
@@ -208,15 +222,21 @@ function openMoreMenu() {
     ${isAdmin() ? item('#financeiro', 'money', 'Financeiro', 'Planos, mensalidades, pagamentos, inadimplência e caixa', r === 'financeiro') : ''}
     ${isAdmin() ? item('#inteligencia', 'list', 'Dashboard gerencial', 'Indicadores executivos, retenção e relatórios', r === 'inteligencia') : ''}
     ${isAdmin() ? item('#convites', 'users', 'Gestão de convites', 'Convites de entrada e recuperação de senha (72h)', r === 'convites') : ''}
-    ${isAdmin() ? item('#assinatura', 'card', 'Plano e Assinatura', 'Teste grátis, planos Tatame e status da assinatura', r === 'assinatura') : ''}
+    ${isAdmin() ? item('#assinatura', 'card', 'Plano e Assinatura', 'Planos Tatame e status da assinatura', r === 'assinatura') : ''}
     ${item('#personalizacao', 'gear', 'Personalização', 'Logo da academia, ícone, cor e visibilidade do Portal', r === 'personalizacao')}
     ${item('#ajustes', 'gear', 'Ajustes', 'Critérios, equipe, conta e exportação', r === 'ajustes')}
-    <button type="button" class="more-item danger" data-act="logout"><span class="more-ic">${I('logout', 19)}</span><span class="grow"><b>Sair</b><small>Encerrar sessão neste aparelho</small></span></button>
+    ${item('#conta', 'gear', 'Minha conta', 'Senha e sessões da equipe', r === 'conta')}
+    <button type="button" class="more-item danger" data-act="logout"><span class="more-ic">${I('logout', 19)}</span><span class="grow"><b>Trocar conta</b><small>Encerrar sessão da equipe neste aparelho</small></span></button>
   </div>`);
 }
 function render() {
   if (!S.loaded) return;
   const [r, id] = route();
+  if (onFreePlan() && !freeRoutes.has(r)) {
+    history.replaceState(null, '', '#painel');
+    showPaidFeature([...TABS_MAIN, ...TABS_MGMT].find(([key]) => key === r)?.[1]);
+    return render();
+  }
   renderSide(r);
   const v = (VIEWS[r] || VIEWS.painel)(id);
   const main = $('#main');
@@ -295,6 +315,8 @@ const slotRow = (c, primary = false) => `<div class="item slot ${c.lesson ? 'don
   ${c.lesson ? `<button class="btn ghost sm" data-act="lesson-open" data-id="${c.lesson.id}">${I('check', 14)} ${c.lesson.n} presentes</button>` : `<button class="btn ${primary ? '' : 'ghost '}sm" data-act="lesson-new" data-class="${c.id}" data-date="${S.today}">Fazer chamada</button>`}</div>`;
 
 VIEWS.painel = () => {
+  if (onFreePlan()) return { html: `<div class="top"><div><h1>Plano Gratuito</h1><div class="sub">${S.students.filter(s => s.status === 'ativo').length} de ${window.TATAME_BRAND.freePlanMaxStudents} alunos ativos</div></div></div>
+        <div class="row"><a class="btn" href="#aulas">Fazer chamada</a><a class="btn ghost" href="#alunos">Gerenciar alunos</a></div>` };
   const D = S.dashboard, K = D.kpis;
   const base = K.attendance_last_week_same_period;
   const dWeek = base ? Math.round((K.attendance_this_week - base) / base * 100) : null;
@@ -378,8 +400,8 @@ function stuTableRow(s) {
     <span class="t-belt">${rank(s)}<span class="small">${cap(s.belt)}${s.degrees ? ` · ${s.degrees}º` : ''}</span></span>
     <span class="t-freq"><span class="num">${n1(m.weekly_avg)}</span><span class="muted xs">/sem</span></span>
     <span class="t-last xs" ${m.at_risk ? 'style="color:var(--warn)"' : ''}>${m.last_attendance ? ago(m.last_attendance) : 'ainda não treinou'}</span>
-    <span class="t-next">${!m.next ? '<span class="muted xs">graduação máxima</span>' : m.ready ? `<span class="tag good">${I('check', 12)} ${nextLabel(m.next)}</span>`
-      : `<span class="num small">${m.progress}%</span><span class="muted xs t-next-l">para ${nextLabel(m.next)}</span>`}</span></a>`;
+    ${onFreePlan() ? '' : `<span class="t-next">${!m.next ? '<span class="muted xs">graduação máxima</span>' : m.ready ? `<span class="tag good">${I('check', 12)} ${nextLabel(m.next)}</span>`
+      : `<span class="num small">${m.progress}%</span><span class="muted xs t-next-l">para ${nextLabel(m.next)}</span>`}</span>`}</a>`;
 }
 VIEWS.alunos = () => {
   const f = S.ui.stuFilter, q = S.ui.q.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
@@ -394,17 +416,17 @@ VIEWS.alunos = () => {
   });
   if (f === 'risco') list.sort((a, b) => b.metrics.days_absent - a.metrics.days_absent);
   if (f === 'aptos') list.sort((a, b) => BELTS.indexOf(b.belt) - BELTS.indexOf(a.belt));
-  const counts = { todos: S.students.length, ativos: S.students.filter(s => s.status === 'ativo').length, aptos: S.dashboard.ready_list.length, risco: S.dashboard.risk_list.length, inativos: S.students.filter(s => s.status !== 'ativo').length };
+  const counts = { todos: S.students.length, ativos: S.students.filter(s => s.status === 'ativo').length, aptos: S.dashboard.ready_list?.length || 0, risco: S.dashboard.risk_list?.length || 0, inativos: S.students.filter(s => s.status !== 'ativo').length };
   return {
     html: `<div class="top"><div><h1>Alunos</h1><div class="sub">${counts.ativos} ativos · ${counts.todos} cadastrados</div></div>
-      <div class="row">${isAdmin() ? `<a class="icon-btn" href="/api/export/alunos.csv" download aria-label="Exportar planilha" title="Exportar CSV">${I('download', 18)}</a>` : ''}<button class="btn ghost sm" data-act="student-new">${I('plus', 15)} Novo aluno</button></div></div>
+      <div class="row">${isAdmin() ? `<a class="icon-btn" href="/api/export/alunos.csv" download data-paid-feature="Exportação CSV" aria-label="Exportar planilha" title="Exportar CSV">${I('download', 18)}</a>` : ''}<button class="btn ghost sm" data-act="student-new">${I('plus', 15)} Novo aluno</button></div></div>
     ${alunosTabs('alunos')}<div class="tab-body">
     <div class="toolbar">
-      <div class="chips">${[['ativos', 'Ativos'], ['aptos', 'Aptos a graduar'], ['risco', 'Sem treinar 14+ dias'], ['inativos', 'Trancados/inativos'], ['todos', 'Todos']].map(([k, l]) => `<button class="chip ${f === k ? 'on' : ''}" data-act="stu-filter" data-id="${k}">${l} <span class="muted">${counts[k]}</span></button>`).join('')}</div>
+      <div class="chips">${[['ativos', 'Ativos'], ['aptos', 'Aptos a graduar'], ['risco', 'Sem treinar 14+ dias'], ['inativos', 'Trancados/inativos'], ['todos', 'Todos']].filter(([k]) => !onFreePlan() || !['aptos', 'risco'].includes(k)).map(([k, l]) => `<button class="chip ${f === k ? 'on' : ''}" data-act="stu-filter" data-id="${k}">${l} <span class="muted">${counts[k]}</span></button>`).join('')}</div>
       <div class="toolbar-r"><label class="search">${I('search', 15)}<input class="input" id="stu-q" placeholder="Buscar por nome ou apelido" value="${esc(S.ui.q)}" aria-label="Buscar aluno"></label>
         <select class="input" id="stu-belt" aria-label="Filtrar por faixa"><option value="">Todas as faixas</option>${BELTS.map(b => `<option value="${b}" ${S.ui.stuBelt === b ? 'selected' : ''}>${cap(b)}</option>`).join('')}</select></div>
     </div>
-    <div class="thead"><span>Aluno</span><span>Faixa</span><span>Frequência</span><span>Última aula</span><span>Próxima graduação</span></div>
+    <div class="thead"><span>Aluno</span><span>Faixa</span><span>Frequência</span><span>Última aula</span>${onFreePlan() ? '' : '<span>Próxima graduação</span>'}</div>
     <div class="list" id="stu-list">${list.map(stuTableRow).join('') || `<div class="empty"><b>${S.students.length ? 'Nenhum aluno nesse filtro' : 'Nenhum aluno cadastrado'}</b>${S.students.length ? '' : 'Cadastre os alunos com faixa, graus e data da última graduação.'}</div>`}</div></div>`,
     after() {
       const qi = $('#stu-q');
@@ -422,8 +444,8 @@ VIEWS.aluno = id => {
     return { html: `<div class="skeleton" style="height:120px;margin-top:20px"></div><div class="skeleton"></div><div class="skeleton"></div>` };
   }
   const { student: s, promotions, skills, lessons, weekly, by_class, seen } = detail;
-  const m = s.metrics, tab = S.ui.detailTab;
-  const skillMap = Object.fromEntries(skills.map(x => [x.technique_id, x]));
+  const m = s.metrics, tab = onFreePlan() && !['dados', 'presencas'].includes(S.ui.detailTab) ? 'dados' : S.ui.detailTab;
+  const skillMap = Object.fromEntries((skills || []).map(x => [x.technique_id, x]));
   let body = '';
   if (tab === 'geral') {
     body = f360Section(s, detail);   // web/comando.js: Ficha 360° (só consome o que já existe)
@@ -463,7 +485,7 @@ VIEWS.aluno = id => {
           <div class="lvl" role="radiogroup" aria-label="Nível em ${esc(t.name)}">${[0, 1, 2, 3, 4, 5].map(l => `<button data-act="skill-set" data-l="${l}" data-tid="${t.id}" class="${l === lv ? 'on' : ''}" role="radio" aria-checked="${l === lv}" title="${S.labels.skills[l]}">${l}</button>`).join('')}</div></div>`;
       }).join('')}</div>`).join('') || '<div class="card empty">Nenhuma técnica neste filtro.</div>'}`;
   } else if (tab === 'presencas') {
-    const fav = Object.entries(by_class).sort((a, b) => b[1] - a[1]);
+    const fav = Object.entries(by_class || {}).sort((a, b) => b[1] - a[1]);
     body = `<div class="card"><div class="row between"><h3>Frequência semanal</h3><span class="muted xs">26 semanas</span></div><div id="ch-stu" style="margin-top:10px"></div></div>
       ${fav.length ? `<div class="card"><h3>Horários que mais frequenta</h3>${fav.slice(0, 4).map(([k, v]) => `<div class="macro"><span class="small">${esc(k)}</span><span class="small num">${v}</span><div class="bar thin"><i style="width:${pct(v, fav[0][1])}%"></i></div></div>`).join('')}</div>` : ''}
       <div class="section-title"><h2>Aulas</h2><span class="muted xs">${m.classes_total} no total</span></div>
@@ -490,18 +512,18 @@ VIEWS.aluno = id => {
   return {
     html: `<div class="top crumbs"><a class="back" href="#alunos">${I('left', 16)} Alunos</a>
       <div class="row" style="gap:6px">
-        <button class="btn ghost sm" data-act="cm-msg-stu" data-id="${s.id}">${I('send', 14)} Mensagem</button>
+        <button class="btn ghost sm" data-act="cm-msg-stu" data-paid-feature="Comunicação" data-id="${s.id}">${I('send', 14)} Mensagem</button>
         ${s.phone ? `<a class="btn ghost sm" href="https://wa.me/${esc(s.phone.replace(/\D/g, '').replace(/^(?!55)/, '55'))}" target="_blank" rel="noopener">${I('phone', 15)} WhatsApp</a>` : ''}
       </div></div>
     <div class="hero"><div class="hero-id"><div class="avatar">${esc(initials(s.name))}</div>
       <div class="grow"><h1>${esc(s.name)}</h1><div class="sub">${s.nickname ? `“${esc(s.nickname)}” · ` : ''}${m.age != null ? `${m.age} anos · ` : ''}${STATUS[s.status]}</div></div></div>
-      <div class="hero-belt">${rank(s, true)}<div><b>${beltName(cap(s.belt), s.degrees)}</b><div class="muted xs">há ${months(m.months_in_belt)} · desde ${ld(s.belt_since)}</div></div></div></div>
-    <div class="stats">
+      ${onFreePlan() ? '' : `<div class="hero-belt">${rank(s, true)}<div><b>${beltName(cap(s.belt), s.degrees)}</b><div class="muted xs">há ${months(m.months_in_belt)} · desde ${ld(s.belt_since)}</div></div></div>`}</div>
+    ${onFreePlan() ? '' : `<div class="stats">
       <div class="stat"><div class="stat-label">Experiência</div><div class="stat-value">${m.experience.label}</div><div class="delta">nível ${m.experience.level}/5 · ${months(m.training_months)} de treino</div></div>
       <div class="stat"><div class="stat-label">Aprendizado</div><div class="stat-value">${m.learning.pct}%<small>${m.learning.label}</small></div><div class="delta">${m.techniques_seen} técnicas vistas em aula</div></div>
       <div class="stat"><div class="stat-label">Frequência</div><div class="stat-value">${n1(m.weekly_avg)}<small>aulas/sem</small></div><div class="delta ${m.at_risk ? 'down' : ''}">${m.classes_last_30d} em 30 dias · última ${ago(m.last_attendance)}</div></div>
       <div class="stat"><div class="stat-label">No sistema</div><div class="stat-value">${m.classes_total}<small>aulas</small></div><div class="delta">${n1(m.mat_hours)} h de tatame${s.imported_classes_belt ? ` · +${s.imported_classes_belt} antes` : ''}</div></div>
-    </div>
+    </div>`}
     <div class="tabs" role="tablist">${[['geral', 'Visão 360°'], ['graduacao', 'Graduação'], ['evolucao', 'Evolução'], ['turmas', 'Turmas'], ['eventos', 'Eventos'], ['tecnicas', 'Técnicas'], ['presencas', 'Presenças'], ['acompanhamento', 'Acompanhamento'], ['mensagens', 'Mensagens'], ['materiais', 'Materiais'], ...(isAdmin() ? [['financeiro', 'Financeiro']] : []), ['dados', 'Dados'], ['portal', 'Portal']].map(([k, l]) => `<button data-act="detail-tab" data-id="${k}" class="${tab === k ? 'on' : ''}" role="tab" aria-selected="${tab === k}">${l}</button>`).join('')}</div>
     <div class="tab-body">${body}</div>`,
     after() {
@@ -513,7 +535,7 @@ VIEWS.aluno = id => {
 
 // V12: histórico que impede a exclusão definitiva (a API é quem decide; aqui é só para mostrar o botão certo). Mesmas quatro
 // fontes que o servidor confere: presenças, graduações, avaliações atuais (skills) e registros de avaliação (skill_history).
-const historyOf = d => ({ presencas: d.student.metrics.classes_total, graduacoes: d.promotions.length, avaliacoes: d.skills.length, registros: d.history.length });
+const historyOf = d => d.history_counts || ({ presencas: d.student.metrics.classes_total, graduacoes: d.promotions.length, avaliacoes: d.skills.length, registros: d.history.length });
 const hasHistory = h => !!(h && (h.presencas || h.graduacoes || h.avaliacoes || h.registros));
 const plural = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
 // Ações de fim de cadastro (só admin): sem histórico, Excluir; com histórico, Inativar (ou o aviso de que já está inativo).
@@ -549,7 +571,7 @@ function studentForm(s, hist) {
     <label class="field"><span>Situação</span><select class="input" name="status">${Object.entries(STATUS).map(([k, l]) => `<option value="${k}" ${(s.status || 'ativo') === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
     <label class="field"><span>Sexo</span><select class="input" name="sex"><option value="">–</option>${[['m', 'Masculino'], ['f', 'Feminino'], ['x', 'Outro / não informar']].map(([k, l]) => `<option value="${k}" ${s.sex === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
     <label class="field full"><span>Objetivos</span><input class="input" name="goals" maxlength="500" value="${esc(s.goals || '')}" placeholder="Ex.: competir, defesa pessoal, condicionamento"></label>
-    <label class="field full"><span>Observações do professor</span><textarea class="input" name="notes" maxlength="2000">${esc(s.notes || '')}</textarea></label>
+    ${onFreePlan() ? '' : `<label class="field full"><span>Observações do professor</span><textarea class="input" name="notes" maxlength="2000">${esc(s.notes || '')}</textarea></label>`}
     <div class="err full" id="stu-err"></div>
     ${endActions}
     <button class="btn ${twoButtons ? '' : 'full'}" type="submit">${n ? 'Cadastrar aluno' : 'Salvar dados'}</button>
@@ -602,7 +624,7 @@ function openPromote(kind) {
 // =====================================================================
 let lessonsCache = null;
 VIEWS.aulas = () => {
-  const tab = S.ui.aulasTab;
+  const tab = onFreePlan() ? 'chamadas' : S.ui.aulasTab;
   if (tab === 'chamadas' && !lessonsCache) {
     api('GET', '/api/lessons').then(r => { lessonsCache = r; if (route()[0] === 'aulas') render(); }).catch(e => toast(e.message, 'error'));
   }
@@ -617,9 +639,9 @@ VIEWS.aulas = () => {
       <div class="section-title"><h2>Últimas aulas</h2><span class="muted xs">60 dias</span></div>
       ${!lessonsCache ? '<div class="skeleton"></div>' : lessonsCache.length ? `<div class="agenda">${days.map(([d, arr]) => `<div class="agenda-day"><div class="agenda-date"><b>${pd(d).getDate()}</b><span>${WDS[pd(d).getDay()]}</span><span>${MONTHS[pd(d).getMonth()]}</span></div>
         <div class="list">${arr.map(l => `<button class="item lrow" data-act="lesson-open" data-id="${l.id}"><span class="slot-time"><b>${l.start_time}</b></span>
-          <div class="grow"><b class="ellipsis" style="display:block">${esc(l.class_name || 'Aula avulsa')}${l.title ? `<span class="muted"> · ${esc(l.title)}</span>` : ''}</b><div class="muted xs">${l.technique_ids.length} técnica${l.technique_ids.length === 1 ? '' : 's'}${l.instructor_name ? ` · ${esc(l.instructor_name)}` : ''}</div></div>
+          <div class="grow"><b class="ellipsis" style="display:block">${esc(l.class_name || 'Aula avulsa')}${l.title ? `<span class="muted"> · ${esc(l.title)}</span>` : ''}</b><div class="muted xs">${onFreePlan() ? esc(l.instructor_name || '') : `${l.technique_ids.length} técnica${l.technique_ids.length === 1 ? '' : 's'}${l.instructor_name ? ` · ${esc(l.instructor_name)}` : ''}`}</div></div>
           <span class="l-count"><b class="num">${l.attendees}</b><span class="muted xs">${!l.attendees && l.roll_called === 0 ? 'sem chamada' : `aluno${l.attendees === 1 ? '' : 's'}`}</span></span></button>`).join('')}</div></div>`).join('')}</div>`
-        : '<div class="card empty"><b>Nenhuma aula registrada</b>Faça a chamada de cada aula: quem veio e quais técnicas foram passadas. Isso alimenta frequência, graduação e aprendizado.</div>'}`;
+        : '<div class="card empty"><b>Nenhuma aula registrada</b>Faça a chamada para registrar quem treinou.</div>'}`;
   } else {
     // Grade semanal: uma coluna por dia no desktop; no mobile, só os dias com aula, empilhados.
     // Só a aula de hoje em andamento (ou a próxima) ganha destaque, pelo relógio da academia.
@@ -638,7 +660,7 @@ VIEWS.aulas = () => {
       : '<div class="card empty"><b>Nenhum horário cadastrado</b>Cadastre a grade da academia (dia, horário, nível). A chamada já vem preenchida com a turma certa.</div>');
   }
   return {
-    html: `<div class="top"><div><h1>Agenda</h1><div class="sub">Aulas da semana, chamada e horários</div></div>
+    html: `<div class="top"><div><h1>${onFreePlan() ? 'Chamadas' : 'Agenda'}</h1>${onFreePlan() ? '' : '<div class="sub">Aulas da semana, chamada e horários</div>'}</div>
       ${tab === 'agenda' ? `<button class="btn sm" data-act="ag-new">${I('plus', 15)} Nova aula</button>` : tab === 'chamadas' ? `<button class="btn ghost sm" data-act="lesson-new" data-date="${S.today}">${I('plus', 15)} Nova chamada</button>` : `<button class="btn ghost sm" data-act="class-edit">${I('plus', 15)} Novo horário</button>`}</div>
     <div class="tabs" role="tablist"><button data-act="aulas-tab" data-id="agenda" class="${tab === 'agenda' ? 'on' : ''}" role="tab" aria-selected="${tab === 'agenda'}">Agenda</button><button data-act="aulas-tab" data-id="chamadas" class="${tab === 'chamadas' ? 'on' : ''}" role="tab" aria-selected="${tab === 'chamadas'}">Chamadas</button><button data-act="aulas-tab" data-id="horarios" class="${tab === 'horarios' ? 'on' : ''}" role="tab" aria-selected="${tab === 'horarios'}">Horários <span class="muted num">${S.classes.length}</span></button></div>
     <div class="tab-body">${body}</div>`
@@ -686,21 +708,21 @@ function renderLesson() {
     <input class="input" id="ls-q" placeholder="Buscar aluno" value="${esc(L.q)}" style="margin-bottom:8px">
     <div class="list" id="att-list">${pool.map(s => `<button class="att ${L.student_ids.has(s.id) ? 'on' : ''}" data-act="att-toggle" data-id="${s.id}" aria-pressed="${L.student_ids.has(s.id)}">
       <span class="box">${I('check', 15)}</span><div class="grow"><b class="small">${esc(s.name)}</b><div class="row" style="gap:6px;margin-top:3px;flex-wrap:wrap">${belt(s.belt, s.degrees)}${enrolledSet.has(s.id) ? '<span class="tag accent">Matriculado</span>' : ''}<span class="muted xs">${n1(s.metrics.weekly_avg)}/sem</span></div></div></button>`).join('') || '<div class="empty">Nenhum aluno ativo encontrado. Cadastre alunos primeiro.</div>'}</div>
-    <div class="section-title"><h2>Técnicas passadas</h2><span class="tag">${L.technique_ids.size}</span></div>
+    ${onFreePlan() ? '<button class="btn ghost" data-paid-feature="Técnicas da aula">Técnicas · Plano pago</button>' : `<div class="section-title"><h2>Técnicas passadas</h2><span class="tag">${L.technique_ids.size}</span></div>
     ${L.technique_ids.size ? `<div class="chips" style="flex-wrap:wrap;margin-bottom:10px">${[...L.technique_ids].map(id => techById(id)).filter(Boolean).map(t => `<button class="chip on" data-act="tech-toggle" data-id="${t.id}">${esc(t.name)} ${I('x', 12)}</button>`).join('')}</div>` : ''}
     <input class="input" id="ls-tq" placeholder="Buscar técnica ou categoria" value="${esc(L.tq)}" style="margin-bottom:8px">
     <div class="list" style="max-height:320px;overflow:auto">${techs.map(t => `<button class="att ${L.technique_ids.has(t.id) ? 'on' : ''}" data-act="tech-toggle" data-id="${t.id}"><span class="box">${I('check', 15)}</span><div class="grow"><b class="small">${esc(t.name)}</b><div class="muted xs">${t.category} · ${cap(t.min_belt)}</div></div></button>`).join('')}</div>
     <label class="field" style="margin-top:12px"><span>Observações</span><textarea class="input" id="ls-notes" maxlength="2000" placeholder="Como foi a aula, quem precisa de atenção">${esc(L.notes || '')}</textarea></label>
-    <p class="muted xs">Ao salvar, os alunos presentes passam a ter as técnicas da aula como “vistas em aula” (nível 1), sem rebaixar quem já tem nível maior.</p>
+    <p class="muted xs">Ao salvar, os alunos presentes passam a ter as técnicas da aula como “vistas em aula” (nível 1), sem rebaixar quem já tem nível maior.</p>`}
     <div class="sticky-bar">${!L.id || canUndo(L.created_by, L.created_at) ? `<button class="btn block" data-act="lesson-save">${I('check', 16)} Salvar chamada (${L.student_ids.size})</button>` : '<p class="muted small" style="margin:0;text-align:center">Só o administrador altera chamadas de outra pessoa ou com 7 dias ou mais.</p>'}</div>
   </div></div>`;
   $('#lesson-screen').scrollTop = scroll;
   const bind = (sel, key) => { const el = $(sel); el.oninput = el.onchange = () => { L[key] = el.value; }; };
   $('#ls-roll').onchange = e => { L.roll_called = e.target.checked ? 1 : 0; };
-  bind('#ls-date', 'date'); bind('#ls-mod', 'modality'); bind('#ls-start', 'start_time'); bind('#ls-end', 'end_time'); bind('#ls-title', 'title'); bind('#ls-notes', 'notes');
+  bind('#ls-date', 'date'); bind('#ls-mod', 'modality'); bind('#ls-start', 'start_time'); bind('#ls-end', 'end_time'); bind('#ls-title', 'title'); if (!onFreePlan()) bind('#ls-notes', 'notes');
   $('#ls-class').onchange = e => { L.class_id = e.target.value || null; const c = clsById(L.class_id); if (c) { L.start_time = c.start_time; L.end_time = c.end_time; L.modality = c.modality; } renderLesson(); };
   const live = (sel, key) => { const el = $(sel); el.oninput = () => { L[key] = el.value; const pos = el.selectionStart; renderLesson(); const n = $(sel); n.focus(); n.setSelectionRange(pos, pos); }; };
-  live('#ls-q', 'q'); live('#ls-tq', 'tq');
+  live('#ls-q', 'q'); if (!onFreePlan()) live('#ls-tq', 'tq');
 }
 
 async function saveLesson(btn) {
@@ -708,7 +730,7 @@ async function saveLesson(btn) {
   if (!L.date) return toast('Informe a data.', 'error');
   if (!L.start_time || !L.end_time || L.end_time <= L.start_time) return toast('Confira o horário de início e fim.', 'error');
   if (!L.student_ids.size && L.roll_called !== 1 && !(await confirmBox('Salvar sem chamada?', 'Nenhum aluno foi marcado como presente, então a aula fica sem chamada e não entra na média de presença. Se a chamada foi feita e ninguém veio, marque "Chamada feita: ninguém compareceu".', 'Salvar', false))) return;
-  const b = { class_id: L.class_id, date: L.date, start_time: L.start_time, end_time: L.end_time, modality: L.modality, title: L.title, notes: L.notes, roll_called: L.student_ids.size ? true : L.roll_called == null ? null : L.roll_called === 1, student_ids: [...L.student_ids], technique_ids: [...L.technique_ids] };
+  const b = { class_id: L.class_id, date: L.date, start_time: L.start_time, end_time: L.end_time, modality: L.modality, title: L.title, ...(onFreePlan() ? {} : { notes: L.notes, technique_ids: [...L.technique_ids] }), roll_called: L.student_ids.size ? true : L.roll_called == null ? null : L.roll_called === 1, student_ids: [...L.student_ids] };
   const r = await busy(btn, () => L.id ? api('PUT', '/api/lessons/' + L.id, b) : api('POST', '/api/lessons', b), 'Chamada salva.');
   if (!r) return;
   $('#overlay').innerHTML = ''; S.ui.lesson = null; lessonsCache = null; detail = null;
@@ -850,6 +872,33 @@ function openTech(id) {
 // =====================================================================
 // AJUSTES
 // =====================================================================
+async function endStaffSession(all) {
+  if (all && !(await confirmBox('Sair de todos os aparelhos?', 'As sessões desta conta de equipe serão encerradas.', 'Sair'))) return;
+  try {
+    await api('POST', all ? '/api/logout-all' : '/api/logout');
+  } catch (e) {
+    if (e.status !== 401) { toast(e.message, 'error'); return; }
+  }
+  history.replaceState(null, '', location.pathname + '#entrar');
+  location.reload();
+}
+
+VIEWS.conta = () => ({
+  html: `<div class="top"><div><h1>Minha conta</h1><div class="sub">Sessão da equipe</div></div></div>
+    <form id="free-password" class="card form-grid">
+      <label class="field"><span>Senha atual</span><input class="input" type="password" name="current" autocomplete="current-password" required></label>
+      <label class="field"><span>Nova senha</span><input class="input" type="password" name="password" autocomplete="new-password" minlength="10" required></label>
+      <button class="btn full">Trocar senha</button>
+    </form><div class="stack"><a class="btn ghost" href="/aluno/">Abrir Portal do Aluno</a><button class="btn ghost" data-act="logout">Trocar conta</button><button class="btn ghost" data-act="logout-all">Sair de todos os aparelhos</button></div>`,
+  after() {
+    $('#free-password').onsubmit = async e => {
+      e.preventDefault();
+      const form = e.currentTarget;
+      if (await busy(form.querySelector('button'), () => api('PUT', '/api/me/password', formObj(form)), 'Senha alterada.')) form.reset();
+    };
+  }
+});
+
 VIEWS.ajustes = () => {
   const adm = isAdmin();
   return {
@@ -1205,6 +1254,7 @@ async function inactivateStudent(id) {
 
 const ACT = {
   'close-sheet': () => closeSheet(),
+  'logout-all': () => endStaffSession(true),
   'more-menu': () => openMoreMenu(),
   reload: () => location.reload(),
   'filter-ready': () => { S.ui.stuFilter = 'aptos'; },
@@ -1281,6 +1331,19 @@ const ACT = {
   }
 };
 document.addEventListener('click', e => {
+  if (onFreePlan()) {
+    const link = e.target.closest('a[href^="#"]');
+    const targetRoute = link?.getAttribute('href').slice(1).split('/')[0];
+    const paid = e.target.closest('[data-paid-feature], [data-act="detail-tab"], [data-act="aulas-tab"], [data-act="alunos-tab"]');
+    const { act, id, paidFeature } = paid?.dataset || {};
+    const blockedTab = (act === 'detail-tab' && !['dados', 'presencas'].includes(id))
+      || (act === 'aulas-tab' && id !== 'chamadas') || (act === 'alunos-tab' && id !== 'alunos');
+    if ((targetRoute && !freeRoutes.has(targetRoute)) || blockedTab || paidFeature) {
+      e.preventDefault();
+      showPaidFeature(paidFeature || (blockedTab ? paid.textContent.trim() : link.textContent.trim()));
+      return;
+    }
+  }
   const el = e.target.closest('[data-act]');
   if (!el || el.disabled) return;
   const fn = ACT[el.dataset.act];
@@ -1290,6 +1353,7 @@ document.addEventListener('click', e => {
 });
 window.addEventListener('hashchange', () => {
   closeSheet();
+  if (onFreePlan() && !freeRoutes.has(route()[0])) return render();
   crmOnNav();   // CRM-05: tarefas voltam do servidor ao trocar de tela (web/crm.js)
   stkOnNav();   // EST-01: produto e materiais voltam do servidor (web/estoque.js)
   grdOnNav();   // GRD-01: a evolução do aluno volta do servidor (web/graduacao.js)
@@ -1301,7 +1365,7 @@ window.addEventListener('hashchange', () => {
   if (typeof subOnNav === 'function') subOnNav();   // Plano e Assinatura SaaS (web/assinatura.js)
   const [r, id] = route();
   // nextTab: quem abriu a ficha pediu uma aba (ex.: a inadimplência abre direto em Financeiro); senão, Graduação.
-  if (r === 'aluno' && (!detail || detail.student.id !== id)) { S.ui.detailTab = S.ui.nextTab || 'geral'; S.ui.nextTab = null; detail = null; }
+  if (r === 'aluno' && (!detail || detail.student.id !== id)) { S.ui.detailTab = S.ui.nextTab || (onFreePlan() ? 'dados' : 'geral'); S.ui.nextTab = null; detail = null; }
   S.ui.nextTab = null;
   if (r === 'aulas') lessonsCache = null;
   if (r === 'diario') { jList = null; jEdit = null; }
@@ -1312,6 +1376,7 @@ window.addEventListener('hashchange', () => {
 // Início
 // =====================================================================
 async function start() {
+  if (['#entrar', '#criar-academia'].includes(location.hash)) history.replaceState(null, '', '#painel');
   renderShell();
   $('#main').innerHTML = '<div class="skeleton" style="height:60px"></div><div class="skeleton" style="height:150px"></div><div class="skeleton"></div>';
   try { await refresh(); render(); }
