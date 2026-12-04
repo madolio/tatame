@@ -4326,8 +4326,12 @@ async function finRoute({ db, me, path, method, url, body, admin }) {
         throw e;
       }
     }
-    if (res[0].meta?.changes !== 1) throw new HttpError(409, 'O saldo da cobrança mudou (outro pagamento, ajuste ou cancelamento). Recarregue e confira.');
-    return json({ payment: finPayOut(await first(db, `${FIN_PAY_SEL} WHERE y.id = ?`, id)), charge: finChargeOut(await charge(c.id), today) }, 201);
+    // D1 já pode ter confirmado o batch mesmo quando o adapter não devolve
+    // meta.changes. Antes de dizer que falhou, confira o ID gerado: evita
+    // mostrar erro ao operador depois de uma baixa que realmente foi gravada.
+    const saved = await first(db, `${FIN_PAY_SEL} WHERE y.id = ?`, id);
+    if (!saved) throw new HttpError(409, 'O saldo da cobrança mudou (outro pagamento, ajuste ou cancelamento). Recarregue e confira.');
+    return json({ payment: finPayOut(saved), charge: finChargeOut(await charge(c.id), today) }, 201);
   }
   if (path === '/api/fin/payments' && method === 'GET') {
     const [from, to] = range(addDays(today, -30), today);

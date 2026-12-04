@@ -78,6 +78,20 @@ await step('produção: a baixa manual autorizada da equipe continua funcionando
   const rec = await w.call(w.A.ck, 'GET', `/api/portal/students/${w.A.sid}/finance/receipts/${p.j.payment.id}`);
   assert.equal(rec.status, 200); assert.equal(rec.j.receipt.simulated, false);
 });
+await step('baixa manual: se D1 não devolver meta.changes, a API confere o pagamento persistido e não retorna falso 409', async () => {
+  const w = await mundo(PROD); const c = await w.cobranca(w.A.sid), batch = w.DB.batch.bind(w.DB);
+  w.DB.batch = async stmts => {
+    const out = await batch(stmts);
+    if (/INSERT INTO fin_payments/i.test(stmts[0]?.sql || '')) {
+      out[0].meta = { ...out[0].meta };
+      delete out[0].meta.changes; // simula adaptador D1 que confirma o batch sem metadado de linhas afetadas
+    }
+    return out;
+  };
+  const r = await w.call(w.adm, 'POST', '/api/fin/payments', { charge_id: c, amount_cents: 20000, method: 'pix', request_id: 'manual-no-changes-meta' });
+  assert.equal(r.status, 201, r.j?.error); assert.equal(r.j.payment.simulated, false);
+  assert.equal(w.pagamentos(c).length, 1); assert.equal(w.pago(c), 20000);
+});
 await step('interruptor mensalidades desligado bloqueia leitura e demo do Portal no backend, sem bloquear baixa manual', async () => {
   const w = await mundo(DEMO); const c = await w.cobranca(w.A.sid);
   assert.equal((await w.call(w.adm, 'PUT', '/api/fin/portal-settings', { enabled: false })).status, 200);
