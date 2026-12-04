@@ -1,6 +1,6 @@
-// Portal do Aluno e da Família: Mensalidades e recibos (SOMENTE LEITURA).
-// Mostra o que o Financeiro da academia já registrou, por aluno: plano, cobranças, situação, pagamentos e recibos.
-// Nada é calculado, criado ou simulado aqui; não há botão de pagar. Toda regra de acesso é do servidor
+// Portal do Aluno e da Família: Mensalidades e recibos. A cobrança e sua baixa permanecem sob controle da equipe.
+// Mostra o que o Financeiro da academia registrou; Pix manual não altera o saldo até a equipe lançar a baixa.
+// Simulação existe somente no ambiente Pages de demonstração, com flag explícita. Toda regra de acesso é do servidor
 // (/api/portal/students/:id/finance): aluno vê o que é dele, responsável vê cada filho separado, e a academia decide se exibe
 // (desligado por padrão: o servidor responde 501 e a tela simplesmente não aparece).
 // Arquivo fora da lista offline da PWA do portal (mesmo padrão de aluno/autoservico.js).
@@ -18,7 +18,7 @@
   const STATUS = { aberta: ['A vencer', ''], parcial: ['Parcial', 'warn'], vencida: ['Vencida', 'red'], paga: ['Paga', 'good'] };
   const multi = c => c.me.students.length > 1;
   const arg = () => decodeURIComponent((location.hash.replace(/^#\/?/, '').split('/')[1]) || '');
-  const ST = { ctx: null, data: null, receipt: null, pix: null, pixBusy: false };
+  const ST = { ctx: null, data: null, receipt: null, pix: null, pixBusy: false, pixError: '' };
 
   function pixQrSvg(code) {
     const s = String(code || 'TATAME'), n = 21;
@@ -36,7 +36,7 @@
       else { h ^= (r * 31 + c * 17 + s.charCodeAt((r * n + c) % s.length)); h = Math.imul(h, 16777619); on = ((h >>> 0) % 2) === 0; }
       if (on) cells.push(`<rect x="${c + 1}" y="${r + 1}" width="1" height="1" fill="#111"/>`);
     }
-    return `<svg viewBox="0 0 ${n + 2} ${n + 2}" width="156" height="156" role="img" aria-label="QR Code Pix" style="background:#fff;border-radius:10px;padding:6px;display:block">${cells.join('')}</svg>`;
+    return `<svg viewBox="0 0 ${n + 2} ${n + 2}" width="156" height="156" role="img" aria-label="QR ilustrativo da demonstração Pix" style="background:#fff;border-radius:10px;padding:6px;display:block">${cells.join('')}</svg>`;
   }
 
   function pixBox(ch) {
@@ -44,14 +44,18 @@
     const px = ST.pix;
     return `<div class="pf-pix-box" style="margin-top:12px;padding:14px;border-radius:12px;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.1)">
       <div style="display:flex;flex-wrap:wrap;gap:14px;align-items:center">
-        ${pixQrSvg(px.br_code)}
+        ${px.mode === 'sandbox' ? pixQrSvg(px.br_code) : ''}
         <div style="flex:1;min-width:200px">
-          <div style="font-weight:600;margin-bottom:4px">Pix · ${brl(px.amount_cents)} ${px.mode === 'sandbox' ? '<span class="pill warn" style="margin-left:6px">Sandbox</span>' : ''}</div>
-          <div class="ps-meta" style="margin-bottom:8px">Escaneie o QR Code ou copie o código Pix abaixo. A baixa é automática.</div>
+          <div style="font-weight:600;margin-bottom:4px">Pix · ${brl(px.amount_cents)} ${px.simulated ? '<span class="pill warn pf-sim-tag" style="margin-left:6px">Simulação</span>' : ''}</div>
+          <div class="ps-meta" style="margin-bottom:8px">${px.mode === 'sandbox'
+            ? '<b>Demonstração:</b> QR e código copia-e-cola são ilustrativos e não recebem dinheiro. Use apenas “Simular pagamento”.'
+            : px.mode === 'manual'
+              ? 'Pix manual da academia. Envie o comprovante à equipe; a cobrança permanece pendente até a baixa manual autorizada.'
+              : 'Use o código Pix copia-e-cola. A cobrança só será baixada após confirmação do provedor.'}</div>
           <textarea readonly rows="2" style="width:100%;font-size:11.5px;padding:8px;border-radius:8px;background:rgba(0,0,0,0.35);color:inherit;border:1px solid rgba(255,255,255,0.12);resize:none">${esc(px.br_code)}</textarea>
           <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px">
-            <button type="button" class="btn sm" data-pf-copy="${esc(px.br_code)}">Pix Copia e Cola</button>
-            ${px.mode === 'sandbox' ? `<button type="button" class="btn sm ghost" data-pf-sandbox="${esc(ch.id)}" ${ST.pixBusy ? 'disabled' : ''}>${ST.pixBusy ? 'Confirmando…' : 'Simular pagamento (Sandbox)'}</button>` : ''}
+            <button type="button" class="btn sm" data-pf-copy="${esc(px.br_code)}">${px.mode === 'sandbox' ? 'Copiar código ilustrativo' : 'Pix Copia e Cola'}</button>
+            ${px.simulated ? `<button type="button" class="btn sm ghost" data-pf-sandbox="${esc(ch.id)}" ${ST.pixBusy ? 'disabled' : ''}>${ST.pixBusy ? 'Simulando…' : 'Simular pagamento'}</button>` : ''}
           </div>
         </div>
       </div>
@@ -91,13 +95,13 @@
         <span class="pill ${tone}">${label}</span></div>
       <div class="pf-amt"><b class="pf-num">${brl(ch.total_cents)}</b>${extra ? `<span class="ps-meta">${esc(extra)}</span>` : ''}</div>
       ${ch.paid_cents > 0 && ch.status !== 'paga' ? `<div class="ps-meta">Pago ${brl(ch.paid_cents)} · falta ${brl(ch.open_cents)}</div>` : ''}
-      ${ch.status !== 'paga' && ch.open_cents > 0 ? `<div style="margin-top:10px"><button type="button" class="btn sm" data-pf-pix="${esc(ch.id)}">${ST.pix && ST.pix.charge_id === ch.id ? 'Ocultar Pix' : 'Pagar com Pix'}</button></div>${pixBox(ch)}` : ''}
+      ${ch.status !== 'paga' && ch.open_cents > 0 ? (ST.data?.pix?.available ? `<div style="margin-top:10px"><button type="button" class="btn sm" data-pf-pix="${esc(ch.id)}">${ST.pix && ST.pix.charge_id === ch.id ? 'Ocultar Pix' : `Pagar com Pix${ST.data.pix.simulated ? ' (simulação)' : ''}`}</button></div>${pixBox(ch)}` : `<div class="ps-meta pf-pix-off" style="margin-top:10px">Pix indisponível no momento.${ST.pixError ? ` ${esc(ST.pixError)}` : ''}</div>`) : ''}
     </article>`;
   }
   function paymentRow(p) {
     return `<a class="ps-card pf-pay" href="#/mensalidades/${esc(p.id)}" aria-label="Recibo número ${p.receipt_no}">
       <div class="ps-card-top"><div class="grow"><div class="ps-card-title">${esc(p.charge_description)}</div>
-        <div class="ps-meta">Pago em ${dbr(p.paid_at)} · ${esc(p.method_label)} · recibo nº ${p.receipt_no}</div></div>
+        <div class="ps-meta">Pago em ${dbr(p.paid_at)} · ${esc(p.method_label)} · recibo nº ${p.receipt_no}${p.simulated ? ' <span class="pill warn pf-sim-tag">Simulação</span>' : ''}</div></div>
         <b class="pf-num">${brl(p.amount_cents)}</b></div>
       <span class="pf-go">Ver recibo ›</span></a>`;
   }
@@ -122,11 +126,11 @@
     const r = ST.receipt.receipt;
     return `${back('mensalidades')}
       <article class="pf-receipt card" aria-label="Recibo">
-        <header><b>${esc(r.academy)}</b><span>Recibo nº ${r.number}</span></header>
+        <header><b>${esc(r.academy)}</b><span>Recibo nº ${r.number}${r.simulated ? ' · <b class="pf-sim-tag">SIMULAÇÃO</b>' : ''}</span></header>
         <p>Recebemos de <b>${esc(r.payer_name || r.student_name)}</b>${r.payer_role === 'responsavel' ? ' (responsável)' : ''} a quantia de <b class="pf-num">${brl(r.amount_cents)}</b>, referente a <b>${esc(r.charge.description)}${r.payer_role === 'responsavel' ? ` de ${esc(r.student_name)}` : ''}</b> (vencimento ${dbr(r.charge.due_date)}).</p>
         <dl class="pf-dl"><div><dt>Data do pagamento</dt><dd>${dbr(r.paid_at)}</dd></div><div><dt>Forma</dt><dd>${esc(r.method_label)}</dd></div>
           <div><dt>Situação da cobrança</dt><dd>${r.charge_open_cents === 0 ? 'Quitada' : `Em aberto: ${brl(r.charge_open_cents)}`}</dd></div></dl>
-        <footer class="hint">Pagamento registrado pela academia.</footer>
+        <footer class="hint">${r.simulated ? 'Pagamento SIMULADO em ambiente de demonstração: não houve transferência de dinheiro.' : 'Pagamento registrado pela academia.'}</footer>
       </article>
       <div class="ps-ag-bar pf-noprint"><button type="button" class="btn sm" data-pf="print">Imprimir ou salvar em PDF</button></div>`;
   }
@@ -178,7 +182,9 @@
           if (wrap) { location.hash = '#/mensalidades'; window.dispatchEvent(new HashChangeEvent('hashchange')); }
         }
       } catch (err) {
-        alert(err.message || 'Não foi possível gerar o Pix agora.');
+        ST.pixError = err.message || 'Não foi possível gerar o Pix agora.';
+        if (err.status === 503) ST.data.pix = { available: false, simulated: false };
+        P.refresh?.();
       } finally {
         pixBtn.disabled = false;
       }

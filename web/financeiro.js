@@ -175,7 +175,7 @@ function finDelHtml() {
 // ---------- pagamentos ----------
 const finPayRow = p => `<button class="item fin-row${p.reversed_at ? ' fin-rev' : ''}" data-act="fin-receipt" data-id="${p.id}">
   <span class="grow"><b class="ellipsis">${esc(p.student.name)}</b><span class="muted xs ellipsis" style="display:block">${finDate(p.paid_at)} · ${FIN_METHOD[p.method]} · ${esc(p.charge.description)}${p.late_days ? ` · pago com ${p.late_days} dia${p.late_days === 1 ? '' : 's'} de atraso` : ''}</span></span>
-  <span class="fin-amt"><b class="num">${brl(p.amount_cents)}</b>${p.reversed_at ? '<span class="tag fin-tag off">Estornado</span>' : `<span class="muted xs">recibo nº ${p.receipt_no}</span>`}</span></button>`;
+  <span class="fin-amt"><b class="num">${brl(p.amount_cents)}</b>${p.simulated ? '<span class="tag fin-tag warn">Simulação</span>' : ''}${p.reversed_at ? '<span class="tag fin-tag off">Estornado</span>' : `<span class="muted xs">recibo nº ${p.receipt_no}</span>`}</span></button>`;
 function finPaysHtml() {
   const f = FIN.pf;
   const tools = `<div class="toolbar fin-tools"><div class="chips">${[['validos', 'Válidos'], ['estornados', 'Estornados'], ['todos', 'Todos']].map(([k, l]) => `<button class="chip ${f.status === k ? 'on' : ''}" data-act="fin-pay-filter" data-id="${k}">${l}</button>`).join('')}</div>
