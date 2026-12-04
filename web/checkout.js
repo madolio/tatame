@@ -6,7 +6,7 @@ const CHECKOUT_CONFIG = {
   whatsapp: '5511982322989',
   currency: 'BRL',
   plans: [
-    { id: 'free', name: 'Plano Gratuito', description: 'Cadastro de alunos e chamada no tatame · até 40 alunos ativos.', priceMonthlyCents: 0, priceYearlyCents: 0, priceYearlyMonthlyCents: 0 },
+    { id: 'free', name: 'Plano Gratuito', description: 'Cadastro de até 40 alunos ativos e chamada avulsa, sem grade de horários.', priceMonthlyCents: 0, priceYearlyCents: 0, priceYearlyMonthlyCents: 0 },
     { id: 'essencial', name: 'Essencial', description: 'Agenda, chamada, check-in, graduações e Portal do Aluno.', priceMonthlyCents: 9900, priceYearlyCents: 94800, priceYearlyMonthlyCents: 7900 },
     { id: 'pro', name: 'Pro', description: 'Financeiro, CRM, eventos, automações e gestão de convites.', priceMonthlyCents: 17900, priceYearlyCents: 171600, priceYearlyMonthlyCents: 14300 },
     { id: 'master', name: 'Master', description: 'Alunos ilimitados, inteligência, estoque e exportações.', priceMonthlyCents: 29900, priceYearlyCents: 286800, priceYearlyMonthlyCents: 23900 },

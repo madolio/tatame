@@ -315,8 +315,8 @@ const slotRow = (c, primary = false) => `<div class="item slot ${c.lesson ? 'don
   ${c.lesson ? `<button class="btn ghost sm" data-act="lesson-open" data-id="${c.lesson.id}">${I('check', 14)} ${c.lesson.n} presentes</button>` : `<button class="btn ${primary ? '' : 'ghost '}sm" data-act="lesson-new" data-class="${c.id}" data-date="${S.today}">Fazer chamada</button>`}</div>`;
 
 VIEWS.painel = () => {
-  if (onFreePlan()) return { html: `<div class="top"><div><h1>Plano Gratuito</h1><div class="sub">${S.students.filter(s => s.status === 'ativo').length} de ${window.TATAME_BRAND.freePlanMaxStudents} alunos ativos</div></div></div>
-        <div class="row"><a class="btn" href="#aulas">Fazer chamada</a><a class="btn ghost" href="#alunos">Gerenciar alunos</a></div>` };
+  if (onFreePlan()) return { html: `<div class="top"><div><h1>Plano Gratuito</h1><div class="sub">${S.students.filter(s => s.status === 'ativo').length} de ${window.TATAME_BRAND.freePlanMaxStudents} alunos ativos · chamada avulsa</div></div></div>
+        <div class="row"><a class="btn" href="#aulas">Fazer chamada avulsa</a><a class="btn ghost" href="#alunos">Gerenciar alunos</a></div>` };
   const D = S.dashboard, K = D.kpis;
   const base = K.attendance_last_week_same_period;
   const dWeek = base ? Math.round((K.attendance_this_week - base) / base * 100) : null;
@@ -661,7 +661,7 @@ VIEWS.aulas = () => {
   }
   return {
     html: `<div class="top"><div><h1>${onFreePlan() ? 'Chamadas' : 'Agenda'}</h1>${onFreePlan() ? '' : '<div class="sub">Aulas da semana, chamada e horários</div>'}</div>
-      ${tab === 'agenda' ? `<button class="btn sm" data-act="ag-new">${I('plus', 15)} Nova aula</button>` : tab === 'chamadas' ? `<button class="btn ghost sm" data-act="lesson-new" data-date="${S.today}">${I('plus', 15)} Nova chamada</button>` : `<button class="btn ghost sm" data-act="class-edit">${I('plus', 15)} Novo horário</button>`}</div>
+      ${tab === 'agenda' ? `<button class="btn sm" data-act="ag-new">${I('plus', 15)} Nova aula</button>` : tab === 'chamadas' ? `<button class="btn ghost sm" data-act="lesson-new" data-date="${S.today}">${I('plus', 15)} ${onFreePlan() ? 'Nova chamada avulsa' : 'Nova chamada'}</button>` : `<button class="btn ghost sm" data-act="class-edit">${I('plus', 15)} Novo horário</button>`}</div>
     <div class="tabs" role="tablist"><button data-act="aulas-tab" data-id="agenda" class="${tab === 'agenda' ? 'on' : ''}" role="tab" aria-selected="${tab === 'agenda'}">Agenda</button><button data-act="aulas-tab" data-id="chamadas" class="${tab === 'chamadas' ? 'on' : ''}" role="tab" aria-selected="${tab === 'chamadas'}">Chamadas</button><button data-act="aulas-tab" data-id="horarios" class="${tab === 'horarios' ? 'on' : ''}" role="tab" aria-selected="${tab === 'horarios'}">Horários <span class="muted num">${S.classes.length}</span></button></div>
     <div class="tab-body">${body}</div>`
   };

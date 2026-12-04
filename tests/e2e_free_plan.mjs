@@ -40,6 +40,7 @@ try {
   page.on('pageerror', error => errors.push(error.message));
   await page.goto(origin);
   await page.getByRole('heading', { name: 'Plano Gratuito', exact: true }).waitFor();
+  await page.getByRole('link', { name: 'Fazer chamada avulsa' }).waitFor();
   assert.equal(await page.locator('#free-upgrade-modal').count(), 0);
   await page.locator('.nav [data-tab=diario]').click();
   const modal = page.locator('#free-upgrade-modal');
@@ -61,7 +62,7 @@ try {
   await modal.getByRole('link', { name: /Ver planos/ }).click();
   await page.getByRole('heading', { name: 'Plano e Assinatura', exact: true }).waitFor();
   await page.locator('.nav [data-tab=aulas]').click();
-  await page.getByRole('button', { name: 'Nova chamada' }).click();
+  await page.getByRole('button', { name: 'Nova chamada avulsa' }).click();
   await page.locator('#att-list [data-act=att-toggle]').first().click();
   await page.getByRole('button', { name: 'Salvar chamada (1)' }).click();
   await page.getByText('Chamada salva.').waitFor();

@@ -172,7 +172,7 @@ const SAAS_PLAN_CODES = [FREE_PLAN_CODE, ...PAID_PLAN_CODES];
 
 const subscriptionSandboxEnabled = env => !billingGatewayStatus(env).configured && env?.TATAME_BILLING_SANDBOX === '1';
 const paidFeature = () => new HttpError(403, 'Este recurso está disponível nos planos pagos.', 'PLAN_UPGRADE_REQUIRED');
-const freeStaffPath = path => /^\/api\/(?:me(?:\/password)?|logout-all|state|admin\/subscription(?:\/(?:checkout|sandbox-activate|abacatepay-dev))?)$/.test(path)
+const freeStaffPath = path => /^\/api\/(?:me(?:\/password)?|logout-all|state|admin\/onboarding(?:\/dismiss)?|admin\/subscription(?:\/(?:checkout|sandbox-activate|abacatepay-dev))?)$/.test(path)
   || /^\/api\/lessons(?:\/[0-9a-f-]{36})?$/.test(path)
   || /^\/api\/students(?:\/[0-9a-f-]{36}(?:\/(?:reactivate|delete-preview))?)?$/.test(path)
   || path.startsWith('/api/superadmin/');
@@ -193,7 +193,7 @@ const SAAS_PLANS = [
     price_monthly_cents: 0,
     price_yearly_cents: 0,
     price_yearly_monthly_cents: 0,
-    features: ['Até 40 alunos ativos', 'Chamada e histórico de presenças']
+    features: ['Até 40 alunos ativos', 'Chamada avulsa e histórico de presenças']
   },
   {
     code: 'essencial',
@@ -11474,7 +11474,13 @@ async function route(req, env, url, ctx) {
     if (await hasAccessInvites(db)) inviteCnt = (await first(db, 'SELECT COUNT(*) c FROM access_invites'))?.c || 0;
     let leadCnt = 0;
     try { leadCnt = (await first(db, 'SELECT COUNT(*) c FROM crm_leads'))?.c || 0; } catch {}
-    const steps = [
+    const freeOnboarding = ctx.planCode === FREE_PLAN_CODE;
+    const firstCallCnt = freeOnboarding ? (await first(db, 'SELECT COUNT(*) c FROM lessons'))?.c || 0 : 0;
+    const steps = freeOnboarding ? [
+      { key: 'academy', done: academyDone, title: 'Configurar dados da academia', desc: 'Nome e modalidade principal da equipe.', href: '#config' },
+      { key: 'student', done: studentCnt > 0, title: 'Cadastrar o 1º aluno', desc: 'Adicione o primeiro aluno à sua base.', href: '#alunos' },
+      { key: 'first_call', done: firstCallCnt > 0, title: 'Fazer a 1ª chamada avulsa', desc: 'Abra Chamadas e registre presenças sem configurar turmas ou horários fixos.', href: '#aulas' }
+    ] : [
       { key: 'academy', done: academyDone, title: 'Configurar dados da academia', desc: 'Nome e modalidade principal da equipe.', href: '#config' },
       { key: 'class', done: classCnt > 0, title: 'Criar a 1ª turma', desc: 'Defina dias e horários de treino.', href: '#turmas' },
       { key: 'student', done: studentCnt > 0, title: 'Cadastrar o 1º aluno', desc: 'Adicione o primeiro aluno à sua base.', href: '#alunos' },

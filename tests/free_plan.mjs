@@ -81,6 +81,11 @@ const { id } = reg.data.academy;
 const staff = (method, path, body) => call(method, path, body, reg.cookie);
 const create = (name, status = 'ativo') => staff('POST', '/api/students', { name, status });
 const activeCount = () => DB.raw.prepare("SELECT count(*) AS n FROM students WHERE academy_id = ? AND status = 'ativo'").get(id).n;
+const onboarding = await staff('GET', '/api/admin/onboarding');
+assert.equal(onboarding.status, 200);
+assert.deepEqual(onboarding.data.steps.map(step => step.key), ['academy', 'student', 'first_call']);
+assert.match(onboarding.data.steps[2].title, /chamada avulsa/i);
+assert.doesNotMatch(onboarding.data.steps.map(step => `${step.title} ${step.desc}`).join(' '), /criar[^.]{0,30}turma|defina[^.]{0,30}horário/i);
 
 const inactive = await create('Aluno inativo', 'inativo');
 assert.equal(inactive.status, 201);
@@ -122,6 +127,7 @@ const lesson = { date, start_time: '18:00', end_time: '19:00', student_ids: [sid
 const saved = await staff('POST', '/api/lessons', lesson);
 assert.equal(saved.status, 201);
 assert.deepEqual(saved.data.student_ids, [sid]);
+assert.equal((await staff('GET', '/api/admin/onboarding')).data.steps[2].done, true);
 assert.equal((await staff('GET', '/api/students/' + sid)).data.lessons.length, 1);
 for (const response of [
   await staff('GET', '/api/fin/plans'),

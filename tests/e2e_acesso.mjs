@@ -166,6 +166,8 @@ await step('cadastro SaaS: cria a academia nova no Plano Gratuito, entra logado 
   assert.equal(await s.locator('[data-ob-size="81-250"]').getAttribute('data-ob-plan'), 'Pro');
   await s.locator('[data-ob-size="81-250"]').click();
   await s.locator('[data-ob-prio]').first().click();
+  assert.match(await s.locator('body').innerText(), /chamada avulsa/i, 'onboarding Free conduz à chamada avulsa');
+  assert.doesNotMatch(await s.locator('body').innerText(), /criar a 1ª turma|defina dias e horários/i, 'onboarding Free não promete grade ou turma');
   await s.fill('#ob-reg-form [name=academy_name]', 'Academia Nova');
   await s.fill('#ob-reg-form [name=email]', 'admin@x.test'); await s.fill('#ob-reg-form [name=password]', 'nova-academia-26');
   await s.click('#ob-reg-form button[type=submit]');
