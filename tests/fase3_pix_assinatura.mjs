@@ -11,7 +11,9 @@ DB.load(path.join(ROOT, 'db/schema.sql'));
 DB.load(path.join(ROOT, 'db/seed_tecnicas.sql'));
 
 const makeEnv = (extra = {}) => ({ DB, ...extra, ASSETS: { fetch: async () => new Response('nf', { status: 404 }) } });
-const env = makeEnv({});
+// Pix do aluno só existe como SIMULAÇÃO com TATAME_PIX_SANDBOX=1 (demo/homologação). Sem a variável (produção): indisponível.
+const env = makeEnv({ TATAME_PIX_SANDBOX: '1' });
+const prodEnv = makeEnv({});
 
 const call = async (ck, method, p, body, { customEnv = env, headers = {} } = {}) => {
   const h = { 'content-type': 'application/json', 'x-tatame': '1', cookie: ck || '', ...headers };
@@ -72,28 +74,32 @@ assert.equal(px.status, 200, 'gera Pix para mensalidade em aberto');
 assert.equal(px.j.pix.amount_cents, 18000);
 assert.equal(px.j.pix.mode, 'sandbox');
 assert.ok(px.j.pix.br_code.startsWith('000201') && px.j.pix.br_code.includes('5303986'), 'BR Code EMVCo válido');
-console.log('ok   geração de Pix no Portal (BR Code EMVCo + modo sandbox)');
+assert.equal(px.j.pix.simulated, true, 'demo: o Pix é marcado como simulação');
+const pxProd = await call(ckPortal, 'POST', `/api/portal/students/${kidId}/finance/charges/${charge1Id}/pix`, {}, { customEnv: prodEnv });
+assert.equal(pxProd.status, 503, 'produção sem gateway: Pix indisponível no momento');
+console.log('ok   geração de Pix no Portal (BR Code EMVCo + simulação em demo; 503 em produção)');
 
+// O webhook com segredo é o do provedor real: usa o txid do provedor (uma referência SIMULACAO- é recusada numa baixa real).
 // 3. Segurança do Webhook Pix + Baixa automática + Regra 3A (recibo de menor no nome do responsável)
 const envSec = makeEnv({ PIX_WEBHOOK_SECRET: 'segredo-super-pix-123', PIX_PROVIDER: 'asaas', PIX_API_KEY: 'live_key' });
 // Sem segredo -> 401 (mesmo sem x-tatame)
 const whNoSec = await W.fetch(new Request('https://tatame.test/api/webhooks/pix', {
   method: 'POST', headers: { 'content-type': 'application/json' },
-  body: JSON.stringify({ charge_id: charge1Id, txid: px.j.pix.txid })
+  body: JSON.stringify({ charge_id: charge1Id, txid: 'e2e-provedor-real-0001' })
 }), envSec);
 assert.equal(whNoSec.status, 401, 'webhook sem segredo bloqueado (401)');
 
 // Segredo errado -> 401
 const whBad = await W.fetch(new Request('https://tatame.test/api/webhooks/pix', {
   method: 'POST', headers: { 'content-type': 'application/json', 'x-tatame-webhook-secret': 'errado' },
-  body: JSON.stringify({ charge_id: charge1Id, txid: px.j.pix.txid })
+  body: JSON.stringify({ charge_id: charge1Id, txid: 'e2e-provedor-real-0001' })
 }), envSec);
 assert.equal(whBad.status, 401, 'webhook com segredo inválido bloqueado (401)');
 
 // Segredo correto -> 200 e baixa automática
 const whOk = await W.fetch(new Request('https://tatame.test/api/webhooks/pix', {
   method: 'POST', headers: { 'content-type': 'application/json', 'x-tatame-webhook-secret': 'segredo-super-pix-123' },
-  body: JSON.stringify({ charge_id: charge1Id, txid: px.j.pix.txid })
+  body: JSON.stringify({ charge_id: charge1Id, txid: 'e2e-provedor-real-0001' })
 }), envSec);
 assert.equal(whOk.status, 200, 'webhook com segredo válido liquida cobrança');
 const whData = await whOk.json();
@@ -103,7 +109,7 @@ assert.ok(whData.payment_id && whData.receipt_no >= 1);
 // Idempotência do webhook
 const whDup = await W.fetch(new Request('https://tatame.test/api/webhooks/pix', {
   method: 'POST', headers: { 'content-type': 'application/json', 'x-tatame-webhook-secret': 'segredo-super-pix-123' },
-  body: JSON.stringify({ charge_id: charge1Id, txid: px.j.pix.txid })
+  body: JSON.stringify({ charge_id: charge1Id, txid: 'e2e-provedor-real-0001' })
 }), envSec);
 assert.equal(whDup.status, 200);
 assert.equal((await whDup.json()).repeated, true, 'webhook é idempotente');
@@ -126,7 +132,8 @@ assert.equal(sbLive.status, 403, 'sandbox-confirm bloqueado quando gateway live 
 const sbOk = await call(ckPortal, 'POST', `/api/portal/students/${kidId}/finance/charges/${charge2Id}/pix/sandbox-confirm`, {});
 assert.equal(sbOk.status, 200, 'sandbox-confirm quita cobrança em modo sandbox');
 assert.ok(sbOk.j.payment_id && sbOk.j.receipt_no >= 2);
-console.log('ok   sandbox-confirm no Portal (403 em live, 200 em sandbox)');
+assert.equal((await call(ckPortal, 'POST', `/api/portal/students/${kidId}/finance/charges/${charge2Id}/pix/sandbox-confirm`, {}, { customEnv: prodEnv })).status, 403, 'produção: simulação bloqueada');
+console.log('ok   sandbox-confirm no Portal (403 em live e em produção, 200 em demo)');
 
 // 5. Fluxo de Assinatura SaaS (histórico, ativação sandbox e webhook billing)
 const subBefore = await call(ckAdmin, 'GET', '/api/admin/subscription');

@@ -46,12 +46,12 @@
       <div style="display:flex;flex-wrap:wrap;gap:14px;align-items:center">
         ${pixQrSvg(px.br_code)}
         <div style="flex:1;min-width:200px">
-          <div style="font-weight:600;margin-bottom:4px">Pix · ${brl(px.amount_cents)} ${px.mode === 'sandbox' ? '<span class="pill warn" style="margin-left:6px">Sandbox</span>' : ''}</div>
-          <div class="ps-meta" style="margin-bottom:8px">Escaneie o QR Code ou copie o código Pix abaixo. A baixa é automática.</div>
+          <div style="font-weight:600;margin-bottom:4px">Pix · ${brl(px.amount_cents)} <span class="pill warn pf-sim-tag" style="margin-left:6px">Simulação</span></div>
+          <div class="ps-meta pf-sim-note" style="margin-bottom:8px">Ambiente de demonstração: o QR Code e o código abaixo são ilustrativos e não recebem dinheiro. Use "Simular pagamento" para ver a baixa e o recibo.</div>
           <textarea readonly rows="2" style="width:100%;font-size:11.5px;padding:8px;border-radius:8px;background:rgba(0,0,0,0.35);color:inherit;border:1px solid rgba(255,255,255,0.12);resize:none">${esc(px.br_code)}</textarea>
           <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px">
             <button type="button" class="btn sm" data-pf-copy="${esc(px.br_code)}">Pix Copia e Cola</button>
-            ${px.mode === 'sandbox' ? `<button type="button" class="btn sm ghost" data-pf-sandbox="${esc(ch.id)}" ${ST.pixBusy ? 'disabled' : ''}>${ST.pixBusy ? 'Confirmando…' : 'Simular pagamento (Sandbox)'}</button>` : ''}
+            ${px.simulated ? `<button type="button" class="btn sm ghost" data-pf-sandbox="${esc(ch.id)}" ${ST.pixBusy ? 'disabled' : ''}>${ST.pixBusy ? 'Simulando…' : 'Simular pagamento'}</button>` : ''}
           </div>
         </div>
       </div>
@@ -91,13 +91,13 @@
         <span class="pill ${tone}">${label}</span></div>
       <div class="pf-amt"><b class="pf-num">${brl(ch.total_cents)}</b>${extra ? `<span class="ps-meta">${esc(extra)}</span>` : ''}</div>
       ${ch.paid_cents > 0 && ch.status !== 'paga' ? `<div class="ps-meta">Pago ${brl(ch.paid_cents)} · falta ${brl(ch.open_cents)}</div>` : ''}
-      ${ch.status !== 'paga' && ch.open_cents > 0 ? `<div style="margin-top:10px"><button type="button" class="btn sm" data-pf-pix="${esc(ch.id)}">${ST.pix && ST.pix.charge_id === ch.id ? 'Ocultar Pix' : 'Pagar com Pix'}</button></div>${pixBox(ch)}` : ''}
+      ${ch.status !== 'paga' && ch.open_cents > 0 ? (ST.data && ST.data.pix && ST.data.pix.available ? `<div style="margin-top:10px"><button type="button" class="btn sm" data-pf-pix="${esc(ch.id)}">${ST.pix && ST.pix.charge_id === ch.id ? 'Ocultar Pix' : `Pagar com Pix${ST.data.pix.simulated ? ' (simulação)' : ''}`}</button></div>${pixBox(ch)}` : '<div class="ps-meta pf-pix-off" style="margin-top:10px">Pix indisponível no momento.</div>') : ''}
     </article>`;
   }
   function paymentRow(p) {
     return `<a class="ps-card pf-pay" href="#/mensalidades/${esc(p.id)}" aria-label="Recibo número ${p.receipt_no}">
       <div class="ps-card-top"><div class="grow"><div class="ps-card-title">${esc(p.charge_description)}</div>
-        <div class="ps-meta">Pago em ${dbr(p.paid_at)} · ${esc(p.method_label)} · recibo nº ${p.receipt_no}</div></div>
+        <div class="ps-meta">Pago em ${dbr(p.paid_at)} · ${esc(p.method_label)} · recibo nº ${p.receipt_no}${p.simulated ? ' <span class="pill warn pf-sim-tag">Simulação</span>' : ''}</div></div>
         <b class="pf-num">${brl(p.amount_cents)}</b></div>
       <span class="pf-go">Ver recibo ›</span></a>`;
   }
@@ -122,11 +122,11 @@
     const r = ST.receipt.receipt;
     return `${back('mensalidades')}
       <article class="pf-receipt card" aria-label="Recibo">
-        <header><b>${esc(r.academy)}</b><span>Recibo nº ${r.number}</span></header>
+        <header><b>${esc(r.academy)}</b><span>Recibo nº ${r.number}${r.simulated ? ' · <b class="pf-sim-tag">SIMULAÇÃO</b>' : ''}</span></header>
         <p>Recebemos de <b>${esc(r.payer_name || r.student_name)}</b>${r.payer_role === 'responsavel' ? ' (responsável)' : ''} a quantia de <b class="pf-num">${brl(r.amount_cents)}</b>, referente a <b>${esc(r.charge.description)}${r.payer_role === 'responsavel' ? ` de ${esc(r.student_name)}` : ''}</b> (vencimento ${dbr(r.charge.due_date)}).</p>
         <dl class="pf-dl"><div><dt>Data do pagamento</dt><dd>${dbr(r.paid_at)}</dd></div><div><dt>Forma</dt><dd>${esc(r.method_label)}</dd></div>
           <div><dt>Situação da cobrança</dt><dd>${r.charge_open_cents === 0 ? 'Quitada' : `Em aberto: ${brl(r.charge_open_cents)}`}</dd></div></dl>
-        <footer class="hint">Pagamento registrado pela academia.</footer>
+        <footer class="hint">${r.simulated ? 'Pagamento SIMULADO em ambiente de demonstração: não houve transferência de dinheiro.' : 'Pagamento registrado pela academia.'}</footer>
       </article>
       <div class="ps-ag-bar pf-noprint"><button type="button" class="btn sm" data-pf="print">Imprimir ou salvar em PDF</button></div>`;
   }
@@ -178,7 +178,8 @@
           if (wrap) { location.hash = '#/mensalidades'; window.dispatchEvent(new HashChangeEvent('hashchange')); }
         }
       } catch (err) {
-        alert(err.message || 'Não foi possível gerar o Pix agora.');
+        if (ST.data) { ST.data.pix = { available: false, simulated: false }; window.dispatchEvent(new HashChangeEvent('hashchange')); }
+        else alert(err.message || 'Pix indisponível no momento.');
       } finally {
         pixBtn.disabled = false;
       }
