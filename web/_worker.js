@@ -12083,6 +12083,13 @@ export default {
     }
     if (url.pathname === '/aluno') return new Response(null, { status: 308, headers: { location: '/aluno/', ...SECURITY_HEADERS } });
     if (!url.pathname.startsWith('/api/')) {
+      if (req.method === 'GET' && (url.pathname === '/checkout' || url.pathname === '/checkout/')) {
+        const page = await env.ASSETS.fetch(new Request(new URL('/checkout.html', url), { method: 'GET', headers: req.headers }));
+        const headers = new Headers(page.headers);
+        for (const [key, value] of Object.entries(SECURITY_HEADERS)) headers.set(key, value);
+        headers.set('cache-control', 'no-cache');
+        return new Response(page.body, { status: page.status, statusText: page.statusText, headers });
+      }
       if (req.method === 'GET' && /^\/[a-z0-9][a-z0-9-]{0,62}\/experimental\/?$/.test(url.pathname) && !RESERVED_SLUGS.has(url.pathname.split('/')[1])) {
         const page = await env.ASSETS.fetch(new Request(new URL('/experimental', url), { method: 'GET', headers: req.headers }));
         const h0 = new Headers(page.headers); for (const [k, v] of Object.entries(SECURITY_HEADERS)) h0.set(k, v); h0.set('cache-control', 'no-cache');

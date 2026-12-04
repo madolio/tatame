@@ -326,7 +326,7 @@
           </div>` : ''}
         </section>
 
-        <section class="tk-card">
+        ${gw.configured ? `<section class="tk-card">
           <div class="tk-card-head">
             <div>
               <div class="tk-eyebrow">Integração de cobrança</div>
@@ -338,7 +338,7 @@
             <div><b>${esc(gw.status_label)}</b><br>${esc(gw.message)}</div>
           </div>
           <p class="tk-muted" style="margin:10px 0 0">Os alunos e responsáveis podem pagar mensalidades via Pix diretamente no Portal, com baixa automática via webhook.</p>
-        </section>
+        </section>` : ''}
       </div>
 
       <div class="sub-cycle-bar">
