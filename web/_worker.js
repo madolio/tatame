@@ -632,10 +632,12 @@ function pixGatewayStatus(env) {
   const provider = String(env?.PIX_PROVIDER || env?.BILLING_PROVIDER || '').trim().toLowerCase();
   const apiKey = String(env?.PIX_API_KEY || env?.BILLING_API_KEY || '').trim();
   const configured = Boolean(provider && apiKey);
+  const sandboxEnabled = !configured && env?.TATAME_BILLING_SANDBOX === '1';
   return {
     configured,
-    mode: configured ? 'live' : 'sandbox',
-    provider: configured ? provider : 'sandbox'
+    sandbox_enabled: sandboxEnabled,
+    mode: configured ? 'live' : sandboxEnabled ? 'sandbox' : 'unavailable',
+    provider: configured ? provider : sandboxEnabled ? 'sandbox' : null
   };
 }
 
@@ -1633,9 +1635,12 @@ async function portalRoute(req, rawDb, path, method, body, ctx, scopedTables = n
     const open = (ch.amount_cents - ch.discount_cents + ch.surcharge_cents) - ch.paid_cents;
     if (open <= 0) throw new HttpError(409, 'Esta cobrança já está quitada.');
     const gw = pixGatewayStatus(env);
+    if (gw.mode === 'unavailable') throw new HttpError(503, 'Pix não configurado para esta academia.', 'PIX_NOT_CONFIGURED');
     const settings = await getSettings(db);
+    const pixKey = String(settings.pix_key || '').trim();
+    if (gw.mode === 'live' && !pixKey) throw new HttpError(503, 'A academia ainda não configurou sua chave Pix.', 'PIX_KEY_NOT_CONFIGURED');
     const txid = `TTPIX${ch.id.replace(/-/g, '').slice(0, 14).toUpperCase()}${String(open).slice(0, 6)}`;
-    const brCode = buildPixBrCode({ txid, amountCents: open, merchantName: settings.academy_name || 'TATAME ACADEMIA' });
+    const brCode = buildPixBrCode({ txid, amountCents: open, merchantName: settings.academy_name || 'TATAME ACADEMIA', key: pixKey || 'pix@tatame.test' });
     const expiresAt = new Date(Date.now() + 24 * 3600 * 1000).toISOString();
     return json({
       ok: true,
@@ -1658,7 +1663,7 @@ async function portalRoute(req, rawDb, path, method, body, ctx, scopedTables = n
     if (!sid) throw new HttpError(404, 'Aluno não encontrado.');
     await finPortalGuard(db);
     const gw = pixGatewayStatus(env);
-    if (gw.mode !== 'sandbox') throw new HttpError(403, 'Simulação disponível apenas em modo sandbox.');
+    if (!gw.sandbox_enabled) throw new HttpError(403, 'Simulação disponível apenas em modo DEV autorizado.', 'PIX_SIMULATION_DISABLED');
     const ch = await first(db, 'SELECT * FROM fin_charges WHERE id = ? AND student_id = ?', m[2], sid);
     if (!ch || ch.cancelled_at) throw new HttpError(404, 'Cobrança não encontrada.');
     const open = (ch.amount_cents - ch.discount_cents + ch.surcharge_cents) - ch.paid_cents;
@@ -7751,7 +7756,7 @@ async function route(req, env, url, ctx) {
   if (path === '/api/health') return json({ ok: true });
 
   // ---------- Webhooks de Pagamento (Pix Portal e Assinatura SaaS) ----------
-  const checkWebhookSecret = (envSecret) => {
+  const checkWebhookSecret = (envSecret, sandboxAllowed = false) => {
     const expected = String(envSecret || '').trim();
     const got = String(req.headers.get('x-tatame-webhook-secret') || req.headers.get('x-webhook-secret') || '').trim();
     if (expected) {
@@ -7761,12 +7766,12 @@ async function route(req, env, url, ctx) {
       if (diff !== 0) throw new HttpError(401, 'Assinatura de webhook inválida.');
       return 'live';
     }
-    if (req.headers.get('x-tatame-sandbox') === '1') return 'sandbox';
+    if (req.headers.get('x-tatame-sandbox') === '1' && sandboxAllowed) return 'sandbox';
     throw new HttpError(401, 'Webhook não autorizado.');
   };
 
   if (path === '/api/webhooks/pix' && method === 'POST') {
-    checkWebhookSecret(env?.PIX_WEBHOOK_SECRET || env?.BILLING_WEBHOOK_SECRET);
+    checkWebhookSecret(env?.PIX_WEBHOOK_SECRET || env?.BILLING_WEBHOOK_SECRET, pixGatewayStatus(env).sandbox_enabled);
     const b = await body();
     const chargeId = idOf(b.charge_id, 'Cobrança', true);
     const txid = str(b.txid || `wh-${chargeId.slice(0, 12)}`, { min: 4, max: 120, field: 'txid', required: true });
@@ -7775,7 +7780,7 @@ async function route(req, env, url, ctx) {
   }
 
   if (path === '/api/webhooks/billing' && method === 'POST') {
-    const whMode = checkWebhookSecret(env?.BILLING_WEBHOOK_SECRET);
+    const whMode = checkWebhookSecret(env?.BILLING_WEBHOOK_SECRET, subscriptionSandboxEnabled(env));
     if (whMode === 'sandbox' && !subscriptionSandboxEnabled(env)) throw new HttpError(401, 'Webhook sandbox indisponível neste ambiente.');
     if (!hasAcad) throw new HttpError(501, 'Módulo multi-academia indisponível.');
     const b = await body();
