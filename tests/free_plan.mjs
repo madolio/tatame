@@ -10,10 +10,44 @@ for (const file of readdirSync(migrations).filter(name => name < '019').sort()) 
 }
 const originalAcademies = DB.raw.prepare('SELECT * FROM academies').all();
 DB.raw.prepare("INSERT INTO academy_settings (academy_id, key, value) VALUES (?, 'academy_name', 'Academia existente')").run(originalAcademies[0].id);
+// Fixture representativa do schema 000..018: uma academia legada e os vínculos já existentes
+// precisam sobreviver à reconstrução da tabela em 019, sem reaplicar nem depender da 020.
+const legacyAcademyId = '10000000-0000-4000-8000-000000000001';
+DB.raw.prepare(`INSERT INTO academies
+  (id, name, slug, primary_modality, plan_code, subscription_status, billing_cycle, trial_ends_at, pending_plan_code, pending_billing_cycle, pending_requested_at)
+  VALUES (?, 'Academia Legada', 'academia-legada', 'Jiu-Jitsu', 'master', 'past_due', 'yearly', NULL, 'pro', 'monthly', '2026-01-02T03:04:05.000Z')`)
+  .run(legacyAcademyId);
+DB.raw.prepare("INSERT INTO academy_settings (academy_id, key, value) VALUES (?, 'academy_name', 'Academia Legada')").run(legacyAcademyId);
+const legacyStaffId = '10000000-0000-4000-8000-000000000002';
+DB.raw.prepare(`INSERT INTO staff (id, name, email, pass_hash, pass_salt, role, active, academy_id)
+  VALUES (?, 'Admin Legado', 'admin@legada.test', 'hash-fixture', 'salt-fixture', 'admin', 1, ?)`)
+  .run(legacyStaffId, legacyAcademyId);
+const legacyStudentId = '10000000-0000-4000-8000-000000000003';
+DB.raw.prepare(`INSERT INTO students (id, name, start_date, belt_since, degree_since, academy_id)
+  VALUES (?, 'Aluna Legada', '2020-02-03', '2020-02-03', '2020-02-03', ?)`)
+  .run(legacyStudentId, legacyAcademyId);
+const legacyPortalId = '10000000-0000-4000-8000-000000000004';
+DB.raw.prepare(`INSERT INTO portal_accounts (id, kind, name, email, active, created_by, academy_id)
+  VALUES (?, 'student', 'Aluna Legada', 'aluna@legada.test', 1, ?, ?)`)
+  .run(legacyPortalId, legacyStaffId, legacyAcademyId);
+const legacyLinkId = '10000000-0000-4000-8000-000000000005';
+DB.raw.prepare(`INSERT INTO portal_links (id, account_id, student_id, relation, created_by)
+  VALUES (?, ?, ?, 'self', ?)`)
+  .run(legacyLinkId, legacyPortalId, legacyStudentId, legacyStaffId);
 const originalSettings = DB.raw.prepare('SELECT * FROM academy_settings').all();
+const preservedCounts = Object.fromEntries(['academies', 'academy_settings', 'staff', 'students', 'portal_accounts', 'portal_links']
+  .map(table => [table, DB.raw.prepare(`SELECT count(*) AS n FROM ${table}`).get().n]));
+const preservedLegacyRows = Object.fromEntries(['academies', 'academy_settings', 'staff', 'students', 'portal_accounts', 'portal_links']
+  .map(table => [table, DB.raw.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all()]));
 const rollback = readFileSync(new URL('../db/rollbacks/019_free_plan.down.sql', import.meta.url), 'utf8');
 DB.raw.exec(readFileSync(new URL('019_free_plan.sql', migrations), 'utf8'));
-assert.deepEqual(DB.raw.prepare('SELECT * FROM academies').all(), originalAcademies);
+for (const [table, rows] of Object.entries(preservedLegacyRows)) {
+  assert.deepEqual(DB.raw.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all(), rows, `a 019 preserva IDs e dados de ${table}`);
+  assert.equal(DB.raw.prepare(`SELECT count(*) AS n FROM ${table}`).get().n, preservedCounts[table], `a 019 preserva a contagem de ${table}`);
+}
+assert.deepEqual(DB.raw.prepare('SELECT * FROM academies').all().map(r => ({ id: r.id, plan: r.plan_code })),
+  originalAcademies.map(r => ({ id: r.id, plan: r.plan_code })).concat([{ id: legacyAcademyId, plan: 'master' }]),
+  'a 019 preserva IDs e planos existentes');
 assert.deepEqual(DB.raw.prepare('SELECT * FROM academy_settings').all(), originalSettings);
 assert.deepEqual(DB.raw.prepare('PRAGMA foreign_key_check').all(), []);
 
@@ -117,6 +151,6 @@ assert.equal(activeCount(), 41);
 
 DB.raw.exec(rollback);
 assert.deepEqual(DB.raw.prepare('PRAGMA foreign_key_check').all(), []);
-assert.equal(DB.raw.prepare('SELECT count(*) AS n FROM academies').get().n, 2);
+assert.equal(DB.raw.prepare('SELECT count(*) AS n FROM academies').get().n, 3);
 assert.equal(activeCount(), 41);
 console.log('PLANO GRATUITO OK (migração, limite atômico, reativação, chamada, bloqueios e upgrade)');
