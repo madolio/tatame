@@ -1,0 +1,66 @@
+name: CI — Testes e E2E
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit-and-api:
+    name: Testes unitários e de API (npm test)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configurar Node 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Instalar dependências
+        run: npm ci
+
+      - name: Executar suíte principal (npm test)
+        run: npm test
+
+  e2e-chrome:
+    name: E2E no navegador (Chrome)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    needs: unit-and-api
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configurar Node 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Instalar dependências
+        run: npm ci
+
+      - name: Detectar Chrome no runner
+        run: |
+          CHROME_BIN=$(which google-chrome || which google-chrome-stable || which chromium-browser || which chromium || true)
+          if [ -z "$CHROME_BIN" ]; then
+            echo "Chrome não encontrado no runner" >&2
+            exit 1
+          fi
+          echo "TATAME_CHROME=$CHROME_BIN" >> "$GITHUB_ENV"
+
+      - name: Rodar E2E principais (fontes, estoque, graduação, PWA)
+        run: |
+          node tests/e2e_fontes.mjs
+          node tests/e2e_estoque.mjs
+          node tests/e2e_graduacao.mjs
+          node tests/pwa_browser.mjs

@@ -69,7 +69,7 @@ await step('entrada pelos Ajustes e estado vazio', async () => {
   await d.waitForSelector('#grd-ov[aria-busy=false] .stk-empty');
   assert.match(await d.textContent('#grd-ov'), /Nenhum sistema de graduação/);
   assert.equal(await d.getAttribute('.nav a[data-tab=graduacao]', 'aria-current'), 'page', 'Graduação destacada diretamente na sidebar desktop');
-  assert.deepEqual(await d.$$eval('.nav a', as => as.map(a => a.dataset.tab)), ['painel', 'alunos', 'checkin', 'aulas', 'diario', 'tecnicas', 'diario-prof', 'estoque', 'graduacao', 'comunicacao', 'financeiro', 'inteligencia', 'convites', 'assinatura', 'ajustes'], 'navegação integrada: Check-in na principal e Gestão (Diário e radar, Estoque, Graduação, Comunicação, Financeiro, Inteligência, Convites, Assinatura, Ajustes)');
+  assert.deepEqual(await d.$$eval('.nav a', as => as.map(a => a.dataset.tab)), ['painel', 'alunos', 'checkin', 'aulas', 'diario', 'tecnicas', 'diario-prof', 'estoque', 'graduacao', 'comunicacao', 'financeiro', 'inteligencia', 'convites', 'assinatura', 'personalizacao', 'ajustes'], 'navegação integrada: Check-in na principal e Gestão (Diário e radar, Estoque, Graduação, Comunicação, Financeiro, Inteligência, Convites, Assinatura, Personalização, Ajustes)');
 });
 await step('sistema por modelo (jiu-jitsu adulto): faixas em ordem, graus, cor e critérios', async () => {
   await d.click('.stk-top-acts [data-act=grd-sys-new]'); await d.waitForSelector('#grd-sf');
@@ -253,7 +253,7 @@ await step('Portal bloqueado; nenhuma presença; graduação antiga intacta; nen
   const inv = (await api(admin, 'POST', `/api/students/${HEN}/portal/invite`, { kind: 'student', email: 'hen@x.test' })).j.issued;
   const pck = (await api('', 'POST', '/api/portal/activate', { email: 'hen@x.test', code: inv.code, password: 'portal-senha-26', password_confirm: 'portal-senha-26' })).ck;
   const Q = await context({ width: 390, height: 844 }, pck); cur = Q.page;
-  await Q.page.goto('https://tatame.test/#graduacao'); await Q.page.waitForSelector('form');
+  await Q.page.goto('https://tatame.test/#graduacao'); await Q.page.waitForSelector('.ob-shell, form');
   assert.deepEqual(await Q.page.evaluate(async id => [(await fetch('/api/grad/overview')).status, (await fetch(`/api/students/${id}/evolution`)).status], HEN), [401, 401]);
   await Q.ctx.close();
   assert.equal(JSON.stringify(raw.prepare('SELECT * FROM attendance ORDER BY lesson_id, student_id').all()), ATT0);

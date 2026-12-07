@@ -65,7 +65,7 @@ await step('entrada pelos Ajustes e estado vazio', async () => {
   await d.waitForSelector('#stk-ov[aria-busy=false] .stk-empty');
   assert.match(await d.textContent('#stk-ov'), /Nenhum produto cadastrado/);
   assert.equal(await d.getAttribute('.nav a[data-tab=estoque]', 'aria-current'), 'page', 'Estoque destacado diretamente na sidebar desktop');
-  assert.deepEqual(await d.$$eval('.nav a', as => as.map(a => a.dataset.tab)), ['painel', 'alunos', 'checkin', 'aulas', 'diario', 'tecnicas', 'diario-prof', 'estoque', 'graduacao', 'comunicacao', 'financeiro', 'inteligencia', 'convites', 'assinatura', 'ajustes'], 'navegação integrada: Check-in na principal e Gestão (Diário e radar, Estoque, Graduação, Comunicação, Financeiro, Inteligência, Convites, Assinatura, Ajustes)');
+  assert.deepEqual(await d.$$eval('.nav a', as => as.map(a => a.dataset.tab)), ['painel', 'alunos', 'checkin', 'aulas', 'diario', 'tecnicas', 'diario-prof', 'estoque', 'graduacao', 'comunicacao', 'financeiro', 'inteligencia', 'convites', 'assinatura', 'personalizacao', 'ajustes'], 'navegação integrada: Check-in na principal e Gestão (Diário e radar, Estoque, Graduação, Comunicação, Financeiro, Inteligência, Convites, Assinatura, Personalização, Ajustes)');
 });
 await step('categorias e produto com variações (modelo de quimono, saldo e mínimo)', async () => {
   await d.goto('https://tatame.test/#estoque/produtos'); await d.waitForSelector('#stk-prod[aria-busy=false]');
@@ -191,7 +191,7 @@ await step('Portal bloqueado; nenhuma presença; nenhum erro de JavaScript', asy
   const inv = (await api(admin, 'POST', `/api/students/${HEN}/portal/invite`, { kind: 'student', email: 'hen@x.test' })).j.issued;
   const pck = (await api('', 'POST', '/api/portal/activate', { email: 'hen@x.test', code: inv.code, password: 'portal-senha-26', password_confirm: 'portal-senha-26' })).ck;
   const Q = await context({ width: 390, height: 844 }, pck); cur = Q.page;
-  await Q.page.goto('https://tatame.test/#estoque'); await Q.page.waitForSelector('form');
+  await Q.page.goto('https://tatame.test/#estoque'); await Q.page.waitForSelector('.ob-shell, form');
   assert.deepEqual(await Q.page.evaluate(async id => [(await fetch('/api/stock/overview')).status, (await fetch(`/api/students/${id}/materials`)).status], HEN), [401, 401]);
   await Q.ctx.close();
   assert.equal(JSON.stringify(raw.prepare('SELECT * FROM attendance ORDER BY lesson_id, student_id').all()), ATT0);

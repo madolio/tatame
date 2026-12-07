@@ -68,8 +68,8 @@ await step('Aula Experimental (390px): página pública com a grade, validação
   await p.goto(`https://tatame.test/${SLUG}/experimental`); await p.waitForSelector('#xp-form');
   assert.match(await p.textContent('h1'), /primeira aula/i); assert.match(await p.textContent('.xp-brand'), /Academia Leão/);
   assert.equal(await p.locator('select[name=class_id] option').count(), 2, 'sem preferência + a turma da grade'); assert.match(await p.textContent('select[name=class_id]'), /Terça · 19:00–20:00 · Fundamentos Noite/);
-  const f = await p.evaluate(async () => { await document.fonts.ready; return { cy: document.fonts.check('300 20px "Cy Grotesk Grand"'), fam: getComputedStyle(document.querySelector('h1')).fontFamily, w: getComputedStyle(document.querySelector('h1')).fontWeight }; });
-  assert.ok(f.cy && /Cy Grotesk Grand/.test(f.fam) && f.w === '300', 'título em Cy Grotesk Grand Light');
+  const f = await p.evaluate(async () => { await document.fonts.ready; return { ar: document.fonts.check('700 20px "Archivo"') || document.fonts.check('400 20px "Archivo"'), fam: getComputedStyle(document.querySelector('h1')).fontFamily }; });
+  assert.ok(f.ar && /Archivo/.test(f.fam) && !/Cy Grotesk/i.test(f.fam), 'título em Archivo (sem Cy Grotesk fora da LP)');
   assert.ok(await noH(p)); await shot(p, 'experimental-form');
   await p.click('#xp-form .xp-btn'); assert.match(await p.textContent('#xp-err'), /nome/i, 'nome vazio'); assert.equal(DB.raw.prepare('SELECT count(*) n FROM crm_leads').get().n, 0);
   await p.fill('[name=name]', 'Rodrigo Menezes'); await p.fill('[name=phone]', '123'); await p.click('#xp-form .xp-btn'); assert.match(await p.textContent('#xp-err'), /WhatsApp/i, 'WhatsApp curto');

@@ -75,8 +75,8 @@ for (const W_ of [360, 1280]) {
   const { ctx, page: p } = await session(W_);
 
   await step(`entrada da equipe (${W_}px): selo T da identidade, sem login antigo e sem rolagem lateral`, async () => {
-    await p.goto('https://tatame.test/'); await p.waitForSelector('form#auth');
-    assert.equal(await p.locator('.ax-brand .mark').textContent(), 'T', 'selo T na marca');
+    await p.goto('https://tatame.test/#entrar'); await p.waitForSelector('form#auth');
+    assert.ok(await p.locator('.ax-brand .mark img[src="/icons/logo-mark.png"]').count() === 1 || (await p.locator('.ax-brand .mark').textContent()) === 'T', 'marca Tatame no topo');
     assert.equal(await p.locator('.ax-brand svg, .ax-brand .rank, .auth-brand').count(), 0, 'faixa antiga ou marca do login antigo');
     assert.equal(await p.locator('.auth-box.card, .auth-head').count(), 0, 'tela do login antigo');
     assert.ok(await noHScroll(p)); await shot(p, `equipe-entrada-${W_}`);
@@ -98,8 +98,9 @@ for (const W_ of [360, 1280]) {
 
   await step(`sair (${W_}px): volta à entrada e a sessão acaba`, async () => {
     await p.goto('https://tatame.test/#ajustes'); await p.waitForSelector('[data-act=logout]');
-    await p.click('[data-act=logout]'); await p.click('#sheet [data-x=ok]'); await p.waitForSelector('form#auth');
-    assert.equal(await p.locator('.ax-brand .mark').textContent(), 'T');
+    await p.click('[data-act=logout]'); await p.click('#sheet [data-x=ok]'); await p.waitForSelector('#ob-login, form#auth');
+    if (await p.locator('#ob-login').isVisible()) { await p.click('#ob-login'); await p.waitForSelector('form#auth'); }
+    assert.ok(await p.locator('.ax-brand .mark img[src="/icons/logo-mark.png"]').count() === 1 || (await p.locator('.ax-brand .mark').textContent()) === 'T');
   });
 
   await step(`Administrador (${W_}px): entra e vê o Financeiro; o servidor confirma`, async () => {
@@ -113,14 +114,15 @@ for (const W_ of [360, 1280]) {
   });
 
   await step(`recuperação, convite e "Sou aluno" (${W_}px) na entrada ativa`, async () => {
-    await p.goto('https://tatame.test/#ajustes'); await p.click('[data-act=logout]'); await p.click('#sheet [data-x=ok]'); await p.waitForSelector('form#auth');
+    await p.goto('https://tatame.test/#ajustes'); await p.click('[data-act=logout]'); await p.click('#sheet [data-x=ok]'); await p.waitForSelector('#ob-login, form#auth');
+    if (await p.locator('#ob-login').isVisible()) { await p.click('#ob-login'); await p.waitForSelector('form#auth'); }
     await p.click('[data-ax=path-invite]'); await p.waitForSelector('#ax-invite-form');
     assert.equal(await p.locator('#ax-invite-form [name=link]').count(), 1, 'tela de convite sem o campo do link (convite por link de 72h)'); assert.equal(await p.locator('#ax-invite-form [name=code]').count(), 0, 'campo de código ainda na tela'); assert.ok(await noHScroll(p)); await shot(p, `convite-${W_}`);
-    await p.goto('https://tatame.test/'); await p.waitForSelector('form#auth');
+    await p.goto('https://tatame.test/#entrar'); await p.waitForSelector('form#auth');
     await p.click('[data-ax=reset]'); await p.waitForSelector('form#reset');
     assert.ok(await p.locator('form#reset input').count() >= 2, 'tela de recuperação sem campos');
     assert.ok(await noHScroll(p)); await shot(p, `recuperacao-${W_}`);
-    await p.goto('https://tatame.test/'); await p.waitForSelector('form#auth');
+    await p.goto('https://tatame.test/#entrar'); await p.waitForSelector('form#auth');
     assert.equal(await p.locator('a[href="/aluno/"]').count() >= 1, true, 'sem o caminho para o Portal do Aluno');
   });
   await ctx.close();

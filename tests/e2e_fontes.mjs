@@ -31,14 +31,14 @@ for (const sw of ['sw.js', 'aluno/sw.js']) {
   for (const f of ['/fonts/fonts.css', ...FONT_FILES.map(x => '/fonts/' + x)]) assert.ok(shell.includes(f), `${sw}: ${f} no pré-cache`);
 }
 assert.match(read('aluno/sw.js'), /url\.pathname\.startsWith\('\/fonts\/'\)/, 'o SW do Portal atende /fonts/');
-for (const h of ['index.html', 'aluno/index.html']) { const html = read(h); assert.match(html, /href="\/fonts\/fonts\.css"/, h + ' carrega fonts.css'); assert.match(html, /rel="preload"[^>]*cy-grotesk-grand-dark\.otf/, h + ' pré-carrega a Cy Grotesk Dark'); assert.doesNotMatch(html, /fonts\.(googleapis|gstatic)\.com/, h + ' sem Google Fonts'); }
+for (const h of ['index.html', 'aluno/index.html']) { const html = read(h); assert.match(html, /href="\/fonts\/fonts\.css"/, h + ' carrega fonts.css'); assert.match(html, /rel="preload"[^>]*archivo-latin\.woff2/, h + ' pré-carrega a Archivo'); assert.doesNotMatch(html, /fonts\.(googleapis|gstatic)\.com/, h + ' sem Google Fonts'); }
 for (const f of fs.readdirSync(WEB).filter(x => /\.(css|html)$/.test(x))) assert.doesNotMatch(read(f), /fonts\.(googleapis|gstatic)\.com/, f + ' sem Google Fonts');
 const csp = read('_worker.js').match(/'content-security-policy': "([^"]+)"/)[1];
 assert.match(csp, /font-src 'self'(;|$)/); assert.doesNotMatch(csp, /googleapis|gstatic/, 'CSP sem domínios de fonte externos');
 console.log('ok   arquivos .woff2, @font-face, pré-cache dos dois Service Workers e CSP fechada');
 
 // ---------- Chrome ----------
-const TYPES = { '.html': 'text/html', '.js': 'application/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json', '.woff2': 'font/woff2', '.otf': 'font/otf' };
+const TYPES = { '.html': 'text/html', '.js': 'application/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json', '.woff2': 'font/woff2', '.otf': 'font/otf', '.ttf': 'font/ttf' };
 const DB = makeD1(); DB.load(path.join(ROOT, 'db/schema.sql')); DB.load(path.join(ROOT, 'db/seed_tecnicas.sql'));
 const SETUP = generateCode(); DB.raw.exec(buildSetupSql(SETUP));
 const env = { DB, ASSETS: { fetch: async req => {
@@ -71,31 +71,29 @@ async function page(width) {
 }
 const fontsOf = async p => p.evaluate(async () => { await document.fonts.ready; const loaded = [...document.fonts].filter(f => f.status === 'loaded').map(f => `${f.family}:${f.weight}`);
   const t = document.querySelector('.top h1, .view-head h1, .hero-title'), b = getComputedStyle(document.body);
-  return { loaded, titulo: t && { fam: getComputedStyle(t).fontFamily, w: getComputedStyle(t).fontWeight }, corpo: b.fontFamily, cy: document.fonts.check('700 20px "Cy Grotesk Grand"'), jk: document.fonts.check('500 14px "Plus Jakarta Sans"'), hs: document.documentElement.scrollWidth > innerWidth + 1 }; });
+  return { loaded, titulo: t && { fam: getComputedStyle(t).fontFamily, w: getComputedStyle(t).fontWeight }, corpo: b.fontFamily, ar: document.fonts.check('700 20px "Archivo"') || document.fonts.check('400 20px "Archivo"'), inc: document.fonts.check('400 14px "Inclusive Sans"') || document.fonts.check('500 14px "Plus Jakarta Sans"'), hs: document.documentElement.scrollWidth > innerWidth + 1 }; });
 const step = async (name, fn) => { try { await fn(); console.log('ok  ', name); } catch (e) { console.log('FAIL', name, '\n    ', e.message.split('\n').slice(0, 4).join(' | ')); await browser.close(); process.exit(1); } };
 
 for (const WID of [1280, 390]) {
-  await step(`app da equipe (${WID}px): Cy Grotesk Grand Light nos títulos, Plus Jakarta Sans no texto, fontes carregadas`, async () => {
+  await step(`app da equipe (${WID}px): Archivo nos títulos, Inclusive Sans no texto (sem Cy Grotesk), fontes carregadas`, async () => {
     const { ctx, p } = await page(WID);
-    await p.goto('https://tatame.test/'); await p.waitForSelector('#auth [name=email]');
-    const login = await fontsOf(p); assert.ok(login.loaded.some(x => x.startsWith('Plus Jakarta Sans')), 'login: Plus Jakarta Sans carregada');
+    await p.goto('https://tatame.test/#entrar'); await p.waitForSelector('#auth [name=email]');
+    const login = await fontsOf(p); assert.ok(login.inc, 'login: Inclusive Sans / Plus Jakarta Sans carregada');
     await p.fill('#auth [name=email]', 'admin@x.test'); await p.fill('#auth [name=password]', 'cordafina-71'); await p.click('#auth button[type=submit]');
     await p.waitForSelector('.nav a[data-tab=painel]'); await p.waitForSelector('.top h1');
     const i = await fontsOf(p);
-    assert.ok(i.loaded.some(x => x.startsWith('Cy Grotesk Grand:')) && i.loaded.some(x => x.startsWith('Plus Jakarta Sans')), `faces carregadas (${i.loaded})`);
-    assert.ok(/^"?Cy Grotesk Grand/.test(i.titulo.fam) && Number(i.titulo.w) >= 700, `título (${JSON.stringify(i.titulo)})`);
-    assert.ok(/^"?Plus Jakarta Sans/.test(i.corpo), `corpo (${i.corpo})`); assert.ok(i.cy && i.jk && !i.hs);
+    assert.ok(/^"?Archivo/.test(i.titulo.fam) && !/Cy Grotesk/i.test(i.titulo.fam), `título em Archivo sem Cy Grotesk (${JSON.stringify(i.titulo)})`);
+    assert.ok(/^"?Inclusive Sans/.test(i.corpo), `corpo em Inclusive Sans (${i.corpo})`); assert.ok(i.ar && i.inc && !i.hs);
     await ctx.close();
   });
-  await step(`Portal (${WID}px): Cy Grotesk Grand Light nos títulos, Plus Jakarta Sans no texto, fontes carregadas`, async () => {
+  await step(`Portal (${WID}px): Archivo nos títulos, Inclusive Sans no texto (sem Cy Grotesk), fontes carregadas`, async () => {
     const { ctx, p } = await page(WID);
     await p.goto('https://tatame.test/aluno/'); await p.waitForSelector('#f-login [name=email]');
     await p.fill('#f-login [name=email]', 'mae@p.test'); await p.fill('#f-login [name=password]', 'senha-da-mae-1'); await p.click('#f-login button[type=submit]');
     await p.waitForSelector('#root .app .view-head h1, #root .app h1'); await p.waitForTimeout(600);
     const i = await fontsOf(p);
-    assert.ok(i.loaded.some(x => x.startsWith('Cy Grotesk Grand:')) && i.loaded.some(x => x.startsWith('Plus Jakarta Sans')), `faces carregadas (${i.loaded})`);
-    assert.ok(/^"?Cy Grotesk Grand/.test(i.titulo.fam) && Number(i.titulo.w) >= 700, `título (${JSON.stringify(i.titulo)})`);
-    assert.ok(/^"?Plus Jakarta Sans/.test(i.corpo) && i.cy && i.jk && !i.hs);
+    assert.ok(/^"?Archivo/.test(i.titulo.fam) && !/Cy Grotesk/i.test(i.titulo.fam), `título em Archivo sem Cy Grotesk (${JSON.stringify(i.titulo)})`);
+    assert.ok(/^"?Inclusive Sans/.test(i.corpo) && i.ar && i.inc && !i.hs, `corpo em Inclusive Sans (${i.corpo})`);
     await ctx.close();
   });
 }
