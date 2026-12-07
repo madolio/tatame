@@ -620,16 +620,24 @@ async function buildSubscriptionPayload(rawDb, scopedDb, academyId, env) {
   };
 }
 
-// ---------- Pix (Provedor plugável Asaas/Mercado Pago + Sandbox local) ----------
+// ---------- Pix do aluno no Portal ----------
+// Não há integração com provedor de Pix neste código. Por isso o Pix do aluno só existe como SIMULAÇÃO, em demo e homologação,
+// ligada explicitamente por TATAME_PIX_SANDBOX=1. Sem ela (produção), o Pix fica indisponível: o Portal mostra "Pix indisponível no
+// momento", a consulta das mensalidades segue normal e a baixa continua sendo a manual da equipe (/api/fin/payments).
+// A simulação recusa ligar se houver qualquer credencial real de cobrança no ambiente (defesa contra ligar por engano em produção).
+// O código copia-e-cola da simulação usa uma chave num domínio reservado (.invalid, RFC 2606): ninguém pode registrá-la, então um
+// app de banco não consegue pagar para ela. Cada baixa simulada é marcada (external_ref SIMULACAO-<cobrança> e observação) e é
+// idempotente: repetir a simulação devolve a mesma baixa e o mesmo recibo.
+const PIX_SIM_PREFIX = 'SIMULACAO-';
+const PIX_SIM_KEY = 'pix-simulado@tatame.invalid';
+const PIX_SIM_NOTE = 'SIMULAÇÃO de Pix (demonstração, sem pagamento real)';
+const PIX_UNAVAILABLE = 'Pix indisponível no momento. A academia pode registrar o pagamento por outro meio.';
+const pixLiveCredentials = env => ['PIX_API_KEY', 'BILLING_API_KEY', 'BILLING_SECRET_KEY'].some(k => String(env?.[k] || '').trim());
+const pixSandboxEnabled = env => String(env?.TATAME_PIX_SANDBOX || '').trim() === '1' && !pixLiveCredentials(env);
+const pixSimRef = chargeId => PIX_SIM_PREFIX + chargeId;
+const pixIsSimulated = ref => String(ref || '').startsWith(PIX_SIM_PREFIX);
 function pixGatewayStatus(env) {
-  const provider = String(env?.PIX_PROVIDER || env?.BILLING_PROVIDER || '').trim().toLowerCase();
-  const apiKey = String(env?.PIX_API_KEY || env?.BILLING_API_KEY || '').trim();
-  const configured = Boolean(provider && apiKey);
-  return {
-    configured,
-    mode: configured ? 'live' : 'sandbox',
-    provider: configured ? provider : 'sandbox'
-  };
+  return pixSandboxEnabled(env) ? { available: true, simulated: true, mode: 'sandbox', provider: 'simulacao' } : { available: false, simulated: false, mode: 'off', provider: null };
 }
 
 function pixEmvField(id, val) {
@@ -646,7 +654,8 @@ function pixCrc16(payload) {
   return crc.toString(16).toUpperCase().padStart(4, '0');
 }
 
-function buildPixBrCode({ txid, amountCents, merchantName = 'TATAME ACADEMIA', city = 'SAO PAULO', key = 'pix@tatame.app' }) {
+function buildPixBrCode({ txid, amountCents, merchantName = 'TATAME ACADEMIA', city = 'SAO PAULO', key }) {
+  if (!key) throw new Error('chave Pix obrigatória');
   const clean = (s, max) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9 .@-]/g, '').trim().slice(0, max) || 'TATAME';
   const gui = pixEmvField('00', 'br.gov.bcb.pix') + pixEmvField('01', clean(key, 72));
   const amt = (Number(amountCents || 0) / 100).toFixed(2);
@@ -663,14 +672,17 @@ function buildPixBrCode({ txid, amountCents, merchantName = 'TATAME ACADEMIA', c
   return body + pixCrc16(body);
 }
 
-async function settlePixCharge(rawDb, { chargeId, txid, amountCents = null, paidAt = null }) {
+async function settlePixCharge(rawDb, { chargeId, txid, amountCents = null, paidAt = null, simulated = false, academyId = null }) {
   const ch = await first(rawDb, 'SELECT * FROM fin_charges WHERE id = ?', chargeId);
   if (!ch) throw new HttpError(404, 'Cobrança não encontrada.');
+  if (academyId && (ch.academy_id || DEFAULT_ACADEMY_ID) !== academyId) throw new HttpError(404, 'Cobrança não encontrada.');
   if (ch.cancelled_at) throw new HttpError(409, 'Cobrança cancelada não recebe pagamento.');
-  const extRef = String(txid || `pix-${chargeId.slice(0, 12)}`).slice(0, 120);
+  // Simulação: referência fixa por cobrança (idempotente) e nunca confundível com uma baixa real.
+  const extRef = simulated ? pixSimRef(ch.id) : String(txid || `pix-${chargeId.slice(0, 12)}`).slice(0, 120);
+  if (!simulated && pixIsSimulated(extRef)) throw new HttpError(400, 'Referência de pagamento inválida.');
   const reqId = ('pix-' + extRef).slice(0, 64);
   const existing = await first(rawDb, 'SELECT id, receipt_no, amount_cents, paid_at FROM fin_payments WHERE external_ref = ? OR request_id = ?', extRef, reqId);
-  if (existing) return { repeated: true, payment_id: existing.id, receipt_no: existing.receipt_no, amount_cents: existing.amount_cents, paid_at: existing.paid_at };
+  if (existing) return { repeated: true, simulated, payment_id: existing.id, receipt_no: existing.receipt_no, amount_cents: existing.amount_cents, paid_at: existing.paid_at };
 
   const total = ch.amount_cents - ch.discount_cents + ch.surcharge_cents;
   const open = total - ch.paid_cents;
@@ -678,7 +690,7 @@ async function settlePixCharge(rawDb, { chargeId, txid, amountCents = null, paid
   const amount = amountCents != null ? Math.min(open, Math.max(1, Number(amountCents))) : open;
   const pDate = paidAt && isDate(paidAt) ? paidAt : todayStr();
   const payId = uuid();
-  const note = `Pix automático (${extRef.slice(0, 40)})`;
+  const note = simulated ? PIX_SIM_NOTE : `Pix automático (${extRef.slice(0, 40)})`;
   const scoped = tenantDb(rawDb, ch.academy_id || DEFAULT_ACADEMY_ID);
 
   for (let attempt = 0; ; attempt++) {
@@ -688,7 +700,7 @@ async function settlePixCharge(rawDb, { chargeId, txid, amountCents = null, paid
           SELECT ?, c.id, c.student_id, ?, 'pix', ?, ?, (SELECT coalesce(max(receipt_no), 0) + 1 FROM /*global*/ fin_payments), 'gateway', ?, ?, NULL
           FROM fin_charges c WHERE c.id = ? AND c.cancelled_at IS NULL AND c.paid_cents + ? <= (c.amount_cents - c.discount_cents + c.surcharge_cents)`)
           .bind(payId, amount, pDate, note, extRef, reqId, ch.id, amount),
-        audit(scoped, 'pix_payment_settled', { actor: null, target: ['student', ch.student_id], detail: { cobranca: ch.id, valor: amount } })
+        audit(scoped, 'pix_payment_settled', { actor: null, target: ['student', ch.student_id], detail: { cobranca: ch.id, valor: amount, simulado: simulated } })
       ]);
       break;
     } catch (e) {
@@ -696,14 +708,14 @@ async function settlePixCharge(rawDb, { chargeId, txid, amountCents = null, paid
       if (/receipt_no/i.test(msg) && attempt < 3) continue;
       if (/external_ref|request_id/i.test(msg)) {
         const dup = await first(rawDb, 'SELECT id, receipt_no, amount_cents, paid_at FROM fin_payments WHERE external_ref = ? OR request_id = ?', extRef, reqId);
-        if (dup) return { repeated: true, payment_id: dup.id, receipt_no: dup.receipt_no, amount_cents: dup.amount_cents, paid_at: dup.paid_at };
+        if (dup) return { repeated: true, simulated, payment_id: dup.id, receipt_no: dup.receipt_no, amount_cents: dup.amount_cents, paid_at: dup.paid_at };
       }
       throw e;
     }
   }
   const created = await first(rawDb, 'SELECT id, receipt_no, amount_cents, paid_at FROM fin_payments WHERE id = ?', payId);
   if (!created) throw new HttpError(409, 'Não foi possível liquidar a cobrança (saldo alterado).');
-  return { repeated: false, payment_id: created.id, receipt_no: created.receipt_no, amount_cents: created.amount_cents, paid_at: created.paid_at };
+  return { repeated: false, simulated, payment_id: created.id, receipt_no: created.receipt_no, amount_cents: created.amount_cents, paid_at: created.paid_at };
 }
 
 async function getSettings(db) {
@@ -1098,7 +1110,7 @@ const AUDIT_EVENTS = {
   academy_registered: { target: ['staff'], outcomes: ['ok'], detail: { plano: AUD_ONE(...SAAS_PLAN_CODES), dias_teste: AUD_INT(0, 30) } },
   subscription_checkout_intent: { target: [null], outcomes: ['ok'], detail: { plano: AUD_ONE(...SAAS_PLAN_CODES), ciclo: AUD_ONE(...SAAS_BILLING_CYCLES), modo: AUD_ONE('demo', 'live') } },
   subscription_activated: { target: [null], outcomes: ['ok'], anon: true, detail: { plano: AUD_ONE(...SAAS_PLAN_CODES), ciclo: AUD_ONE(...SAAS_BILLING_CYCLES), modo: AUD_ONE('sandbox', 'live') } },
-  pix_payment_settled: { target: ['student'], outcomes: ['ok'], anon: true, detail: { cobranca: AUD_ID, valor: AUD_INT(1, 100000000) } },
+  pix_payment_settled: { target: ['student'], outcomes: ['ok'], anon: true, detail: { cobranca: AUD_ID, valor: AUD_INT(1, 100000000), simulado: AUD_BOOL } },
   superadmin_extend_trial: { target: [null], outcomes: ['ok'], detail: { dias: AUD_INT(1, 90) } },
   superadmin_activate: { target: [null], outcomes: ['ok'], detail: { plano: AUD_ONE(...SAAS_PLAN_CODES) } },
   superadmin_suspend: { target: [null], outcomes: ['ok'], detail: {} },
@@ -1607,7 +1619,7 @@ async function portalRoute(req, rawDb, path, method, body, ctx, scopedTables = n
     if (!sid) throw new HttpError(404, 'Aluno não encontrado.');
     await finPortalGuard(db);
     if (m[2]) return json(await finPortalReceipt(db, sid, m[2]));
-    return json(await finPortalView(db, sid));
+    return json({ ...(await finPortalView(db, sid)), pix: (({ available, simulated }) => ({ available, simulated }))(pixGatewayStatus(env)) });
   }
 
   // ----- Pix no Portal (geração de cobrança + confirmação sandbox) -----
@@ -1620,23 +1632,15 @@ async function portalRoute(req, rawDb, path, method, body, ctx, scopedTables = n
     const open = (ch.amount_cents - ch.discount_cents + ch.surcharge_cents) - ch.paid_cents;
     if (open <= 0) throw new HttpError(409, 'Esta cobrança já está quitada.');
     const gw = pixGatewayStatus(env);
-    const settings = await getSettings(db);
-    const txid = `TTPIX${ch.id.replace(/-/g, '').slice(0, 14).toUpperCase()}${String(open).slice(0, 6)}`;
-    const brCode = buildPixBrCode({ txid, amountCents: open, merchantName: settings.academy_name || 'TATAME ACADEMIA' });
+    if (!gw.available) throw new HttpError(503, PIX_UNAVAILABLE, 'PIX_UNAVAILABLE');
+    const txid = (PIX_SIM_PREFIX + ch.id.replace(/-/g, '')).slice(0, 25);
+    const brCode = buildPixBrCode({ txid, amountCents: open, merchantName: 'TATAME SIMULACAO', key: PIX_SIM_KEY });
     const expiresAt = new Date(Date.now() + 24 * 3600 * 1000).toISOString();
     return json({
       ok: true,
-      pix: {
-        txid,
-        charge_id: ch.id,
-        student_id: sid,
-        description: ch.description,
-        amount_cents: open,
-        br_code: brCode,
-        expires_at: expiresAt,
-        mode: gw.mode,
-        provider: gw.provider
-      }
+      pix: { txid, charge_id: ch.id, student_id: sid, description: ch.description, amount_cents: open, br_code: brCode, expires_at: expiresAt,
+        mode: gw.mode, provider: gw.provider, simulated: true,
+        notice: 'Simulação: este QR Code e o copia-e-cola são ilustrativos e não recebem dinheiro.' }
     });
   }
 
@@ -1644,13 +1648,11 @@ async function portalRoute(req, rawDb, path, method, body, ctx, scopedTables = n
     const sid = me.students.some(s => s.id === m[1]) ? m[1] : null;
     if (!sid) throw new HttpError(404, 'Aluno não encontrado.');
     await finPortalGuard(db);
-    const gw = pixGatewayStatus(env);
-    if (gw.mode !== 'sandbox') throw new HttpError(403, 'Simulação disponível apenas em modo sandbox.');
+    // Fora do sandbox explícito (produção), nenhuma versão do app consegue dar baixa simulada: a recusa é do servidor.
+    if (!pixSandboxEnabled(env)) throw new HttpError(403, 'Simulação de pagamento indisponível neste ambiente.', 'PIX_SIMULATION_DISABLED');
     const ch = await first(db, 'SELECT * FROM fin_charges WHERE id = ? AND student_id = ?', m[2], sid);
     if (!ch || ch.cancelled_at) throw new HttpError(404, 'Cobrança não encontrada.');
-    const open = (ch.amount_cents - ch.discount_cents + ch.surcharge_cents) - ch.paid_cents;
-    const txid = `TTPIX${ch.id.replace(/-/g, '').slice(0, 14).toUpperCase()}${String(Math.max(1, open)).slice(0, 6)}`;
-    const settled = await settlePixCharge(rawDb, { chargeId: ch.id, txid });
+    const settled = await settlePixCharge(rawDb, { chargeId: ch.id, simulated: true, academyId: db._academyId || null });
     return json({ ok: true, ...settled });
   }
 
@@ -3772,7 +3774,7 @@ const FIN_PAY_SEL = `SELECT y.*, c.description charge_description, c.due_date ch
   LEFT JOIN staff sf ON sf.id = y.staff_id LEFT JOIN staff rb ON rb.id = y.reversed_by`;
 const finPayOut = r => ({ id: r.id, charge: { id: r.charge_id, description: r.charge_description, due_date: r.charge_due, competence: r.competence },
   student: { id: r.student_id, name: r.student_name }, amount_cents: r.amount_cents, method: r.method, method_label: FIN_METHOD_LABEL[r.method], paid_at: r.paid_at,
-  note: r.note, receipt_no: r.receipt_no, source: r.source, staff: r.staff_id ? { id: r.staff_id, name: r.staff_name } : null, created_at: r.created_at,
+  note: r.note, receipt_no: r.receipt_no, source: r.source, simulated: pixIsSimulated(r.external_ref), staff: r.staff_id ? { id: r.staff_id, name: r.staff_name } : null, created_at: r.created_at,
   reversed_at: r.reversed_at, reverse_reason: r.reverse_reason, reversed_by: r.reversed_by ? { id: r.reversed_by, name: r.reversed_by_name } : null,
   late_days: Math.max(0, daysBetween(r.charge_due, r.paid_at)) });
 const FIN_EXP_SEL = `SELECT e.*, k.name category_name, pb.name paid_by_name FROM fin_expenses e JOIN fin_expense_categories k ON k.id = e.category_id LEFT JOIN staff pb ON pb.id = e.paid_by`;
@@ -3972,9 +3974,9 @@ async function finPortalView(db, sid) {
   const plans = (await all(db, `SELECT s.amount_cents, s.discount_cents, s.period, s.due_day, p.name FROM fin_subscriptions s JOIN fin_plans p ON p.id = s.plan_id
     WHERE s.student_id = ? AND s.status = 'ativa' ORDER BY p.name COLLATE NOCASE`, sid))
     .map(p => ({ name: p.name, period_label: FIN_PERIOD_LABEL[p.period], total_cents: p.amount_cents - p.discount_cents, due_day: p.due_day }));
-  const pays = (await all(db, `SELECT y.id, y.paid_at, y.amount_cents, y.method, y.receipt_no, c.description FROM fin_payments y JOIN fin_charges c ON c.id = y.charge_id
+  const pays = (await all(db, `SELECT y.id, y.paid_at, y.amount_cents, y.method, y.receipt_no, y.external_ref, c.description FROM fin_payments y JOIN fin_charges c ON c.id = y.charge_id
     WHERE y.student_id = ? AND y.reversed_at IS NULL ORDER BY y.paid_at DESC, y.receipt_no DESC LIMIT 120`, sid))
-    .map(y => ({ id: y.id, paid_at: y.paid_at, amount_cents: y.amount_cents, method_label: FIN_METHOD_LABEL[y.method], receipt_no: y.receipt_no, charge_description: y.description }));
+    .map(y => ({ id: y.id, paid_at: y.paid_at, amount_cents: y.amount_cents, method_label: FIN_METHOD_LABEL[y.method], receipt_no: y.receipt_no, charge_description: y.description, simulated: pixIsSimulated(y.external_ref) }));
   return { today, student: { id: st.id, name: st.name }, plans,
     summary: { open_cents: agg.open_cents, overdue_cents: agg.overdue_cents, overdue_count: agg.overdue_count,
       next_due: nextDue ? { date: nextDue.due_date, cents: nextDue.open_cents, description: nextDue.description } : null },
@@ -3991,7 +3993,7 @@ async function receiptPayer(db, studentId, onDate) {
   return { payer_name: g ? g.name : (s ? s.name : ''), payer_role: g ? 'responsavel' : 'aluno', student_name: s ? s.name : '', minor };
 }
 async function finPortalReceipt(db, sid, payId) {
-  const r = await first(db, `SELECT y.id, y.paid_at, y.amount_cents, y.method, y.receipt_no, y.created_at, c.description, c.due_date,
+  const r = await first(db, `SELECT y.id, y.paid_at, y.amount_cents, y.method, y.receipt_no, y.created_at, y.external_ref, c.description, c.due_date,
       (c.amount_cents - c.discount_cents + c.surcharge_cents) total, c.paid_cents, st.name student_name
     FROM fin_payments y JOIN fin_charges c ON c.id = y.charge_id JOIN students st ON st.id = y.student_id
     WHERE y.id = ? AND y.student_id = ? AND y.reversed_at IS NULL`, payId, sid);
@@ -3999,7 +4001,7 @@ async function finPortalReceipt(db, sid, payId) {
   const academy = (await first(db, "SELECT value FROM settings WHERE key = 'academy_name'"))?.value || 'Academia';
   const payer = await receiptPayer(db, sid, r.paid_at);
   return { receipt: { number: r.receipt_no, academy, student_name: r.student_name, payer_name: payer.payer_name, payer_role: payer.payer_role, amount_cents: r.amount_cents, method_label: FIN_METHOD_LABEL[r.method],
-    paid_at: r.paid_at, issued_at: r.created_at, charge: { description: r.description, due_date: r.due_date }, charge_open_cents: Math.max(0, r.total - r.paid_cents) } };
+    paid_at: r.paid_at, issued_at: r.created_at, charge: { description: r.description, due_date: r.due_date }, charge_open_cents: Math.max(0, r.total - r.paid_cents), simulated: pixIsSimulated(r.external_ref) } };
 }
 
 async function finRoute({ db, me, path, method, url, body, admin }) {
@@ -7724,9 +7726,11 @@ async function route(req, env, url, ctx) {
   };
 
   if (path === '/api/webhooks/pix' && method === 'POST') {
-    checkWebhookSecret(env?.PIX_WEBHOOK_SECRET || env?.BILLING_WEBHOOK_SECRET);
+    const whMode = checkWebhookSecret(env?.PIX_WEBHOOK_SECRET || env?.BILLING_WEBHOOK_SECRET);
+    if (whMode === 'sandbox' && !pixSandboxEnabled(env)) throw new HttpError(401, 'Webhook não autorizado.');
     const b = await body();
     const chargeId = idOf(b.charge_id, 'Cobrança', true);
+    if (whMode === 'sandbox') return json({ ok: true, settled: true, ...(await settlePixCharge(rawDb, { chargeId, simulated: true })) });
     const txid = str(b.txid || `wh-${chargeId.slice(0, 12)}`, { min: 4, max: 120, field: 'txid', required: true });
     const settled = await settlePixCharge(rawDb, { chargeId, txid, amountCents: b.amount_cents ?? null, paidAt: b.paid_at || null });
     return json({ ok: true, settled: true, ...settled });

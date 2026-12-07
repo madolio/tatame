@@ -124,7 +124,9 @@ for (const WID of [360, 1280]) {
     t = await body(q);
     assert.ok(/Mensalidade da Lu paga/.test(t) && /Paga/.test(t) && /A vencer/.test(t) && !/Mensalidade do Teo/.test(t), 'dados da Lu, sem o Teo');
     assert.ok(/recibo nº/.test(t), 'pagamento com número de recibo');
-    assert.ok(await q.locator('button:has-text("Pagar com Pix")').count() >= 1, 'botão Pagar com Pix na cobrança em aberto');
+    // ambiente deste teste = produção (sem TATAME_PIX_SANDBOX): sem botão de Pix, aviso no lugar; a simulação é coberta em tests/e2e_pix_aluno.mjs
+    assert.equal(await q.locator('button:has-text("Pagar com Pix")').count(), 0, 'produção: sem botão Pagar com Pix');
+    assert.ok(await q.locator('.pf-pix-off:has-text("Pix indisponível no momento")').count() >= 1, 'produção: aviso "Pix indisponível no momento" na cobrança em aberto');
     assert.ok(await noHScroll(q)); await shot(q, `familia-lu-${WID}`);
   });
   await step(`recibo (${WID}px): número, academia, aluna, valor e forma; imprimir; voltar`, async () => {

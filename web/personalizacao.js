@@ -198,7 +198,7 @@
   }
 
   async function loadCustomization(force = false) {
-    if (!S.me) return;
+    if (!S.me || onFreePlan()) return;
     if (CZ.loaded && !force) return;
     try {
       CZ.data = await api('GET', '/api/customization');

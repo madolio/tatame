@@ -101,7 +101,8 @@ ok(d.payments[0].charge_description && d.payments.map(p => p.amount_cents).sort(
 console.log('-- projeção fechada (nada interno) --');
 const txt = r.text;
 ok(!/staff|reason|motivo|note|obs interna|request_id|external_ref|cancel|Pix devolvido|engano|created_by|updated_at|source|"history"|fin_/i.test(txt), 'a resposta não traz equipe, motivos, observações, ids técnicos nem histórico interno');
-ok(Object.keys(d).sort().join() === 'charges,payments,plans,student,summary,today', 'campos de primeiro nível exatamente os previstos');
+ok(Object.keys(d).sort().join() === 'charges,payments,pix,plans,student,summary,today', 'campos de primeiro nível exatamente os previstos');
+ok(JSON.stringify(d.pix) === '{"available":false,"simulated":false}', 'sem TATAME_PIX_SANDBOX (produção): Pix indisponível, só o resumo disponível/simulação');
 ok(Object.keys(d.charges[0]).sort().join() === 'amount_cents,competence,days_late,description,discount_cents,due_date,id,open_cents,paid_cents,partial,status,surcharge_cents,total_cents', 'campos da cobrança exatamente os previstos');
 
 console.log('-- família: cada filho separado, vínculo respeitado --');
@@ -118,7 +119,7 @@ console.log('-- recibos --');
 r = await get(pAna, ANA, `/receipts/${pFull.id}`);
 ok(r.status === 200 && r.body.receipt.number === pFull.receipt_no && r.body.receipt.academy === 'Academia Leão' && r.body.receipt.student_name === 'Ana Adulta' && r.body.receipt.amount_cents === 18000
   && r.body.receipt.method_label === 'Pix' && r.body.receipt.charge.description === 'Mensalidade paga' && r.body.receipt.charge_open_cents === 0, 'recibo: número, academia, aluno, valor, forma e cobrança');
-ok(Object.keys(r.body.receipt).sort().join() === 'academy,amount_cents,charge,charge_open_cents,issued_at,method_label,number,paid_at,payer_name,payer_role,student_name' && !/obs interna|staff|note/i.test(r.text), 'recibo sem equipe nem observação interna');
+ok(Object.keys(r.body.receipt).sort().join() === 'academy,amount_cents,charge,charge_open_cents,issued_at,method_label,number,paid_at,payer_name,payer_role,simulated,student_name' && !/obs interna|staff|note/i.test(r.text), 'recibo sem equipe nem observação interna');
 r = await get(pAna, ANA, `/receipts/${pPart.id}`);
 ok(r.status === 200 && r.body.receipt.charge_open_cents === 12000, 'recibo de pagamento parcial informa o saldo que continua em aberto');
 ok((await get(pAna, ANA, `/receipts/${pRev.id}`)).status === 404, 'recibo de pagamento estornado: 404');

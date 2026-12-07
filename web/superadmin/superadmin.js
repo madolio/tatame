@@ -283,8 +283,8 @@
               <button type="button" class="sa-btn" data-detail="${esc(a.id)}">Detalhes</button>
               <select class="sa-select" data-plan-for="${esc(a.id)}">${plans.map(p => `<option value="${esc(p.code)}"${p.code === a.plan_code ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}</select>
               <button type="button" class="sa-btn primary" data-act="activate" data-id="${esc(a.id)}" data-name="${esc(a.name)}">Ativar</button>
-              <select class="sa-select" data-days-for="${esc(a.id)}" aria-label="Dias de extensão"><option value="7">+7d</option><option value="14">+14d</option><option value="30">+30d</option></select>
-              <button type="button" class="sa-btn" data-act="extend_trial" data-id="${esc(a.id)}" data-name="${esc(a.name)}" data-days="${a.days_remaining ?? 0}">Estender</button>
+              ${a.plan_code === 'free' ? '' : `<select class="sa-select" data-days-for="${esc(a.id)}" aria-label="Dias de extensão"><option value="7">+7d</option><option value="14">+14d</option><option value="30">+30d</option></select>
+              <button type="button" class="sa-btn" data-act="extend_trial" data-id="${esc(a.id)}" data-name="${esc(a.name)}" data-days="${a.days_remaining ?? 0}">Estender</button>`}
               <button type="button" class="sa-btn danger" data-act="suspend" data-id="${esc(a.id)}" data-name="${esc(a.name)}">Suspender</button>
             </div></td>
           </tr>`;
@@ -300,11 +300,11 @@
     return `
       <form id="sa-cfg-form" data-cfg-sec="plans">
         <div class="sa-top">
-          <div><h1>Planos &amp; Trial</h1><span class="sa-muted">Catálogo Essencial, Pro e Master, regra de 7 dias grátis e cobrança</span></div>
+          <div><h1>Planos &amp; Trial</h1><span class="sa-muted">Plano Gratuito, catálogo de planos pagos e cobrança</span></div>
           <button type="submit" class="sa-btn primary" ${STATE.savingCfg ? 'disabled' : ''}>${STATE.savingCfg ? 'Salvando…' : 'Salvar alterações'}</button>
         </div>
         <div class="sa-split">
-          <div class="sa-split-info"><h2>Regras de entrada e cobrança</h2><p>Defina a duração padrão do período de teste e qual plano é atribuído na criação de uma nova academia.</p></div>
+          <div class="sa-split-info"><h2>Regras de entrada e cobrança</h2><p>Novas academias entram no Plano Gratuito. As configurações de teste são mantidas para a operação comercial.</p></div>
           <div class="sa-card sa-card-pad">
             <label class="sa-field"><span>Dias de teste grátis (trial)</span><input type="number" min="1" max="30" name="trial_days" value="${esc(c.plans.trial_days)}"></label>
             <label class="sa-field"><span>Plano padrão no trial</span><select name="default_plan">
@@ -333,7 +333,7 @@
       ['App da Equipe (Admin & Professor)', 'https://tatame.madolio.com.br/'],
       ['Portal do Aluno & Família', 'https://tatame.madolio.com.br/aluno/'],
       ['Landing Page Oficial (/lp)', 'https://tatame.madolio.com.br/lp'],
-      ['Cadastro Self-Service (7 dias grátis)', 'https://tatame.madolio.com.br/#criar-academia'],
+      ['Cadastro Self-Service (Plano Gratuito)', 'https://tatame.madolio.com.br/#criar-academia'],
       ['Política de Privacidade (Lojas)', 'https://tatame.madolio.com.br/privacidade'],
       ['Termos de Uso (Lojas)', 'https://tatame.madolio.com.br/termos'],
       ['Suporte e Exclusão de Dados (Lojas)', 'https://tatame.madolio.com.br/suporte']

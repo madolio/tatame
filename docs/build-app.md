@@ -58,3 +58,10 @@ O workflow [`.github/workflows/ios-build.yml`](../.github/workflows/ios-build.ym
   - `APPLE_TEAM_ID`: Team ID da conta Apple Developer.
   - `APPLE_EXPORT_METHOD` *(opcional)*: `app-store-connect` (padrão), `ad-hoc` ou `development`.
   - O workflow gera e publica o artifact **`tatame-ios-ipa`** (`*.ipa`).
+
+## Pix do aluno: demonstração x produção
+- Não há integração com provedor de Pix. O Pix do aluno só existe como **simulação**, ligada por `TATAME_PIX_SANDBOX=1`.
+- **Demo local** (`npm run demo`): já vem ligada.
+- **Homologação** (`tatame-homolog`): para ver a simulação, defina `TATAME_PIX_SANDBOX=1` nas variáveis do projeto no painel da Cloudflare (dados de teste).
+- **Produção**: nunca defina essa variável. Sem ela o Portal mostra "Pix indisponível no momento", o servidor recusa a baixa simulada e a baixa manual da equipe segue funcionando. A simulação também se desliga sozinha se houver `PIX_API_KEY`, `BILLING_API_KEY` ou `BILLING_SECRET_KEY` no ambiente.
+- Toda baixa simulada fica marcada (referência `SIMULACAO-<cobrança>`, etiqueta "Simulação" no Financeiro, no Portal e no recibo), e repetir a simulação não cria nova baixa nem novo recibo.
