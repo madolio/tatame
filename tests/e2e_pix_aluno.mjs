@@ -68,7 +68,7 @@ await step('demo (390px): "Pagar com Pix (simulação)" abre a caixa marcada Sim
   await btn.click(); await p.waitForSelector('.pf-pix-box');
   const box = await p.textContent('.pf-pix-box');
   assert.match(box, /Simulação/); assert.match(box, /ilustrativos e não recebem dinheiro/); assert.match(box, /Simular pagamento/);
-  assert.equal(await p.locator('.pf-pix-box svg[aria-label="QR Code Pix"]').count(), 1);
+  assert.equal(await p.locator('.pf-pix-box svg[aria-label="QR ilustrativo da demonstração Pix"]').count(), 1, 'QR identificado como ilustrativo');
   assert.match(await p.inputValue('.pf-pix-box textarea'), /pix-simulado@tatame\.invalid/);
   assert.ok(await noH(p)); await p.screenshot({ path: `${SHOTS}/demo-caixa-pix.png`, fullPage: true });
   await p.click(`[data-pf-sandbox="${D.charge}"]`);
