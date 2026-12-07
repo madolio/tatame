@@ -692,6 +692,7 @@ async function settlePixCharge(rawDb, { chargeId, txid, amountCents = null, paid
   if (!ch) throw new HttpError(404, 'Cobrança não encontrada.');
   if (academyId && (ch.academy_id || DEFAULT_ACADEMY_ID) !== academyId) throw new HttpError(404, 'Cobrança não encontrada.');
   if (ch.cancelled_at) throw new HttpError(409, 'Cobrança cancelada não recebe pagamento.');
+  // Simulação: referência fixa por cobrança (idempotente) e nunca confundível com uma baixa real.
   const extRef = simulated ? pixSimRef(ch.id) : String(txid || `pix-${chargeId.slice(0, 12)}`).slice(0, 120);
   if (!simulated && pixIsSimulated(extRef)) throw new HttpError(400, 'Referência de pagamento inválida.');
   const reqId = ('pix-' + extRef).slice(0, 64);
@@ -7797,7 +7798,6 @@ async function route(req, env, url, ctx) {
     const whMode = checkWebhookSecret(env?.PIX_WEBHOOK_SECRET || env?.BILLING_WEBHOOK_SECRET, pixGatewayStatus(env, req.url).sandbox_enabled);
     const b = await body();
     const chargeId = idOf(b.charge_id, 'Cobrança', true);
-    if (whMode === 'sandbox') return json({ ok: true, settled: true, ...await settlePixCharge(rawDb, { chargeId, simulated: true }) });
     if (whMode === 'sandbox') return json({ ok: true, settled: true, ...await settlePixCharge(rawDb, { chargeId, simulated: true }) });
     const txid = str(b.txid || `wh-${chargeId.slice(0, 12)}`, { min: 4, max: 120, field: 'txid', required: true });
     const settled = await settlePixCharge(rawDb, { chargeId, txid, amountCents: b.amount_cents ?? null, paidAt: b.paid_at || null });
