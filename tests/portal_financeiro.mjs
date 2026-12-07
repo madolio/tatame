@@ -102,6 +102,7 @@ console.log('-- projeção fechada (nada interno) --');
 const txt = r.text;
 ok(!/staff|reason|motivo|note|obs interna|request_id|external_ref|cancel|Pix devolvido|engano|created_by|updated_at|source|"history"|fin_/i.test(txt), 'a resposta não traz equipe, motivos, observações, ids técnicos nem histórico interno');
 ok(Object.keys(d).sort().join() === 'charges,payments,pix,plans,student,summary,today', 'campos de primeiro nível exatamente os previstos');
+ok(JSON.stringify(d.pix) === '{"available":false,"simulated":false}', 'sem TATAME_PIX_SANDBOX (produção): Pix indisponível, só o resumo disponível/simulação');
 ok(Object.keys(d.charges[0]).sort().join() === 'amount_cents,competence,days_late,description,discount_cents,due_date,id,open_cents,paid_cents,partial,status,surcharge_cents,total_cents', 'campos da cobrança exatamente os previstos');
 
 console.log('-- família: cada filho separado, vínculo respeitado --');

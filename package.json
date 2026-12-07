@@ -40,6 +40,8 @@
     "test:termo": "node tests/termo_parq.mjs",
     "test:experimental": "node tests/experimental_publica.mjs",
     "test:e2e:fase2": "node tests/e2e_fase2.mjs",
+    "test:pix": "node tests/pix_aluno.mjs",
+    "test:e2e:pix": "node tests/e2e_pix_aluno.mjs",
     "test:e2e:home": "node tests/e2e_admin_home.mjs",
     "test:decisoes": "node tests/decisoes_produto.mjs",
     "test:e2e:admin": "node tests/e2e_admin_evolution.mjs",

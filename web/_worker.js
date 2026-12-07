@@ -627,32 +627,24 @@ async function buildSubscriptionPayload(rawDb, scopedDb, academyId, env) {
   };
 }
 
-// ---------- Pix (Provedor plugável Asaas/Mercado Pago + Sandbox local) ----------
-const PIX_SANDBOX_HOSTS = new Set(['localhost', '127.0.0.1', '::1', 'tatame-homolog.pages.dev']);
+// ---------- Pix do aluno no Portal ----------
+// Não há integração com provedor de Pix neste código. Por isso o Pix do aluno só existe como SIMULAÇÃO, em demo e homologação,
+// ligada explicitamente por TATAME_PIX_SANDBOX=1. Sem ela (produção), o Pix fica indisponível: o Portal mostra "Pix indisponível no
+// momento", a consulta das mensalidades segue normal e a baixa continua sendo a manual da equipe (/api/fin/payments).
+// A simulação recusa ligar se houver qualquer credencial real de cobrança no ambiente (defesa contra ligar por engano em produção).
+// O código copia-e-cola da simulação usa uma chave num domínio reservado (.invalid, RFC 2606): ninguém pode registrá-la, então um
+// app de banco não consegue pagar para ela. Cada baixa simulada é marcada (external_ref SIMULACAO-<cobrança> e observação) e é
+// idempotente: repetir a simulação devolve a mesma baixa e o mesmo recibo.
 const PIX_SIM_PREFIX = 'SIMULACAO-';
 const PIX_SIM_KEY = 'pix-simulado@tatame.invalid';
 const PIX_SIM_NOTE = 'SIMULAÇÃO de Pix (demonstração, sem pagamento real)';
 const PIX_UNAVAILABLE = 'Pix indisponível no momento. A academia pode registrar o pagamento por outro meio.';
+const pixLiveCredentials = env => ['PIX_API_KEY', 'BILLING_API_KEY', 'BILLING_SECRET_KEY'].some(k => String(env?.[k] || '').trim());
+const pixSandboxEnabled = env => String(env?.TATAME_PIX_SANDBOX || '').trim() === '1' && !pixLiveCredentials(env);
 const pixSimRef = chargeId => PIX_SIM_PREFIX + chargeId;
 const pixIsSimulated = ref => String(ref || '').startsWith(PIX_SIM_PREFIX);
-function pixSandboxEnabled(env, requestUrl) {
-  let host = '';
-  try { host = new URL(requestUrl).hostname.toLowerCase(); } catch {}
-  return String(env?.TATAME_PIX_SANDBOX || '').trim() === '1'
-    && !['PIX_API_KEY', 'BILLING_API_KEY', 'BILLING_SECRET_KEY'].some(k => String(env?.[k] || '').trim())
-    && PIX_SANDBOX_HOSTS.has(host);
-}
-function pixGatewayStatus(env, requestUrl) {
-  const provider = String(env?.PIX_PROVIDER || env?.BILLING_PROVIDER || '').trim().toLowerCase();
-  const apiKey = String(env?.PIX_API_KEY || env?.BILLING_API_KEY || '').trim();
-  const configured = Boolean(provider && apiKey);
-  const sandboxEnabled = !configured && pixSandboxEnabled(env, requestUrl);
-  return {
-    configured,
-    sandbox_enabled: sandboxEnabled,
-    mode: sandboxEnabled ? 'sandbox' : 'manual',
-    provider: sandboxEnabled ? 'simulacao' : null
-  };
+function pixGatewayStatus(env) {
+  return pixSandboxEnabled(env) ? { available: true, simulated: true, mode: 'sandbox', provider: 'simulacao' } : { available: false, simulated: false, mode: 'off', provider: null };
 }
 
 function pixEmvField(id, val) {
@@ -670,7 +662,7 @@ function pixCrc16(payload) {
 }
 
 function buildPixBrCode({ txid, amountCents, merchantName = 'TATAME ACADEMIA', city = 'SAO PAULO', key }) {
-  if (!String(key || '').trim()) throw new HttpError(503, 'Chave Pix não configurada.');
+  if (!key) throw new Error('chave Pix obrigatória');
   const clean = (s, max) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9 .@-]/g, '').trim().slice(0, max) || 'TATAME';
   const gui = pixEmvField('00', 'br.gov.bcb.pix') + pixEmvField('01', clean(key, 72));
   const amt = (Number(amountCents || 0) / 100).toFixed(2);
@@ -692,6 +684,7 @@ async function settlePixCharge(rawDb, { chargeId, txid, amountCents = null, paid
   if (!ch) throw new HttpError(404, 'Cobrança não encontrada.');
   if (academyId && (ch.academy_id || DEFAULT_ACADEMY_ID) !== academyId) throw new HttpError(404, 'Cobrança não encontrada.');
   if (ch.cancelled_at) throw new HttpError(409, 'Cobrança cancelada não recebe pagamento.');
+  // Simulação: referência fixa por cobrança (idempotente) e nunca confundível com uma baixa real.
   const extRef = simulated ? pixSimRef(ch.id) : String(txid || `pix-${chargeId.slice(0, 12)}`).slice(0, 120);
   if (!simulated && pixIsSimulated(extRef)) throw new HttpError(400, 'Referência de pagamento inválida.');
   const reqId = ('pix-' + extRef).slice(0, 64);
@@ -714,7 +707,7 @@ async function settlePixCharge(rawDb, { chargeId, txid, amountCents = null, paid
           SELECT ?, c.id, c.student_id, ?, 'pix', ?, ?, (SELECT coalesce(max(receipt_no), 0) + 1 FROM /*global*/ fin_payments), 'gateway', ?, ?, NULL
           FROM fin_charges c WHERE c.id = ? AND c.cancelled_at IS NULL AND c.paid_cents + ? <= (c.amount_cents - c.discount_cents + c.surcharge_cents)`)
           .bind(payId, amount, pDate, note, extRef, reqId, ch.id, amount),
-        audit(scoped, 'pix_payment_settled', { actor: null, target: ['student', ch.student_id], detail: { cobranca: ch.id, valor: amount, ...(simulated ? { simulado: true } : {}) } })
+        audit(scoped, 'pix_payment_settled', { actor: null, target: ['student', ch.student_id], detail: { cobranca: ch.id, valor: amount, simulado: simulated } })
       ]);
       break;
     } catch (e) {
@@ -1639,8 +1632,7 @@ async function portalRoute(req, rawDb, path, method, body, ctx, scopedTables = n
     if (!sid) throw new HttpError(404, 'Aluno não encontrado.');
     await finPortalGuard(db);
     if (m[2]) return json(await finPortalReceipt(db, sid, m[2]));
-    const settings = await getSettings(db), gw = pixGatewayStatus(env, req.url);
-    return json({ ...(await finPortalView(db, sid)), pix: { available: gw.mode === 'sandbox' || Boolean(String(settings.pix_key || '').trim()), simulated: gw.mode === 'sandbox' } });
+    return json({ ...(await finPortalView(db, sid)), pix: (({ available, simulated }) => ({ available, simulated }))(pixGatewayStatus(env)) });
   }
 
   // ----- Pix no Portal (geração de cobrança + confirmação sandbox) -----
@@ -1652,30 +1644,16 @@ async function portalRoute(req, rawDb, path, method, body, ctx, scopedTables = n
     if (!ch || ch.cancelled_at) throw new HttpError(404, 'Cobrança não encontrada.');
     const open = (ch.amount_cents - ch.discount_cents + ch.surcharge_cents) - ch.paid_cents;
     if (open <= 0) throw new HttpError(409, 'Esta cobrança já está quitada.');
-    const gw = pixGatewayStatus(env, req.url);
-    const settings = await getSettings(db);
-    const pixKey = String(settings.pix_key || '').trim();
-    if (gw.mode !== 'sandbox' && !pixKey) throw new HttpError(503, PIX_UNAVAILABLE, 'PIX_UNAVAILABLE');
-    const txid = gw.mode === 'sandbox'
-      ? `TTPIX${ch.id.replace(/-/g, '').slice(0, 14).toUpperCase()}DEMO`
-      : `TTPIX${ch.id.replace(/-/g, '').slice(0, 14).toUpperCase()}${String(open).slice(0, 6)}`;
-    const brCode = buildPixBrCode({ txid, amountCents: open, merchantName: gw.mode === 'sandbox' ? 'TATAME SIMULACAO' : settings.academy_name || 'TATAME ACADEMIA', key: gw.mode === 'sandbox' ? PIX_SIM_KEY : pixKey });
+    const gw = pixGatewayStatus(env);
+    if (!gw.available) throw new HttpError(503, PIX_UNAVAILABLE, 'PIX_UNAVAILABLE');
+    const txid = (PIX_SIM_PREFIX + ch.id.replace(/-/g, '')).slice(0, 25);
+    const brCode = buildPixBrCode({ txid, amountCents: open, merchantName: 'TATAME SIMULACAO', key: PIX_SIM_KEY });
     const expiresAt = new Date(Date.now() + 24 * 3600 * 1000).toISOString();
     return json({
       ok: true,
-      pix: {
-        txid,
-        charge_id: ch.id,
-        student_id: sid,
-        description: ch.description,
-        amount_cents: open,
-        br_code: brCode,
-        expires_at: expiresAt,
-        mode: gw.mode,
-        provider: gw.provider,
-        simulated: gw.mode === 'sandbox',
-        ...(gw.mode === 'sandbox' ? { notice: 'Simulação de demonstração: QR e código copia-e-cola são ilustrativos e não transferem dinheiro. Use apenas “Simular pagamento”.' } : {})
-      }
+      pix: { txid, charge_id: ch.id, student_id: sid, description: ch.description, amount_cents: open, br_code: brCode, expires_at: expiresAt,
+        mode: gw.mode, provider: gw.provider, simulated: true,
+        notice: 'Simulação: este QR Code e o copia-e-cola são ilustrativos e não recebem dinheiro.' }
     });
   }
 
@@ -1683,8 +1661,8 @@ async function portalRoute(req, rawDb, path, method, body, ctx, scopedTables = n
     const sid = me.students.some(s => s.id === m[1]) ? m[1] : null;
     if (!sid) throw new HttpError(404, 'Aluno não encontrado.');
     await finPortalGuard(db);
-    const gw = pixGatewayStatus(env, req.url);
-    if (!gw.sandbox_enabled) throw new HttpError(403, 'Simulação de pagamento indisponível neste ambiente.', 'PIX_SIMULATION_DISABLED');
+    // Fora do sandbox explícito (produção), nenhuma versão do app consegue dar baixa simulada: a recusa é do servidor.
+    if (!pixSandboxEnabled(env)) throw new HttpError(403, 'Simulação de pagamento indisponível neste ambiente.', 'PIX_SIMULATION_DISABLED');
     const ch = await first(db, 'SELECT * FROM fin_charges WHERE id = ? AND student_id = ?', m[2], sid);
     if (!ch || ch.cancelled_at) throw new HttpError(404, 'Cobrança não encontrada.');
     const settled = await settlePixCharge(rawDb, { chargeId: ch.id, simulated: true, academyId: db._academyId || null });
@@ -7794,11 +7772,12 @@ async function route(req, env, url, ctx) {
   };
 
   if (path === '/api/webhooks/pix' && method === 'POST') {
-    const whMode = checkWebhookSecret(env?.PIX_WEBHOOK_SECRET || env?.BILLING_WEBHOOK_SECRET, pixGatewayStatus(env, req.url).sandbox_enabled);
+    // Regra da main (PR #30): o cabeçalho de sandbox só vale com TATAME_PIX_SANDBOX=1 (e sem credencial real); a checagem dupla é proposital.
+    const whMode = checkWebhookSecret(env?.PIX_WEBHOOK_SECRET || env?.BILLING_WEBHOOK_SECRET, pixSandboxEnabled(env));
+    if (whMode === 'sandbox' && !pixSandboxEnabled(env)) throw new HttpError(401, 'Webhook não autorizado.');
     const b = await body();
     const chargeId = idOf(b.charge_id, 'Cobrança', true);
-    if (whMode === 'sandbox') return json({ ok: true, settled: true, ...await settlePixCharge(rawDb, { chargeId, simulated: true }) });
-    if (whMode === 'sandbox') return json({ ok: true, settled: true, ...await settlePixCharge(rawDb, { chargeId, simulated: true }) });
+    if (whMode === 'sandbox') return json({ ok: true, settled: true, ...(await settlePixCharge(rawDb, { chargeId, simulated: true })) });
     const txid = str(b.txid || `wh-${chargeId.slice(0, 12)}`, { min: 4, max: 120, field: 'txid', required: true });
     const settled = await settlePixCharge(rawDb, { chargeId, txid, amountCents: b.amount_cents ?? null, paidAt: b.paid_at || null });
     return json({ ok: true, settled: true, ...settled });

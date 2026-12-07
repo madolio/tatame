@@ -46,15 +46,11 @@
       <div style="display:flex;flex-wrap:wrap;gap:14px;align-items:center">
         ${px.mode === 'sandbox' ? pixQrSvg(px.br_code) : ''}
         <div style="flex:1;min-width:200px">
-          <div style="font-weight:600;margin-bottom:4px">Pix · ${brl(px.amount_cents)} ${px.simulated ? '<span class="pill warn pf-sim-tag" style="margin-left:6px">Simulação</span>' : ''}</div>
-          <div class="ps-meta" style="margin-bottom:8px">${px.mode === 'sandbox'
-            ? '<b>Demonstração:</b> QR e código copia-e-cola são ilustrativos e não recebem dinheiro. Use apenas “Simular pagamento”.'
-            : px.mode === 'manual'
-              ? 'Pix manual da academia. Envie o comprovante à equipe; a cobrança permanece pendente até a baixa manual autorizada.'
-              : 'Use o código Pix copia-e-cola. A cobrança só será baixada após confirmação do provedor.'}</div>
+          <div style="font-weight:600;margin-bottom:4px">Pix · ${brl(px.amount_cents)} <span class="pill warn pf-sim-tag" style="margin-left:6px">Simulação</span></div>
+          <div class="ps-meta pf-sim-note" style="margin-bottom:8px">Ambiente de demonstração: o QR Code e o código abaixo são ilustrativos e não recebem dinheiro. Use "Simular pagamento" para ver a baixa e o recibo.</div>
           <textarea readonly rows="2" style="width:100%;font-size:11.5px;padding:8px;border-radius:8px;background:rgba(0,0,0,0.35);color:inherit;border:1px solid rgba(255,255,255,0.12);resize:none">${esc(px.br_code)}</textarea>
           <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px">
-            <button type="button" class="btn sm" data-pf-copy="${esc(px.br_code)}">${px.mode === 'sandbox' ? 'Copiar código ilustrativo' : 'Pix Copia e Cola'}</button>
+            <button type="button" class="btn sm" data-pf-copy="${esc(px.br_code)}">Pix Copia e Cola</button>
             ${px.simulated ? `<button type="button" class="btn sm ghost" data-pf-sandbox="${esc(ch.id)}" ${ST.pixBusy ? 'disabled' : ''}>${ST.pixBusy ? 'Simulando…' : 'Simular pagamento'}</button>` : ''}
           </div>
         </div>
@@ -95,7 +91,7 @@
         <span class="pill ${tone}">${label}</span></div>
       <div class="pf-amt"><b class="pf-num">${brl(ch.total_cents)}</b>${extra ? `<span class="ps-meta">${esc(extra)}</span>` : ''}</div>
       ${ch.paid_cents > 0 && ch.status !== 'paga' ? `<div class="ps-meta">Pago ${brl(ch.paid_cents)} · falta ${brl(ch.open_cents)}</div>` : ''}
-      ${ch.status !== 'paga' && ch.open_cents > 0 ? (ST.data?.pix?.available ? `<div style="margin-top:10px"><button type="button" class="btn sm" data-pf-pix="${esc(ch.id)}">${ST.pix && ST.pix.charge_id === ch.id ? 'Ocultar Pix' : `Pagar com Pix${ST.data.pix.simulated ? ' (simulação)' : ''}`}</button></div>${pixBox(ch)}` : `<div class="ps-meta pf-pix-off" style="margin-top:10px">Pix indisponível no momento.${ST.pixError ? ` ${esc(ST.pixError)}` : ''}</div>`) : ''}
+      ${ch.status !== 'paga' && ch.open_cents > 0 ? (ST.data && ST.data.pix && ST.data.pix.available ? `<div style="margin-top:10px"><button type="button" class="btn sm" data-pf-pix="${esc(ch.id)}">${ST.pix && ST.pix.charge_id === ch.id ? 'Ocultar Pix' : `Pagar com Pix${ST.data.pix.simulated ? ' (simulação)' : ''}`}</button></div>${pixBox(ch)}` : '<div class="ps-meta pf-pix-off" style="margin-top:10px">Pix indisponível no momento.</div>') : ''}
     </article>`;
   }
   function paymentRow(p) {
@@ -182,9 +178,8 @@
           if (wrap) { location.hash = '#/mensalidades'; window.dispatchEvent(new HashChangeEvent('hashchange')); }
         }
       } catch (err) {
-        ST.pixError = err.message || 'Não foi possível gerar o Pix agora.';
-        if (err.status === 503) ST.data.pix = { available: false, simulated: false };
-        P.refresh?.();
+        if (ST.data) { ST.data.pix = { available: false, simulated: false }; window.dispatchEvent(new HashChangeEvent('hashchange')); }
+        else alert(err.message || 'Pix indisponível no momento.');
       } finally {
         pixBtn.disabled = false;
       }

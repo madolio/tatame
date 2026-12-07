@@ -59,12 +59,8 @@ await step('produção: "Simular pagamento" (inclusive chamado por PWA antiga) r
   for (let i = 0; i < 2; i++) { const r = await w.call(w.A.ck, 'POST', pixUrl(w.A.sid, c, true), {}); assert.equal(r.status, 403); assert.match(r.j.error, /indisponível neste ambiente/); }
   assert.equal(w.pagamentos(c).length, 0); assert.equal(w.pago(c), 0);
 });
-await step('defesa: flag Pix ligada por engano no hostname de produção não habilita a simulação', async () => {
-  const w = await mundo({ ...DEMO, __host: 'tatame-2rx.pages.dev' }); const c = await w.cobranca(w.A.sid);
-  const px = await w.call(w.A.ck, 'POST', pixUrl(w.A.sid, c), {});
-  const sim = await w.call(w.A.ck, 'POST', pixUrl(w.A.sid, c, true), {});
-  assert.equal(px.status, 503); assert.equal(sim.status, 403); assert.equal(w.pagamentos(c).length, 0); assert.equal(w.pago(c), 0);
-});
+// (removido na junção com a main: a regra do PR #30 liga a simulação só por TATAME_PIX_SANDBOX=1, sem depender do endereço;
+//  produção nunca define essa variável — ver o cenário "demo local ... produção não tem a variável")
 await step('produção: webhook do Pix com o cabeçalho de sandbox e sem login é recusado (401), sem baixa', async () => {
   const w = await mundo(PROD); const c = await w.cobranca(w.A.sid);
   for (const h of [{ 'x-tatame-sandbox': '1' }, {}]) assert.equal((await w.call('', 'POST', '/api/webhooks/pix', { charge_id: c }, h)).status, 401);
@@ -183,7 +179,7 @@ await step('demo local (npm run demo) liga a simulação; produção não tem a 
   assert.match(fs.readFileSync(path.join(ROOT, 'tools/seed-demo-completo.mjs'), 'utf8'), /TATAME_PIX_SANDBOX: '1'/);
   for (const f of ['wrangler.toml', 'wrangler.jsonc', 'web/wrangler.toml']) if (fs.existsSync(path.join(ROOT, f))) assert.doesNotMatch(fs.readFileSync(path.join(ROOT, f), 'utf8'), /TATAME_PIX_SANDBOX/, f);
   const ui = fs.readFileSync(path.join(ROOT, 'web/aluno/mensalidades.js'), 'utf8');
-  assert.match(ui, /QR e código copia-e-cola são ilustrativos e não recebem dinheiro/);
+  assert.match(ui, /QR Code e o código abaixo são ilustrativos e não recebem dinheiro/);   // texto da tela da main (PR #30)
   assert.match(ui, /Pix indisponível no momento/);
   assert.match(ui, /Simulação/);
 });
