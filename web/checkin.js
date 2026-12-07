@@ -336,7 +336,7 @@ const ckWhen = iso => { try { return new Intl.DateTimeFormat('pt-BR', { timeZone
 const ckAgo = iso => { const m = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60000)); return m < 1 ? 'agora' : m < 60 ? `há ${m} min` : `às ${ckWhen(iso)}`; };
 
 async function ckLoadReqs() {
-  if (CKR.off) return;
+  if (CKR.off || onFreePlan()) return;
   try { const r = await api('GET', '/api/checkin/requests'); CKR.items = r.items; CKR.err = ''; }
   catch (e) { if (e.status === 401) return; if (e.status === 501) { CKR.off = true; CKR.items = null; } else CKR.err = e.message; }
   ckBadge();
