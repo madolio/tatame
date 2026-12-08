@@ -1,0 +1,35 @@
+name: Android App Bundle (Play)
+on:
+  push:
+    branches: [build/play-internal]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  bundle:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+      - run: npm ci
+      - run: npx cap sync android
+      - name: Exclude backend from mobile assets
+        run: rm -f android/app/src/main/assets/public/_worker.js
+      - name: Build release bundle
+        working-directory: android
+        run: bash gradlew bundleRelease -PplayVersionCode="$GITHUB_RUN_NUMBER"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tatame-play-unsigned
+          path: android/app/build/outputs/bundle/release/app-release.aab
+          if-no-files-found: error

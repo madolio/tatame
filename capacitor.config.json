@@ -8,6 +8,10 @@
     "iosScheme": "capacitor"
   },
   "plugins": {
+    "SystemBars": {
+      "insetsHandling": "css",
+      "initialViewportFitValueHint": "cover"
+    },
     "SplashScreen": {
       "launchShowDuration": 1200,
       "launchAutoHide": true,

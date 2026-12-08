@@ -2,6 +2,14 @@
    Mobile-first, preservação da identidade escura + Archivo condensada + faixa preta.
    Desktop (>= 960px): composição editorial em duas colunas (apresentação à esquerda, superfície de acesso à direita). */
 
+.ax-page, .ob-shell {
+  /* O Capacitor pode informar os recuos pela WebView quando env() retorna zero. */
+  --ax-safe-top: max(env(safe-area-inset-top, 0px), var(--safe-area-inset-top, 0px));
+  --ax-safe-bottom: max(env(safe-area-inset-bottom, 0px), var(--safe-area-inset-bottom, 0px));
+  --ax-safe-left: max(env(safe-area-inset-left, 0px), var(--safe-area-inset-left, 0px));
+  --ax-safe-right: max(env(safe-area-inset-right, 0px), var(--safe-area-inset-right, 0px));
+}
+
 .ax-page {
   position: relative;
   min-height: 100dvh;
@@ -35,7 +43,8 @@
   flex-direction: column;
   max-width: 1140px;
   margin: 0 auto;
-  padding: max(18px, env(safe-area-inset-top)) 16px max(28px, env(safe-area-inset-bottom));
+  padding: max(18px, var(--ax-safe-top)) max(16px, var(--ax-safe-right))
+    calc(28px + var(--ax-safe-bottom)) max(16px, var(--ax-safe-left));
 }
 
 /* Cabeçalho superior compacto no mobile */
@@ -806,7 +815,8 @@
 /* Desktop >= 960px: composição em 2 colunas */
 @media (min-width: 960px) {
   .ax-shell {
-    padding: 28px 40px 36px;
+    padding: max(28px, var(--ax-safe-top)) max(40px, var(--ax-safe-right))
+      calc(36px + var(--ax-safe-bottom)) max(40px, var(--ax-safe-left));
   }
 
   .ax-topbar {
@@ -949,7 +959,8 @@
   flex: 1;
   display: flex;
   flex-direction: column;
-  padding: calc(16px + env(safe-area-inset-top, 0px)) 20px calc(20px + env(safe-area-inset-bottom, 0px));
+  padding: calc(16px + var(--ax-safe-top)) max(20px, var(--ax-safe-right))
+    calc(20px + var(--ax-safe-bottom)) max(20px, var(--ax-safe-left));
 }
 .ob-top {
   display: flex;
@@ -1221,6 +1232,7 @@
   font-size: 13.5px;
   font-weight: 600;
   cursor: pointer;
+  min-height: 44px;
   padding: 6px 4px;
 }
 .ob-link:hover { color: #F2F2F3; }
