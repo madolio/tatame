@@ -18,8 +18,8 @@ const BASE = expectedAfter(['000_base.sql']);
 const FINAL = expectedAfter(migrationFiles());
 
 try {
-  ok(migrationFiles().join() === '000_base.sql,001_recuperacao_senha.sql,002_marcador_de_chamada.sql,003_auditoria_e_ultimo_admin.sql,004_agenda_cancelamento.sql,005_portal_aluno.sql,006_diario_de_aulas.sql,007_checkin_solicitacoes.sql,008_crm.sql,009_estoque.sql,010_graduacao.sql,011_avisos.sql,012_turmas_matriculas.sql,013_eventos_campeonatos.sql,014_financeiro.sql,015_comunicacao_automacoes.sql,016_convites_acesso.sql,017_saas_academies_plans.sql,018_termo_parq.sql', 'migrações encontradas em ordem: 000 a 017');
-  ok(diffSchemas(FINAL, fpOf(make('schemasql', readFileSync(MIGRATIONS_DIR + '../schema.sql', 'utf8')))).length === 0, 'schema.sql e cadeia 000..014 sem diferenças');
+  ok(migrationFiles().join() === '000_base.sql,001_recuperacao_senha.sql,002_marcador_de_chamada.sql,003_auditoria_e_ultimo_admin.sql,004_agenda_cancelamento.sql,005_portal_aluno.sql,006_diario_de_aulas.sql,007_checkin_solicitacoes.sql,008_crm.sql,009_estoque.sql,010_graduacao.sql,011_avisos.sql,012_turmas_matriculas.sql,013_eventos_campeonatos.sql,014_financeiro.sql,015_comunicacao_automacoes.sql,016_convites_acesso.sql,017_saas_academies_plans.sql,018_termo_parq.sql,019_free_plan.sql,020_vinculo_academia.sql', 'migrações encontradas em ordem: 000 a 020');
+  ok(diffSchemas(FINAL, fpOf(make('schemasql', readFileSync(MIGRATIONS_DIR + '../schema.sql', 'utf8')))).length === 0, 'schema.sql e cadeia 000..020 sem diferenças');
   const base = sqlOf('000_base.sql');
   ok(kinds(BASE, make('igual', base)).length === 0, 'banco igual a 17f1fbd: nenhuma diferença');
 

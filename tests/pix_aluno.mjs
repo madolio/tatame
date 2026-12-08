@@ -1,4 +1,4 @@
-// Pix do aluno no Portal: separação entre DEMO/HOMOLOGAÇÃO (simulação marcada, só com TATAME_PIX_SANDBOX=1) e PRODUÇÃO (sem gateway:
+﻿// Pix do aluno no Portal: separação entre DEMO/HOMOLOGAÇÃO (simulação marcada, só com TATAME_PIX_SANDBOX=1) e PRODUÇÃO (sem gateway:
 // "Pix indisponível no momento", baixa simulada bloqueada no servidor para qualquer versão do app, consulta e baixa manual preservadas).
 // Também: chave fixa removida, simulação idempotente (repetir não duplica baixa nem recibo) e marcada no Financeiro, no Portal e no recibo.
 import assert from 'node:assert';
@@ -17,9 +17,11 @@ const PROD = {};                                         // produção hoje: nen
 const DEMO = { TATAME_PIX_SANDBOX: '1' };                // demo local / homologação
 async function mundo(extraEnv) {
   const DB = makeD1(); DB.load(path.join(ROOT, 'db/schema.sql'));
-  const env = { DB, ASSETS: { fetch: () => new Response('') }, ...extraEnv };
+  const { __host, ...vars } = extraEnv;
+  const env = { DB, ASSETS: { fetch: () => new Response('') }, ...vars };
+  const host = __host || (vars.TATAME_PIX_SANDBOX === '1' ? 'tatame-homolog.pages.dev' : 'tatame-2rx.pages.dev');
   const call = async (ck, method, p, body, headers = {}, envOver = null) => {
-    const r = await W.fetch(new Request('https://tatame.test' + p, { method, headers: { 'content-type': 'application/json', 'x-tatame': '1', ...(ck ? { cookie: ck } : {}), ...headers },
+    const r = await W.fetch(new Request(`https://${host}` + p, { method, headers: { 'content-type': 'application/json', 'x-tatame': '1', ...(ck ? { cookie: ck } : {}), ...headers },
       body: body !== undefined ? JSON.stringify(body) : undefined }), envOver ? { ...env, ...envOver } : env);
     let j = null; try { j = await r.json(); } catch {}
     return { status: r.status, j, ck: r.headers.getSetCookie().map(c => c.split(';')[0]).join('; ') };
@@ -57,6 +59,8 @@ await step('produção: "Simular pagamento" (inclusive chamado por PWA antiga) r
   for (let i = 0; i < 2; i++) { const r = await w.call(w.A.ck, 'POST', pixUrl(w.A.sid, c, true), {}); assert.equal(r.status, 403); assert.match(r.j.error, /indisponível neste ambiente/); }
   assert.equal(w.pagamentos(c).length, 0); assert.equal(w.pago(c), 0);
 });
+// (removido na junção com a main: a regra do PR #30 liga a simulação só por TATAME_PIX_SANDBOX=1, sem depender do endereço;
+//  produção nunca define essa variável — ver o cenário "demo local ... produção não tem a variável")
 await step('produção: webhook do Pix com o cabeçalho de sandbox e sem login é recusado (401), sem baixa', async () => {
   const w = await mundo(PROD); const c = await w.cobranca(w.A.sid);
   for (const h of [{ 'x-tatame-sandbox': '1' }, {}]) assert.equal((await w.call('', 'POST', '/api/webhooks/pix', { charge_id: c }, h)).status, 401);
@@ -70,6 +74,34 @@ await step('produção: a baixa manual autorizada da equipe continua funcionando
   const rec = await w.call(w.A.ck, 'GET', `/api/portal/students/${w.A.sid}/finance/receipts/${p.j.payment.id}`);
   assert.equal(rec.status, 200); assert.equal(rec.j.receipt.simulated, false);
 });
+await step('baixa manual: se D1 não devolver meta.changes, a API confere o pagamento persistido e não retorna falso 409', async () => {
+  const w = await mundo(PROD); const c = await w.cobranca(w.A.sid), batch = w.DB.batch.bind(w.DB);
+  w.DB.batch = async stmts => {
+    const out = await batch(stmts);
+    if (/INSERT INTO fin_payments/i.test(stmts[0]?.sql || '')) {
+      out[0].meta = { ...out[0].meta };
+      delete out[0].meta.changes; // simula adaptador D1 que confirma o batch sem metadado de linhas afetadas
+    }
+    return out;
+  };
+  const r = await w.call(w.adm, 'POST', '/api/fin/payments', { charge_id: c, amount_cents: 20000, method: 'pix', request_id: 'manual-no-changes-meta' });
+  assert.equal(r.status, 201, r.j?.error); assert.equal(r.j.payment.simulated, false);
+  assert.equal(w.pagamentos(c).length, 1); assert.equal(w.pago(c), 20000);
+});
+await step('interruptor mensalidades desligado bloqueia leitura e demo do Portal no backend, sem bloquear baixa manual', async () => {
+  const w = await mundo(DEMO); const c = await w.cobranca(w.A.sid);
+  assert.equal((await w.call(w.adm, 'PUT', '/api/fin/portal-settings', { enabled: false })).status, 200);
+  assert.equal((await w.call(w.A.ck, 'GET', `/api/portal/students/${w.A.sid}/finance`)).status, 501);
+  assert.equal((await w.call(w.A.ck, 'POST', pixUrl(w.A.sid, c, true), {})).status, 501, 'PWA antiga também passa pelo bloqueio do Portal');
+  const manual = await w.call(w.adm, 'POST', '/api/fin/payments', { charge_id: c, amount_cents: 20000, method: 'pix', request_id: 'portal-off-manual' });
+  assert.equal(manual.status, 201); assert.equal(w.pago(c), 20000); assert.equal(manual.j.payment.simulated, false);
+});
+await step('TATAME_BILLING_SANDBOX não habilita simulação de Pix', async () => {
+  const w = await mundo({ TATAME_BILLING_SANDBOX: '1' }); const c = await w.cobranca(w.A.sid);
+  assert.equal((await w.call(w.A.ck, 'POST', pixUrl(w.A.sid, c), {})).status, 503);
+  assert.equal((await w.call(w.A.ck, 'POST', pixUrl(w.A.sid, c, true), {})).status, 403);
+  assert.equal(w.pagamentos(c).length, 0);
+});
 await step('defesa: TATAME_PIX_SANDBOX=1 é ignorado se houver credencial real de cobrança no ambiente', async () => {
   for (const k of ['PIX_API_KEY', 'BILLING_API_KEY', 'BILLING_SECRET_KEY']) {
     const w = await mundo({ ...DEMO, [k]: 'chave-real' }); const c = await w.cobranca(w.A.sid);
@@ -81,7 +113,7 @@ await step('defesa: TATAME_PIX_SANDBOX=1 é ignorado se houver credencial real d
 });
 await step('a chave Pix fixa saiu do código', async () => {
   const src = fs.readFileSync(path.join(ROOT, 'web/_worker.js'), 'utf8');
-  assert.ok(!src.includes('pix@tatame.app')); assert.ok(!/key = '[^']+@/.test(src), 'nenhuma chave padrão no gerador do BR Code');
+  assert.ok(!src.includes('pix@tatame.app')); assert.match(src, /pix-simulado@tatame\.invalid/);
 });
 await step('webhook com segredo (provedor real) continua dando baixa real, nunca marcada como simulação; não aceita referência SIMULACAO-', async () => {
   const w = await mundo(PROD); const c = await w.cobranca(w.A.sid), sec = { PIX_WEBHOOK_SECRET: 'segredo-pix-1234567' };
@@ -111,7 +143,7 @@ await step('demo: "Simular pagamento" dá a baixa marcada como simulação (Fina
   const staff = await w.call(w.adm, 'GET', '/api/fin/payments'); assert.equal(staff.j.items.find(x => x.id === p.id).simulated, true);
   const f = await w.call(w.A.ck, 'GET', `/api/portal/students/${w.A.sid}/finance`); assert.equal(f.j.payments.find(x => x.id === p.id).simulated, true);
   const rec = await w.call(w.A.ck, 'GET', `/api/portal/students/${w.A.sid}/finance/receipts/${p.id}`); assert.equal(rec.j.receipt.simulated, true);
-  const au = w.q("SELECT detail FROM audit_log WHERE event = 'pix_payment_settled'"); assert.equal(au.length, 1); assert.equal(JSON.parse(au[0].detail).simulado, true);
+  const au = w.q("SELECT detail FROM audit_log WHERE event = 'pix_payment_settled'"); assert.equal(au.length, 1); assert.deepEqual(JSON.parse(au[0].detail), { cobranca: c, valor: 20000, simulado: true }, au[0].detail);
 });
 await step('demo: repetir a simulação não duplica baixa nem recibo (mesmo pagamento, mesmo nº de recibo)', async () => {
   const w = await mundo(DEMO); const c = await w.cobranca(w.A.sid);
@@ -146,6 +178,10 @@ await step('demo: cobrança já paga manualmente não recebe simulação (409) e
 await step('demo local (npm run demo) liga a simulação; produção não tem a variável no código de deploy', async () => {
   assert.match(fs.readFileSync(path.join(ROOT, 'tools/seed-demo-completo.mjs'), 'utf8'), /TATAME_PIX_SANDBOX: '1'/);
   for (const f of ['wrangler.toml', 'wrangler.jsonc', 'web/wrangler.toml']) if (fs.existsSync(path.join(ROOT, f))) assert.doesNotMatch(fs.readFileSync(path.join(ROOT, f), 'utf8'), /TATAME_PIX_SANDBOX/, f);
+  const ui = fs.readFileSync(path.join(ROOT, 'web/aluno/mensalidades.js'), 'utf8');
+  assert.match(ui, /QR Code e o código abaixo são ilustrativos e não recebem dinheiro/);   // texto da tela da main (PR #30)
+  assert.match(ui, /Pix indisponível no momento/);
+  assert.match(ui, /Simulação/);
 });
 
 if (fails) { console.error(`\n${fails} FALHA(S)`); process.exit(1); }

@@ -46,7 +46,7 @@ try {
   ok(verifyContent(s2, m2).ok && m2.migrations.join() === '000_base.sql,001_recuperacao_senha.sql', '--sem-002 continua igual: 000 e 001 registradas');
   const full = await syntheticSql('completo');
   const mf = buildManifest(full, { source_env: 'sintetico', source_database: 'x', wrangler: 'n/a', anonymized: true });
-  ok(verifyContent(full, mf).ok && mf.migrations.length === 19, 'completo: 000 a 018 registradas');
+  ok(verifyContent(full, mf).ok && mf.migrations.length === 21, 'completo: 000 a 020 registradas');
   await assert.rejects(syntheticSql('outra'), /variante desconhecida/); ok(true, 'variante desconhecida recusada');
   console.log('\nSINTÉTICO OK');
 } finally { try { rmSync(tmp, { recursive: true, force: true }); } catch { /* Windows: arquivo aberto após falha */ } }

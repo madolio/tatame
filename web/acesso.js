@@ -67,7 +67,7 @@
           <h1>${title}</h1>
           <p class="ax-lead">${lead}</p>
           <div class="ax-pillars">
-            <div class="ax-pillar"><span class="ax-pillar-ic">${axIco('calendar', 18)}</span><div><b>Chamada, agenda e check-in</b><span>Controle diário das turmas e confirmação rápida de presença no tatame.</span></div></div>
+            <div class="ax-pillar"><span class="ax-pillar-ic">${axIco('calendar', 18)}</span><div><b>Chamada avulsa no Plano Gratuito</b><span>Cadastre seus alunos e registre presenças sem configurar turmas ou horários fixos.</span></div></div>
             <div class="ax-pillar"><span class="ax-pillar-ic">${axIco('medal', 18)}</span><div><b>Graduação e evolução técnica</b><span>Critérios claros por faixa, histórico imutável e acompanhamento individual.</span></div></div>
             <div class="ax-pillar"><span class="ax-pillar-ic">${axIco('users', 18)}</span><div><b>Portal do aluno e CRM integrados</b><span>Comunicação com alunos, responsáveis e interessados sem planilhas soltas.</span></div></div>
           </div>
@@ -263,7 +263,7 @@
     `, {
       kicker: 'Caminho A · Primeiro acesso',
       heroTitle: 'Configure sua academia <em>em poucos minutos.</em>',
-      heroLead: 'Você será o primeiro administrador e poderá cadastrar turmas, alunos, professores e convites do Portal.'
+      heroLead: 'Comece cadastrando seus alunos. No Plano Gratuito, abra Chamadas para registrar uma aula avulsa, sem configurar turmas ou horários fixos.'
     });
 
     const form = $('#auth');
@@ -440,7 +440,7 @@
     if (AX.view !== 'token-invite') return;
     if (!info.valid) {
       const m = info.status === 'sem_rede' ? 'Sem conexão com o servidor. Verifique sua internet e tente novamente.'
-        : info.status === 'indisponivel' ? 'Os convites por link ainda não estão disponíveis nesta instalação.' : (TK_STATUS_MSG[info.status] || TK_STATUS_MSG.invalido);
+        : ['PLAN_UPGRADE_REQUIRED', 'INVITE_INELIGIBLE'].includes(info.code) ? info.error : info.status === 'indisponivel' ? 'Os convites por link ainda não estão disponíveis nesta instalação.' : (TK_STATUS_MSG[info.status] || TK_STATUS_MSG.invalido);
       return frame(`${alertHtml('tk-err', 'err', m)}<button type="button" class="btn block ax-submit" data-ax="home">Ir para o login</button>`);
     }
     if (info.target_role === 'student' || info.target_role === 'guardian') { location.href = `/aluno/#/${kind}?token=${encodeURIComponent(token)}`; return; }
@@ -473,7 +473,11 @@
         if (!res.ok) { form.elements.password.value = ''; form.elements.password_confirm.value = ''; return setAlert('tk-err', 'err', data.error || 'Não foi possível aceitar o convite. Tente novamente.'); }
         form.reset();
         history.replaceState(null, '', location.pathname);   // o token não fica no endereço nem no histórico
-        location.reload();   // já com a sessão aberta pelo servidor
+        if (!data.session) {
+          history.replaceState(null, '', location.pathname + '#entrar');
+          return renderEntry('Acesso confirmado. Entre com a sua senha.', 'ok');
+        }
+        location.reload();
       } catch {
         setAlert('tk-err', 'err', 'Sem conexão com o servidor. Verifique sua internet e tente novamente.');
       } finally { btn.classList.remove('loading'); btn.disabled = false; }
@@ -606,9 +610,9 @@
       bodyHtml = `
         <div class="ob-hero-center">
           <div class="ob-stag-1" style="margin-bottom:18px">${typeof window.brandFullHtml === 'function' ? window.brandFullHtml(175) : '<div class="ob-mark" aria-hidden="true">T</div>'}</div>
-          <span class="ob-kicker ob-stag-1">Plano Gratuito · Até 40 alunos + chamada</span>
+          <span class="ob-kicker ob-stag-1">Plano Gratuito · Até 40 alunos + chamada avulsa</span>
           <h1 class="ob-h1">${splitBlurWords(heroWords)}</h1>
-          <p class="ob-lead ob-stag-3">Comece grátis com até 40 alunos e chamada em 1 toque. Desbloqueie mensalidades, graduações e relatórios quando quiser evoluir.</p>
+          <p class="ob-lead ob-stag-3">Comece grátis com até 40 alunos ativos. Cadastre os alunos e abra Chamadas para registrar uma aula avulsa em 1 toque, sem montar uma grade de horários.</p>
         </div>
         <div class="ob-foot ob-stag-4">
           <button type="button" class="ob-cta" id="ob-start">Começar grátis</button>
@@ -631,7 +635,7 @@
       bodyHtml = `
         <span class="ob-kicker">Etapa 2 de 4</span>
         <h1 class="ob-h1">Modalidade <em>principal</em></h1>
-        <p class="ob-lead">Usamos isso para sugerir faixas, turmas e estrutura inicial.</p>
+        <p class="ob-lead">Usamos isso para personalizar o cadastro e sua experiência de chamada.</p>
         <div class="ob-chips">
           ${OB_MODS.map(m => `<button type="button" class="ob-chip${OB.modality === m ? ' on' : ''}" data-ob-mod="${esc(m)}">${esc(m)}</button>`).join('')}
         </div>`;
@@ -639,7 +643,7 @@
       bodyHtml = `
         <span class="ob-kicker">Etapa 3 de 4</span>
         <h1 class="ob-h1">Tamanho da <em>academia</em></h1>
-        <p class="ob-lead">No Plano Gratuito você gerencia até 40 alunos e faz chamada sem cartão.</p>
+        <p class="ob-lead">No Plano Gratuito, cadastre até 40 alunos ativos e faça chamadas avulsas sem cartão ou grade de horários.</p>
         <div class="ob-cards">
           ${OB_SIZES.map(([k, t, d, p]) => `<button type="button" class="ob-card${OB.size === k ? ' on' : ''}" data-ob-size="${k}" data-ob-plan="${p}">
             <span><b>${t}</b><small>${d}</small></span>${axIco('right', 18)}
@@ -657,12 +661,12 @@
         </div>`;
     } else {
       bodyHtml = `
-        <span class="ob-kicker">Plano Gratuito · Até 40 alunos + chamada</span>
+        <span class="ob-kicker">Plano Gratuito · Até 40 alunos + chamada avulsa</span>
         <h1 class="ob-h1">Preparamos o Tatame para <em>${esc(OB.modality)}.</em></h1>
         <p class="ob-lead">Foco inicial: <b>${esc(OB.priority)}</b></p>
         <div class="ob-wins">
           <div class="ob-win"><i>✓</i><span><b>Até 40 alunos ativos</b> cadastrados na academia</span><span class="ob-lock-tag" style="background:var(--accent-soft);color:var(--accent-fg)">Gratuito</span></div>
-          <div class="ob-win"><i>✓</i><span><b>Chamada em 1 toque</b> e registro de presenças</span><span class="ob-lock-tag" style="background:var(--accent-soft);color:var(--accent-fg)">Gratuito</span></div>
+          <div class="ob-win"><i>✓</i><span><b>Chamada avulsa em 1 toque</b> e registro de presenças, sem grade fixa</span><span class="ob-lock-tag" style="background:var(--accent-soft);color:var(--accent-fg)">Gratuito</span></div>
           <div class="ob-win locked"><i>🔒</i><span><b>Acima de 40 alunos</b> + Portal do Aluno completo</span><span class="ob-lock-tag">Plano Pago</span></div>
           <div class="ob-win locked"><i>🔒</i><span><b>Mensalidades, Pix, graduações, relatórios &amp; radar</b></span><span class="ob-lock-tag">Plano Pago</span></div>
         </div>

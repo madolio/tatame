@@ -23,7 +23,9 @@ ok(['192x192', '512x512'].every(s => m.icons.some(i => i.sizes === s && i.purpos
 ok(m.shortcuts.every(s => /^\/aluno\/\?abrir=[a-z]+$/.test(s.url)), 'atalhos dentro do portal, pela abertura direta (?abrir=área), que sobrevive à tela de entrada');
 ok(m.shortcuts[0].name === 'Check-in' && m.shortcuts[0].url === '/aluno/?abrir=checkin', 'check-in é o primeiro atalho do ícone');
 ok(JSON.stringify(m.launch_handler) === JSON.stringify({ client_mode: ['navigate-existing', 'auto'] }), 'atalho reaproveita a janela do app já aberta (launch_handler)');
-ok(readFileSync(join(WEB, 'aluno/icons/icon-512.png')).compare(readFileSync(join(WEB, 'icons/icon-512.png'))) !== 0, 'ícone do portal é diferente do da equipe');
+const primaryIcon = manifest => manifest.icons.find(i => i.sizes === '512x512' && i.purpose === 'any').src;
+ok(readFileSync(join(WEB, primaryIcon(m))).equals(readFileSync(join(WEB, primaryIcon(staff)))),
+  'Portal e equipe usam a mesma marca oficial no ícone de 512 px, com identidades de instalação próprias');
 
 // ---------- página do portal ----------
 const html = read('aluno/index.html');

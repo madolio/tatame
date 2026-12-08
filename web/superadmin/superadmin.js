@@ -53,6 +53,18 @@
     setTimeout(() => el.remove(), 3200);
   }
 
+  async function endConsoleSession(all) {
+    if (all && !window.confirm('Encerrar as sessões desta conta de equipe em todos os aparelhos?')) return;
+    try {
+      const response = await api('POST', all ? '/api/logout-all' : '/api/logout', {});
+      if (!response.ok && response.status !== 401) return window.alert(response.data?.error || 'Não foi possível encerrar a sessão.');
+      STATE.overview = null; STATE.cfg = null;
+      renderLogin();
+    } catch {
+      window.alert('Não foi possível encerrar a sessão.');
+    }
+  }
+
   async function api(method, url, body) {
     const res = await fetch(url, {
       method,
@@ -91,10 +103,10 @@
       <p class="sa-muted">Esta área é exclusiva do Super-Admin da plataforma Tatame.</p>
       <div style="display:flex;gap:10px;margin-top:18px">
         <a class="sa-btn primary" href="/">Voltar ao painel</a>
-        <button type="button" class="sa-btn" id="sa-logout">Sair da conta</button>
+        <button type="button" class="sa-btn" id="sa-logout">Trocar conta</button>
       </div>
     </div>`;
-    document.getElementById('sa-logout').onclick = async () => { await api('POST', '/api/logout', {}); renderLogin(); };
+    document.getElementById('sa-logout').onclick = () => endConsoleSession(false);
   }
 
   function renderDrawer() {
@@ -405,14 +417,16 @@
           <button type="button" class="sa-nav-btn${STATE.page === 'style' ? ' active' : ''}" data-page="style">Identidade &amp; Suporte</button>
         </div>
         <div class="sa-side-foot">
-          <a class="sa-btn" href="/" style="text-align:center">Abrir App Tatame</a>
-          <button type="button" class="sa-btn danger" id="sa-logout">Sair</button>
+          <a class="sa-btn" href="https://tatame.madolio.com.br/" style="text-align:center">Abrir App Tatame</a>
+          <button type="button" class="sa-btn danger" id="sa-logout">Trocar conta</button>
+          <button type="button" class="sa-btn" id="sa-logout-all">Sair de todos os aparelhos</button>
         </div>
       </aside>
       <main class="sa-main">${content}</main>
     </div>`;
 
-    document.getElementById('sa-logout').onclick = async () => { await api('POST', '/api/logout', {}); renderLogin(); };
+    document.getElementById('sa-logout').onclick = () => endConsoleSession(false);
+    document.getElementById('sa-logout-all').onclick = () => endConsoleSession(true);
     root.querySelectorAll('[data-page]').forEach(b => b.onclick = async () => {
       STATE.page = b.dataset.page;
       if (['plans', 'domains', 'style'].includes(STATE.page) && !STATE.cfg) {

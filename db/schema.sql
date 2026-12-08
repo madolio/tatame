@@ -1456,7 +1456,7 @@ CREATE TABLE IF NOT EXISTS academies (
   name TEXT NOT NULL CHECK (length(trim(name)) BETWEEN 2 AND 80),
   slug TEXT NOT NULL UNIQUE COLLATE NOCASE CHECK (length(trim(slug)) BETWEEN 2 AND 80),
   primary_modality TEXT NOT NULL DEFAULT 'jiu-jitsu' CHECK (length(trim(primary_modality)) BETWEEN 2 AND 60),
-  plan_code TEXT NOT NULL DEFAULT 'essencial' CHECK (plan_code IN ('essencial', 'pro', 'master')),
+  plan_code TEXT NOT NULL DEFAULT 'essencial' CHECK (plan_code IN ('free', 'essencial', 'pro', 'master')),
   subscription_status TEXT NOT NULL DEFAULT 'trialing' CHECK (subscription_status IN ('trialing', 'active', 'past_due', 'canceled')),
   billing_cycle TEXT NOT NULL DEFAULT 'monthly' CHECK (billing_cycle IN ('monthly', 'yearly')),
   trial_ends_at TEXT,
@@ -1529,3 +1529,55 @@ CREATE INDEX IF NOT EXISTS terms_acceptances_student ON terms_acceptances (stude
 CREATE INDEX IF NOT EXISTS terms_acceptances_account ON terms_acceptances (account_id) WHERE account_id IS NOT NULL;
 CREATE TRIGGER IF NOT EXISTS terms_acceptances_imutavel BEFORE UPDATE ON terms_acceptances
 BEGIN SELECT RAISE(ABORT, 'terms_acceptances_imutavel'); END;
+
+CREATE TRIGGER students_free_limit_insert BEFORE INSERT ON students
+WHEN NEW.status = 'ativo'
+  AND EXISTS (SELECT 1 FROM academies WHERE id = NEW.academy_id AND plan_code = 'free')
+  AND (SELECT count(*) FROM students WHERE academy_id = NEW.academy_id AND status = 'ativo') >= 40
+BEGIN
+  SELECT RAISE(ABORT, 'FREE_STUDENT_LIMIT');
+END;
+
+CREATE TRIGGER students_free_limit_activate BEFORE UPDATE OF status, academy_id ON students
+WHEN NEW.status = 'ativo' AND (OLD.status <> 'ativo' OR OLD.academy_id <> NEW.academy_id)
+  AND EXISTS (SELECT 1 FROM academies WHERE id = NEW.academy_id AND plan_code = 'free')
+  AND (SELECT count(*) FROM students WHERE academy_id = NEW.academy_id AND status = 'ativo') >= 40
+BEGIN
+  SELECT RAISE(ABORT, 'FREE_STUDENT_LIMIT');
+END;
+
+CREATE TRIGGER academies_free_limit_switch BEFORE UPDATE OF plan_code ON academies
+WHEN NEW.plan_code = 'free' AND OLD.plan_code <> 'free'
+  AND (SELECT count(*) FROM students WHERE academy_id = NEW.id AND status = 'ativo') > 40
+BEGIN
+  SELECT RAISE(ABORT, 'FREE_STUDENT_LIMIT');
+END;
+
+CREATE TABLE invite_acceptance_guard (
+  ok INTEGER NOT NULL CHECK (ok = 1)
+);
+
+CREATE TRIGGER portal_links_same_academy BEFORE INSERT ON portal_links
+WHEN NOT EXISTS (
+  SELECT 1 FROM portal_accounts a JOIN students s ON s.academy_id = a.academy_id
+  WHERE a.id = NEW.account_id AND s.id = NEW.student_id
+)
+BEGIN
+  SELECT RAISE(ABORT, 'PORTAL_ACADEMY_MISMATCH');
+END;
+
+CREATE TRIGGER portal_accounts_keep_link_academy BEFORE UPDATE OF academy_id ON portal_accounts
+WHEN NEW.academy_id <> OLD.academy_id AND EXISTS (
+  SELECT 1 FROM portal_links WHERE account_id = OLD.id
+)
+BEGIN
+  SELECT RAISE(ABORT, 'PORTAL_ACADEMY_MISMATCH');
+END;
+
+CREATE TRIGGER students_keep_link_academy BEFORE UPDATE OF academy_id ON students
+WHEN NEW.academy_id <> OLD.academy_id AND EXISTS (
+  SELECT 1 FROM portal_links WHERE student_id = OLD.id
+)
+BEGIN
+  SELECT RAISE(ABORT, 'PORTAL_ACADEMY_MISMATCH');
+END;

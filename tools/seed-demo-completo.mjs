@@ -314,6 +314,7 @@ for (const [name, source, ph] of [['Marcos Tavares', 'instagram', '(11) 98811-22
 
 // ---------- Super-Admin + academias fictícias extras para gestão SaaS ----------
 await api('POST', '/api/staff', { name: LOGINS.superadmin.name, email: LOGINS.superadmin.email, password: LOGINS.superadmin.password, role: 'admin', belt: 'preta' });
+env.SUPERADMIN_STAFF_IDS = DB.raw.prepare('SELECT id FROM staff WHERE email = ?').get(LOGINS.superadmin.email).id;
 const extraAcads = [
   ['Alliance Zona Sul', 'alliance-zona-sul', 'Jiu-Jitsu', 'pro', 'active', 'monthly', null],
   ['Dojo Dragão Branco', 'dojo-dragao-branco', 'Judô', 'essencial', 'trialing', 'monthly', new Date(Date.now() + 5 * 864e5).toISOString()],

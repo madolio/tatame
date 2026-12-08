@@ -9,7 +9,11 @@ const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const W = (await import('../web/_worker.js')).default;
 let fails = 0;
 const step = async (name, fn) => { try { await fn(); console.log('ok  ', name); } catch (e) { fails++; console.error('FAIL', name, '\n', e); } };
-const ASSETS = { fetch: async req => { const p = new URL(req.url).pathname; return new Response(p === '/experimental' ? 'PAGE-EXPERIMENTAL' : 'STATIC:' + p, { headers: { 'content-type': 'text/html' } }); } };
+const ASSETS = { fetch: async req => {
+  const p = new URL(req.url).pathname;
+  const checkoutFiles = { '/checkout.html': 'CHECKOUT-PAGE', '/checkout.css': 'CHECKOUT-CSS', '/checkout.js': 'CHECKOUT-JS' };
+  return new Response(p === '/experimental' ? 'PAGE-EXPERIMENTAL' : checkoutFiles[p] || 'STATIC:' + p, { headers: { 'content-type': 'text/html' } });
+} };
 const mk = DB => async (ck, method, p, body, ip = '203.0.113.7') => {
   const r = await W.fetch(new Request('https://tatame.test' + p, { method, headers: { ...(body !== undefined ? { 'content-type': 'application/json' } : {}), ...(method !== 'GET' ? { 'x-tatame': '1' } : {}), ...(ck ? { cookie: ck } : {}), 'cf-connecting-ip': ip },
     body: body !== undefined ? JSON.stringify(body) : undefined }), { DB, ASSETS });
@@ -22,6 +26,7 @@ async function mundo() {
   const slugA = DB.raw.prepare('SELECT slug FROM academies ORDER BY created_at LIMIT 1').get().slug;
   const classA = (await call(A, 'POST', '/api/classes', { name: 'Fundamentos Leão', weekday: 2, start_time: '19:00', end_time: '20:00' })).body.id;
   const regB = await call('', 'POST', '/api/public/academies/register', { academy_name: 'Dojo do Norte', primary_modality: 'Jiu-Jitsu', name: 'Dona Norte', email: 'norte@x.test', password: 'outra-senha-99' });
+  DB.raw.prepare("UPDATE academies SET plan_code = 'pro' WHERE id = ?").run(regB.body.academy.id);
   const B = regB.cookie, slugB = regB.body.academy.slug;
   const classB = (await call(B, 'POST', '/api/classes', { name: 'Noite Norte', weekday: 4, start_time: '20:00', end_time: '21:00' })).body.id;
   return { DB, call, A, B, slugA, slugB, classA, classB };
@@ -76,7 +81,7 @@ await step('6. academia cancelada ou com teste vencido deixa de receber pedidos 
   const { DB, call, slugA, slugB } = await mundo();
   DB.raw.exec("UPDATE academies SET subscription_status = 'canceled' WHERE slug = '" + slugA + "'");
   assert.equal((await call('', 'GET', `/api/public/academies/${slugA}/experimental`)).status, 404); assert.equal((await call('', 'POST', `/api/public/academies/${slugA}/experimental`, ok)).status, 404);
-  DB.raw.exec("UPDATE academies SET trial_ends_at = '2020-01-01T00:00:00.000Z' WHERE slug = '" + slugB + "'");
+  DB.raw.exec("UPDATE academies SET subscription_status = 'trialing', trial_ends_at = '2020-01-01T00:00:00.000Z' WHERE slug = '" + slugB + "'");
   assert.equal((await call('', 'GET', `/api/public/academies/${slugB}/experimental`)).status, 404, 'teste de 7 dias vencido');
 });
 
@@ -89,6 +94,26 @@ await step('7. a rota /<slug>/experimental serve a página; slugs reservados nun
   const r = await call('', 'POST', '/api/public/academies/register', { academy_name: 'Aluno', primary_modality: 'Jiu-Jitsu', name: 'Dono Reservado', email: 'reservado@x.test', password: 'senha-reservada-9' });
   assert.equal(r.status, 201); assert.notEqual(r.body.academy.slug, 'aluno'); assert.match(r.body.academy.slug, /^aluno-/);
   assert.equal(DB.raw.prepare("SELECT count(*) n FROM academies WHERE slug = 'aluno'").get().n, 0);
+});
+
+await step('8. /checkout serve a página pública sem interceptar assets, API, /aluno ou /<slug>/experimental', async () => {
+  const { call } = await mundo();
+  const page = await call('', 'GET', '/checkout');
+  assert.equal(page.status, 200);
+  assert.equal(page.text, 'CHECKOUT-PAGE');
+  assert.equal(page.headers.get('cache-control'), 'no-cache');
+  assert.match(page.headers.get('content-security-policy'), /default-src 'self'/);
+  assert.equal((await call('', 'GET', '/checkout/')).text, 'CHECKOUT-PAGE');
+  assert.equal((await call('', 'GET', '/checkout.js')).text, 'CHECKOUT-JS');
+  assert.equal((await call('', 'GET', '/checkout.css')).text, 'CHECKOUT-CSS');
+  const fs = await import('node:fs/promises');
+  const html = await fs.readFile(path.join(ROOT, 'web/checkout.html'), 'utf8');
+  const script = await fs.readFile(path.join(ROOT, 'web/checkout.js'), 'utf8');
+  assert.match(html, /checkout\.css/);
+  assert.match(html, /checkout\.js/);
+  for (const value of ['52823595880', '5511982322989', 'priceYearlyCents: 94800', 'priceYearlyCents: 171600', 'priceYearlyCents: 286800']) assert.ok(script.includes(value), `checkout inclui ${value}`);
+  assert.equal((await call('', 'GET', '/api/health')).status, 200);
+  assert.equal((await call('', 'GET', '/aluno/')).text, 'STATIC:/aluno/');
 });
 
 if (fails) { console.error(`\n${fails} FALHA(S)`); process.exit(1); }

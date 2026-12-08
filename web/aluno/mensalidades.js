@@ -1,6 +1,6 @@
-// Portal do Aluno e da Família: Mensalidades e recibos (SOMENTE LEITURA).
-// Mostra o que o Financeiro da academia já registrou, por aluno: plano, cobranças, situação, pagamentos e recibos.
-// Nada é calculado, criado ou simulado aqui; não há botão de pagar. Toda regra de acesso é do servidor
+// Portal do Aluno e da Família: Mensalidades e recibos. A cobrança e sua baixa permanecem sob controle da equipe.
+// Mostra o que o Financeiro da academia registrou; Pix manual não altera o saldo até a equipe lançar a baixa.
+// Simulação existe somente no ambiente Pages de demonstração, com flag explícita. Toda regra de acesso é do servidor
 // (/api/portal/students/:id/finance): aluno vê o que é dele, responsável vê cada filho separado, e a academia decide se exibe
 // (desligado por padrão: o servidor responde 501 e a tela simplesmente não aparece).
 // Arquivo fora da lista offline da PWA do portal (mesmo padrão de aluno/autoservico.js).
@@ -18,7 +18,7 @@
   const STATUS = { aberta: ['A vencer', ''], parcial: ['Parcial', 'warn'], vencida: ['Vencida', 'red'], paga: ['Paga', 'good'] };
   const multi = c => c.me.students.length > 1;
   const arg = () => decodeURIComponent((location.hash.replace(/^#\/?/, '').split('/')[1]) || '');
-  const ST = { ctx: null, data: null, receipt: null, pix: null, pixBusy: false };
+  const ST = { ctx: null, data: null, receipt: null, pix: null, pixBusy: false, pixError: '' };
 
   function pixQrSvg(code) {
     const s = String(code || 'TATAME'), n = 21;
@@ -36,7 +36,7 @@
       else { h ^= (r * 31 + c * 17 + s.charCodeAt((r * n + c) % s.length)); h = Math.imul(h, 16777619); on = ((h >>> 0) % 2) === 0; }
       if (on) cells.push(`<rect x="${c + 1}" y="${r + 1}" width="1" height="1" fill="#111"/>`);
     }
-    return `<svg viewBox="0 0 ${n + 2} ${n + 2}" width="156" height="156" role="img" aria-label="QR Code Pix" style="background:#fff;border-radius:10px;padding:6px;display:block">${cells.join('')}</svg>`;
+    return `<svg viewBox="0 0 ${n + 2} ${n + 2}" width="156" height="156" role="img" aria-label="QR ilustrativo da demonstração Pix" style="background:#fff;border-radius:10px;padding:6px;display:block">${cells.join('')}</svg>`;
   }
 
   function pixBox(ch) {
@@ -44,7 +44,7 @@
     const px = ST.pix;
     return `<div class="pf-pix-box" style="margin-top:12px;padding:14px;border-radius:12px;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.1)">
       <div style="display:flex;flex-wrap:wrap;gap:14px;align-items:center">
-        ${pixQrSvg(px.br_code)}
+        ${px.mode === 'sandbox' ? pixQrSvg(px.br_code) : ''}
         <div style="flex:1;min-width:200px">
           <div style="font-weight:600;margin-bottom:4px">Pix · ${brl(px.amount_cents)} <span class="pill warn pf-sim-tag" style="margin-left:6px">Simulação</span></div>
           <div class="ps-meta pf-sim-note" style="margin-bottom:8px">Ambiente de demonstração: o QR Code e o código abaixo são ilustrativos e não recebem dinheiro. Use "Simular pagamento" para ver a baixa e o recibo.</div>

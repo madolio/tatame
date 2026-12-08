@@ -77,7 +77,9 @@ try {
     const ac = raw.prepare('SELECT subscription_status, trial_ends_at FROM academies WHERE id = ?').get(DEF);
     ok(ac?.subscription_status === 'active' && ac.trial_ends_at === null, '017: academia padrão ativa e sem prazo de trial (produção não expira)'); }
   const trg = raw.prepare("SELECT name, tbl_name FROM sqlite_schema WHERE type = 'trigger'").all().filter(t => oldTables.has(t.tbl_name) && !t.name.startsWith('staff_keep_active_admin'));
-  ok(trg.map(t => t.name).sort().join() === 'lessons_no_instructor_overlap_ins,lessons_no_instructor_overlap_upd', 'gatilhos novos em tabela antiga: só os de sobreposição de professor (aulas futuras) da 004');
+  // 019: limite de 40 alunos ativos SÓ no Plano Gratuito (academias existentes não estão nele); 020: aluno com vínculo no Portal não troca de academia.
+  ok(trg.map(t => t.name).sort().join() === 'lessons_no_instructor_overlap_ins,lessons_no_instructor_overlap_upd,students_free_limit_activate,students_free_limit_insert,students_keep_link_academy',
+    'gatilhos novos em tabela antiga: sobreposição de professor (004), limite do Plano Gratuito (019) e academia do aluno com vínculo (020)');
   ok(raw.prepare('PRAGMA foreign_key_check').all().length === 0 && raw.prepare('PRAGMA quick_check').get().quick_check === 'ok', 'foreign_key_check e quick_check limpos');
   const ref = makeD1(); ref.load(join(ROOT, 'db', 'schema.sql'));
   const objs = d => d.raw.prepare("SELECT type, name FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name").all().map(x => x.type + ':' + x.name).join();

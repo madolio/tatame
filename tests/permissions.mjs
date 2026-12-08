@@ -8,7 +8,7 @@ import { generateCode, buildSetupSql } from '../tools/setup-token.mjs';
 const W = (await import('../web/_worker.js')).default;
 const DB = makeD1();
 DB.load(fileURLToPath(new URL('../db/schema.sql', import.meta.url))); DB.load(fileURLToPath(new URL('../db/seed_tecnicas.sql', import.meta.url)));
-const env = { DB, ASSETS: { fetch: () => new Response('static') } };
+const env = { DB, TATAME_BILLING_SANDBOX: '1', ASSETS: { fetch: () => new Response('static') } };
 const call = async (ck, method, path, body) => {
   const r = await W.fetch(new Request('https://t.test' + path, { method, headers: { 'content-type': 'application/json', 'x-tatame': '1', cookie: ck || '' }, body: body ? JSON.stringify(body) : undefined }), env);
   const sc = (r.headers.get('set-cookie') || '').split(';')[0];
@@ -113,6 +113,7 @@ const T = [
   ['POST', '/api/setup', { academy_name: 'X', name: 'Y', email: 'z@x.com', password: 'cordafina-71', setup_code: setupCode }, [409, 409, 409]],
   ['POST', '/api/login', { email: 'nao@x.com', password: 'senhaerrada' }, [401, 401, 401]],
   ['POST', '/api/reset', { email: 'nao@x.com', code: 'AAAAA-AAAAA-AAAAA-AAAAA-AAAAA-A', password: 'senhanova123' }, [400, 400, 400]],
+  ['POST', '/api/logout-all', null, [401, 'skip', 'skip']],
   ['POST', '/api/logout', null, ['ok', 'skip', 'skip']],
   ['GET', '/api/me', null, [401, 'ok', 'ok']],
   ['PUT', '/api/me/password', { current: 'x', password: 'senhanova123' }, [401, 400, 400]],
@@ -419,6 +420,7 @@ const T = [
   ['POST', '/api/public/academies/register', { academy_name: 'A' }, [400, 400, 400]],
   ['GET', '/api/admin/subscription', null, [401, 403, 'ok']],
   ['POST', '/api/admin/subscription/checkout', { plan_code: 'pro', billing_cycle: 'monthly' }, [401, 403, 'ok']],
+  ['POST', '/api/admin/subscription/abacatepay-dev', {}, [401, 403, 403]],
   ['POST', '/api/admin/subscription/sandbox-activate', { plan_code: 'pro', billing_cycle: 'monthly' }, [401, 403, 'ok']],
   ['POST', '/api/webhooks/pix', { charge_id: '00000000-0000-4000-8000-000000000000' }, [401, 401, 401]],
   ['POST', '/api/webhooks/billing', { academy_id: '00000000-0000-4000-8000-000000000001' }, [401, 401, 401]],

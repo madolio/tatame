@@ -21,7 +21,7 @@ const WEB = path.join(ROOT, 'web'), PORT = Number(process.argv[2] || 8788);
 const DB = makeD1(); DB.load(path.join(ROOT, 'db/schema.sql')); DB.load(path.join(ROOT, 'db/seed_tecnicas.sql'));
 const SETUP = generateCode(); DB.raw.exec(buildSetupSql(SETUP));
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json', '.json': 'application/json', '.woff2': 'font/woff2' };
-const env = { DB, ASSETS: { fetch: async req => {
+const env = { DB, ABACATEPAY_ENV: process.env.ABACATEPAY_ENV, ABACATEPAY_API_KEY: process.env.ABACATEPAY_API_KEY, ASSETS: { fetch: async req => {
   let p = decodeURIComponent(new URL(req.url).pathname); if (p.endsWith('/')) p += 'index.html';
   let f = path.normalize(path.join(WEB, p)); if (!f.startsWith(WEB)) return new Response('nf', { status: 404 });
   if (!fs.existsSync(f) || !fs.statSync(f).isFile() || f.endsWith('_worker.js')) f = path.join(WEB, 'index.html');
@@ -202,8 +202,13 @@ for (const c of h.metrics.criteria || []) console.log(`  ${c.met ? '✓' : '·'}
 // ---------- servidor ----------
 const server = http.createServer(async (req, res) => {
   try {
+    const host = req.headers.host;
+    if (![`localhost:${PORT}`, `127.0.0.1:${PORT}`].includes(host)) {
+      res.writeHead(403).end('Use localhost ou 127.0.0.1 para acessar o servidor de demonstração.');
+      return;
+    }
     const ch = []; for await (const c of req) ch.push(c);
-    const r = await W.fetch(new Request(`http://localhost:${PORT}${req.url}`, { method: req.method, headers: req.headers, body: ['GET', 'HEAD'].includes(req.method) ? undefined : Buffer.concat(ch) }), env);
+    const r = await W.fetch(new Request(`http://${host}${req.url}`, { method: req.method, headers: req.headers, body: ['GET', 'HEAD'].includes(req.method) ? undefined : Buffer.concat(ch) }), env);
     const h = {}; r.headers.forEach((v, k) => { if (k !== 'set-cookie') h[k] = v; });
     const sc = r.headers.getSetCookie().map(c => c.replace(/;\s*Secure/i, '')); if (sc.length) h['set-cookie'] = sc;
     res.writeHead(r.status, h); res.end(Buffer.from(await r.arrayBuffer()));
@@ -213,6 +218,7 @@ server.listen(PORT, '127.0.0.1', () => console.log(`
 Tatame LOCAL rodando (banco em memória; nada é enviado a produção ou staging)
 
   Check-in .......... http://localhost:${PORT}/#checkin
+  Plano e assinatura  http://localhost:${PORT}/#assinatura
     administrador: ${ADMIN.email}   senha: ${ADMIN.password}
     professora:    ${PROF2.email}     senha: ${PROF2.password}
 

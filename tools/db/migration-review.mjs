@@ -5,6 +5,7 @@
 //   - cada migração tem a sua reversão (db/rollbacks/NNN_nome.down.sql) e a reversão só remove o que a migração criou.
 // Não executa SQL e não acessa rede. Usado por tests/staging_preflight.mjs e por tools/homologacao-preflight.mjs.
 import { readdirSync, readFileSync, existsSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
@@ -18,6 +19,13 @@ function strip(sql) {
   return { text: s, triggers };
 }
 const stmts = text => text.split(';').map(x => x.trim()).filter(Boolean);
+// A 019 amplia um CHECK que o SQLite não permite alterar diretamente.
+const reviewedRebuild = {
+  file: '019_free_plan.sql',
+  schema: '8329b7c611e5705e70e18b13907192ce1ba9a445c8023d73dd07437513a510c9',
+  rollback: 'fdf34546bffa5a7e44b727978622fd57912ff838a863f24234c6a450e8f16093'
+};
+const sqlHash = sql => createHash('sha256').update(sql.replaceAll('\r\n', '\n')).digest('hex');
 const id = x => x.replace(/"/g, '').toLowerCase();
 
 export const migrationFiles = () => readdirSync(MIGRATIONS).filter(f => /^\d{3}_[a-z0-9_]+\.sql$/.test(f)).sort();
@@ -43,13 +51,16 @@ export function reviewChain() {
     const seedsOutside = inserts.filter(t => !sameMig.has(t));
     // Reversão: só pode derrubar o que a migração criou (tabelas, e colunas que ela adicionou).
     const rbFile = ROLLBACKS + file.replace(/\.sql$/, '.down.sql');
-    const rb = existsSync(rbFile) ? strip(readFileSync(rbFile, 'utf8')).text : null;
+    const rbSql = existsSync(rbFile) ? readFileSync(rbFile, 'utf8') : null;
+    const rb = rbSql ? strip(rbSql).text : null;
+    const rebuild = file === reviewedRebuild.file && sqlHash(sql) === reviewedRebuild.schema
+      && rbSql !== null && sqlHash(rbSql) === reviewedRebuild.rollback;
     const rbDrops = rb ? [...rb.matchAll(/DROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?("?\w+"?)/gi)].map(m => id(m[1])) : [];
     const rbCols = rb ? [...rb.matchAll(/ALTER\s+TABLE\s+("?\w+"?)\s+DROP\s+COLUMN\s+("?\w+"?)/gi)].map(m => ({ table: id(m[1]), column: id(m[2]) })) : [];
     const rbStray = rbDrops.filter(t => !sameMig.has(t));
     const rbColStray = rbCols.filter(c => !alters.some(a => a.table === c.table && a.column === c.column));
     out.push({ file, num, tables: creates.tables, indexes: creates.indexes, triggers: creates.triggers, oldTriggers, alters, inserts, seedsOutside,
-      dangerous, hasRollback: !!rb, rbDrops, rbCols, rbStray, rbColStray, bytes: sql.length });
+      dangerous, rebuild, hasRollback: !!rb, rbDrops, rbCols, rbStray, rbColStray, bytes: sql.length });
     for (const t of creates.tables) known.add(t);
   }
   return out;
@@ -69,9 +80,9 @@ export function violations(review = reviewChain(), { from = 4 } = {}) {
     const n = Number(r.num), found = [];
     if (n !== i) found.push('numeração fora de sequência (esperado ' + String(i).padStart(3, '0') + ')');
     if (!r.hasRollback) found.push('sem reversão em db/rollbacks/');
-    if (r.dangerous.length) found.push('instrução não aditiva: ' + r.dangerous.join(' | '));
-    if (r.seedsOutside.length) found.push('INSERT em tabela que não é criada nesta migração: ' + r.seedsOutside.join(', '));
-    if (r.rbStray.length) found.push('a reversão derruba tabela que a migração não criou: ' + r.rbStray.join(', '));
+    if (!r.rebuild && r.dangerous.length) found.push('instrução não aditiva: ' + r.dangerous.join(' | '));
+    if (!r.rebuild && r.seedsOutside.length) found.push('INSERT em tabela que não é criada nesta migração: ' + r.seedsOutside.join(', '));
+    if (!r.rebuild && r.rbStray.length) found.push('a reversão derruba tabela que a migração não criou: ' + r.rbStray.join(', '));
     if (r.rbColStray.length) found.push('a reversão derruba coluna que a migração não adicionou: ' + r.rbColStray.map(c => c.table + '.' + c.column).join(', '));
     const known = KNOWN_APPLIED[r.file] || [];
     for (const f of found) {

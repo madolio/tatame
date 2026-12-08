@@ -1,6 +1,7 @@
 // Testes automatizados — Fase 3: Pix no Portal (QR/Copia e Cola + Webhook + Regra 3A) e Assinatura SaaS.
 import path from 'node:path';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { makeD1 } from './d1shim.mjs';
 import W from '../web/_worker.js';
@@ -10,14 +11,14 @@ const DB = makeD1();
 DB.load(path.join(ROOT, 'db/schema.sql'));
 DB.load(path.join(ROOT, 'db/seed_tecnicas.sql'));
 
-const makeEnv = (extra = {}) => ({ DB, ...extra, ASSETS: { fetch: async () => new Response('nf', { status: 404 }) } });
-// Pix do aluno só existe como SIMULAÇÃO com TATAME_PIX_SANDBOX=1 (demo/homologação). Sem a variável (produção): indisponível.
-const env = makeEnv({ TATAME_PIX_SANDBOX: '1' });
-const prodEnv = makeEnv({});
+const makeEnv = (extra = {}) => ({ DB, CF_PAGES: '1', CF_PAGES_BRANCH: 'feat/pix-demo', ...extra, ASSETS: { fetch: async () => new Response('nf', { status: 404 }) } });
+const env = makeEnv({ TATAME_BILLING_SANDBOX: '1', TATAME_PIX_SANDBOX: '1' });
+const prodEnv = makeEnv({});   // produção: sem TATAME_PIX_SANDBOX (regra da main, PR #30)
 
 const call = async (ck, method, p, body, { customEnv = env, headers = {} } = {}) => {
   const h = { 'content-type': 'application/json', 'x-tatame': '1', cookie: ck || '', ...headers };
-  const r = await W.fetch(new Request('https://tatame.test' + p, {
+  const host = customEnv?.TATAME_PIX_SANDBOX === '1' && customEnv?.CF_PAGES_BRANCH !== 'main' ? 'tatame-homolog.pages.dev' : 'tatame-2rx.pages.dev';
+  const r = await W.fetch(new Request(`https://${host}` + p, {
     method,
     headers: h,
     body: body != null ? JSON.stringify(body) : undefined
@@ -38,6 +39,7 @@ const reg = await call('', 'POST', '/api/public/academies/register', {
 assert.equal(reg.status, 201);
 const ckAdmin = reg.ck;
 const acadId = reg.j.academy.id;
+DB.raw.prepare("UPDATE academies SET plan_code = 'pro' WHERE id = ?").run(acadId);
 
 assert.equal((await call(ckAdmin, 'PUT', '/api/fin/portal-settings', { enabled: 1 })).status, 200);
 
@@ -74,6 +76,7 @@ assert.equal(px.status, 200, 'gera Pix para mensalidade em aberto');
 assert.equal(px.j.pix.amount_cents, 18000);
 assert.equal(px.j.pix.mode, 'sandbox');
 assert.ok(px.j.pix.br_code.startsWith('000201') && px.j.pix.br_code.includes('5303986'), 'BR Code EMVCo válido');
+assert.ok(px.j.pix.br_code.includes('pix-simulado@tatame.invalid') && !px.j.pix.br_code.includes('pix@tatame.app'), 'sandbox usa chave fictícia impagável, nunca uma chave real presumida');
 assert.equal(px.j.pix.simulated, true, 'demo: o Pix é marcado como simulação');
 const pxProd = await call(ckPortal, 'POST', `/api/portal/students/${kidId}/finance/charges/${charge1Id}/pix`, {}, { customEnv: prodEnv });
 assert.equal(pxProd.status, 503, 'produção sem gateway: Pix indisponível no momento');
@@ -129,17 +132,81 @@ const charge2Id = ch2.j.charge.id;
 const sbLive = await call(ckPortal, 'POST', `/api/portal/students/${kidId}/finance/charges/${charge2Id}/pix/sandbox-confirm`, {}, { customEnv: envSec });
 assert.equal(sbLive.status, 403, 'sandbox-confirm bloqueado quando gateway live está configurado');
 
+// Ausência de credenciais não significa DEV. Clientes/PWAs antigos podem chamar as rotas diretamente.
+const envProdLike = makeEnv({ CF_PAGES_BRANCH: 'main' });
+const envProdFlagOn = makeEnv({ CF_PAGES_BRANCH: 'main', TATAME_BILLING_SANDBOX: '1', TATAME_PIX_SANDBOX: '1' });
+const chProd = await call(ckAdmin, 'POST', '/api/fin/charges', {
+  student_id: kidId, description: 'Mensalidade Produção', amount_cents: 18000, due_date: '2027-02-10'
+});
+const chProdId = chProd.j.charge.id;
+const paymentsBeforeProd = DB.raw.prepare('SELECT count(*) n FROM fin_payments WHERE charge_id = ?').get(chProdId).n;
+const liveWithoutAcademyKey = await call(ckPortal, 'POST', `/api/portal/students/${kidId}/finance/charges/${chProdId}/pix`, {}, { customEnv: envSec });
+assert.equal(liveWithoutAcademyKey.status, 503, 'gateway live não emite BR Code com chave presumida');
+DB.raw.prepare("INSERT INTO academy_settings (academy_id, key, value) VALUES (?, 'pix_key', ?) ON CONFLICT (academy_id, key) DO UPDATE SET value = excluded.value")
+  .run(acadId, 'financeiro@academia.test');
+// Regra da main (PR #30): sem simulação ligada, o Pix do aluno fica indisponível MESMO com a chave Pix da academia cadastrada
+// (não há integração com provedor; o Portal não emite código para pagamento manual).
+DB.raw.prepare("INSERT INTO academy_settings (academy_id, key, value) VALUES (?, 'pix_key', ?) ON CONFLICT (academy_id, key) DO UPDATE SET value = excluded.value")
+  .run(acadId, 'financeiro@academia.test');
+for (const [nome, e] of [['gateway live', envSec], ['produção', envProdLike]]) {
+  const r = await call(ckPortal, 'POST', `/api/portal/students/${kidId}/finance/charges/${chProdId}/pix`, {}, { customEnv: e });
+  assert.equal(r.status, 503, `${nome}: Pix indisponível mesmo com chave da academia`);
+  assert.ok(!JSON.stringify(r.j).includes('financeiro@academia.test'), `${nome}: nenhum código com a chave da academia`);
+}
+assert.equal(DB.raw.prepare('SELECT paid_cents FROM fin_charges WHERE id = ?').get(chProdId).paid_cents, 0, 'nada é baixado');
+const sbProd = await call(ckPortal, 'POST', `/api/portal/students/${kidId}/finance/charges/${chProdId}/pix/sandbox-confirm`, {}, { customEnv: envProdLike });
+assert.equal(sbProd.status, 403, 'sandbox-confirm bloqueado sem TATAME_PIX_SANDBOX, mesmo para clientes antigos');
+const whSandboxProd = await W.fetch(new Request('https://tatame.test/api/webhooks/pix', {
+  method: 'POST', headers: { 'content-type': 'application/json', 'x-tatame-sandbox': '1' },
+  body: JSON.stringify({ charge_id: chProdId, txid: 'TTPIXPROD-FAKE' })
+}), envProdLike);
+assert.equal(whSandboxProd.status, 401, 'webhook sandbox sem segredo bloqueado em produção (sem TATAME_PIX_SANDBOX)');
+assert.equal(DB.raw.prepare('SELECT count(*) n FROM fin_payments WHERE charge_id = ?').get(chProdId).n, paymentsBeforeProd,
+  'rotas de simulação fora de DEV não gravam pagamento nem alteram saldo');
+
 const sbOk = await call(ckPortal, 'POST', `/api/portal/students/${kidId}/finance/charges/${charge2Id}/pix/sandbox-confirm`, {});
 assert.equal(sbOk.status, 200, 'sandbox-confirm quita cobrança em modo sandbox');
 assert.ok(sbOk.j.payment_id && sbOk.j.receipt_no >= 2);
+assert.equal(DB.raw.prepare('SELECT paid_cents FROM fin_charges WHERE id = ?').get(charge2Id).paid_cents, 18000,
+  'demo DEV confirma e persiste a baixa no saldo');
+assert.equal(DB.raw.prepare('SELECT source FROM fin_payments WHERE id = ?').get(sbOk.j.payment_id).source, 'gateway',
+  'simulação fica identificada como baixa automática');
+const sbAgain = await call(ckPortal, 'POST', `/api/portal/students/${kidId}/finance/charges/${charge2Id}/pix/sandbox-confirm`, {});
+assert.equal(sbAgain.status, 200, 'confirmar a demo novamente é idempotente');
+assert.equal(sbAgain.j.repeated, true, 'segunda confirmação identifica o pagamento anterior');
+assert.equal(sbAgain.j.payment_id, sbOk.j.payment_id, 'segunda confirmação devolve o mesmo pagamento/recibo');
+assert.equal(DB.raw.prepare('SELECT count(*) n FROM fin_payments WHERE charge_id = ?').get(charge2Id).n, 1, 'duplo clique gera uma única baixa');
+assert.equal(DB.raw.prepare('SELECT count(DISTINCT receipt_no) n FROM fin_payments WHERE charge_id = ?').get(charge2Id).n, 1, 'duplo clique gera um único recibo');
+
+// A baixa manual da equipe continua autorizada e independente de modo sandbox/gateway.
+const manualCharge = await call(ckAdmin, 'POST', '/api/fin/charges', {
+  student_id: kidId, description: 'Baixa manual', amount_cents: 7000, due_date: '2027-03-10'
+});
+const manualId = manualCharge.j.charge.id;
+const manualPay = await call(ckAdmin, 'POST', '/api/fin/payments', {
+  charge_id: manualId, amount_cents: 7000, method: 'pix', paid_at: '2026-12-04'
+}, { customEnv: envProdLike });
+assert.equal(manualPay.status, 201, 'baixa manual segue funcionando sem sandbox');
+assert.equal(DB.raw.prepare('SELECT paid_cents FROM fin_charges WHERE id = ?').get(manualId).paid_cents, 7000,
+  'baixa manual atualiza saldo no banco');
+assert.equal(DB.raw.prepare('SELECT source FROM fin_payments WHERE id = ?').get(manualPay.j.payment.id).source, 'manual',
+  'baixa manual fica identificada como manual');
+console.log('ok   Pix: demo idempotente, produção sem simulação nem Pix com chave da academia, baixa manual preservada');
 assert.equal((await call(ckPortal, 'POST', `/api/portal/students/${kidId}/finance/charges/${charge2Id}/pix/sandbox-confirm`, {}, { customEnv: prodEnv })).status, 403, 'produção: simulação bloqueada');
 console.log('ok   sandbox-confirm no Portal (403 em live e em produção, 200 em demo)');
 
 // 5. Fluxo de Assinatura SaaS (histórico, ativação sandbox e webhook billing)
 const subBefore = await call(ckAdmin, 'GET', '/api/admin/subscription');
 assert.equal(subBefore.status, 200);
-assert.equal(subBefore.j.academy.subscription_status, 'trialing');
+assert.equal(subBefore.j.academy.subscription_status, 'active');
 assert.ok(Array.isArray(subBefore.j.history) && subBefore.j.history.length >= 1, 'histórico de assinatura presente');
+
+const subBeforeProdSandbox = DB.raw.prepare('SELECT plan_code, subscription_status FROM academies WHERE id = ?').get(acadId);
+const envPixOnly = makeEnv({ CF_PAGES_BRANCH: 'main', TATAME_PIX_SANDBOX: '1' });
+const saasSandboxProd = await call(ckAdmin, 'POST', '/api/admin/subscription/sandbox-activate', { plan_code: 'master', billing_cycle: 'yearly' }, { customEnv: envPixOnly });
+assert.equal(saasSandboxProd.status, 403, 'TATAME_PIX_SANDBOX isolado não habilita assinatura SaaS');
+assert.deepEqual(DB.raw.prepare('SELECT plan_code, subscription_status FROM academies WHERE id = ?').get(acadId), subBeforeProdSandbox,
+  'tentativa de sandbox SaaS com apenas a flag Pix não altera o plano salvo');
 
 const actSb = await call(ckAdmin, 'POST', '/api/admin/subscription/sandbox-activate', { plan_code: 'master', billing_cycle: 'yearly' });
 assert.equal(actSb.status, 200, 'upgrade/ativação sandbox funciona');

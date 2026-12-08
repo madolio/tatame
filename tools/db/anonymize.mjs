@@ -168,6 +168,7 @@ export const RULES = {
   promotions: { columns: { id: 'keep', student_id: 'keep', kind: 'keep', from_belt: 'keep', from_degrees: 'keep', to_belt: 'keep', to_degrees: 'keep', from_belt_since: 'keep',
     from_degree_since: 'keep', from_imported_belt: 'keep', from_imported_degree: 'keep', date: 'keep', criteria_met: 'keep', notes: ifSet('notes', REDACTED), staff_id: 'keep', created_at: 'keep' } },
   rules: { columns: { belt: 'keep', degree_months: 'keep', degree_classes: 'keep', belt_months: 'keep', belt_classes: 'keep', curriculum_pct: 'keep', next_min_age: 'keep' } },
+  invite_acceptance_guard: { columns: { ok: 'keep' } },
   d1_migrations: { columns: { id: 'keep', name: 'keep', applied_at: 'keep' } },
   // 017 (SaaS multi-academia): nome e slug são pseudonimizados; ids, plano, status e datas de assinatura ficam.
   academies: { columns: { id: 'keep', name: `'Academia ' || ${ord('academies')}`, slug: `'academia-' || ${ord('academies')}`, primary_modality: 'keep',

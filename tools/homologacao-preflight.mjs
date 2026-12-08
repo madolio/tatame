@@ -31,7 +31,7 @@ add('Código', wr ? 'ok' : 'pendente', wr ? `wrangler ${wr} (binário local; aut
 // ---------- 2. migrações ----------
 const review = reviewChain(), viol = violations(review, { from: 4 });
 const files = migrationFiles();
-add('Migrações', viol.length ? 'erro' : 'ok', viol.length ? `violações: ${viol.join(' ; ')}` : `${files.length} migrações (${files[0].slice(0, 3)} a ${files.at(-1).slice(0, 3)}), todas com reversão; de 004 a ${files.at(-1).slice(0, 3)} nada destrutivo (só CREATE, ADD COLUMN e sementes na própria migração)`);
+add('Migrações', viol.length ? 'erro' : 'ok', viol.length ? `violações: ${viol.join(' ; ')}` : `${files.length} migrações (${files[0].slice(0, 3)} a ${files.at(-1).slice(0, 3)}), todas com reversão; a 019 reconstrói academias e configurações para ampliar a restrição de plano`);
 let schemaHash = null; try { schemaHash = fingerprintHash(expectedAfter(files)).slice(0, 16); } catch (e) { add('Migrações', 'erro', 'não foi possível calcular o schema esperado: ' + e.message); }
 if (schemaHash) add('Migrações', 'ok', `schema esperado depois da cadeia completa: ${schemaHash}… (o "check" do wrapper compara o banco real com este valor)`);
 

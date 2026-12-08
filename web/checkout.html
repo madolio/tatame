@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0A0A0B">
+  <meta name="description" content="Escolha seu plano, confira o pedido e combine o pagamento via Pix com a equipe Tatame.">
+  <title>Matricule-se · Tatame</title>
+  <link rel="preload" href="/fonts/archivo-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/plus-jakarta-sans-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/fonts/fonts.css">
+  <link rel="stylesheet" href="/checkout.css">
+</head>
+<body>
+  <main class="checkout-shell">
+    <a class="brand" href="/" aria-label="Tatame, página inicial"><span class="brand-mark">T</span><span>TATAME</span></a>
+    <div class="checkout-layout">
+      <section class="intro" aria-labelledby="page-title">
+        <span class="eyebrow">SEU PRÓXIMO PASSO</span>
+        <h1 id="page-title">Treine no seu ritmo.<br><span>Evolua no tatame.</span></h1>
+        <p>Escolha o plano. Você confere tudo antes de enviar seu pedido e combinar a matrícula pelo WhatsApp.</p>
+        <div class="trust-note"><span class="trust-icon" aria-hidden="true">✓</span><span><b>Sem cobrança automática</b><small>O pedido só é confirmado depois que você combina com a equipe.</small></span></div>
+      </section>
+
+      <section class="checkout-card" aria-label="Pedido de matrícula">
+        <div id="checkout-form-view">
+          <div class="card-heading"><div><span class="eyebrow">01 · PLANO</span><h2>Escolha como quer treinar</h2></div></div>
+          <div class="cycle-toggle" role="group" aria-label="Periodicidade">
+            <button class="cycle-button is-active" type="button" data-cycle="monthly" aria-pressed="true">Mensal</button>
+            <button class="cycle-button" type="button" data-cycle="yearly" aria-pressed="false">Anual <span>−20%</span></button>
+          </div>
+          <div id="plan-list" class="plan-list"></div>
+
+          <form id="order-form" novalidate>
+            <div class="card-heading details-heading"><div><span class="eyebrow">02 · SEUS DADOS</span><h2>Como podemos falar com você?</h2></div></div>
+            <label class="field"><span>Seu nome</span><input name="name" autocomplete="name" maxlength="80" placeholder="Nome e sobrenome" required></label>
+            <label class="field"><span>WhatsApp</span><input name="phone" type="tel" inputmode="tel" autocomplete="tel" maxlength="20" placeholder="(11) 99999-9999" required></label>
+            <label class="field"><span>E-mail <small>opcional</small></span><input name="email" type="email" inputmode="email" autocomplete="email" maxlength="120" placeholder="voce@email.com"></label>
+            <label class="field"><span>Quer contar algo para a equipe? <small>opcional</small></span><textarea name="note" rows="2" maxlength="280" placeholder="Ex.: nunca treinei antes"></textarea></label>
+
+            <fieldset class="payment-choice"><legend>Como prefere pagar?</legend>
+              <label class="payment-option"><input type="radio" name="payment" value="pix" checked><span><b>Pix</b><small>Copie a chave depois de revisar seu pedido.</small></span><span class="radio-mark" aria-hidden="true"></span></label>
+              <label class="payment-option"><input type="radio" name="payment" value="whatsapp"><span><b>Combinar pelo WhatsApp</b><small>A equipe confirma as opções com você.</small></span><span class="radio-mark" aria-hidden="true"></span></label>
+            </fieldset>
+            <p id="form-error" class="form-error" role="alert" hidden></p>
+            <button class="primary-button" type="submit">Revisar meu pedido <span aria-hidden="true">→</span></button>
+            <p class="privacy-note">Ao continuar, seus dados serão enviados à equipe para atendimento da matrícula.</p>
+          </form>
+        </div>
+
+        <div id="order-view" hidden aria-live="polite"></div>
+      </section>
+    </div>
+    <footer>Uma equipe de verdade, do primeiro treino em diante.</footer>
+  </main>
+  <script src="/checkout.js"></script>
+</body>
+</html>
