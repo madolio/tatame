@@ -2,7 +2,7 @@
 
 Sistema web para o professor acompanhar os alunos: frequência, chamada, técnicas ensinadas, nível de aprendizado, nível de experiência, dificuldades e prontidão para grau e faixa.
 
-**Produção:** https://tatame-2rx.pages.dev (Cloudflare Pages + D1)
+**Landing Page:** https://tatame.madolio.com.br/lp (Cloudflare Pages + D1)
 
 ## Arquitetura
 | Camada | Tecnologia | Papel |
